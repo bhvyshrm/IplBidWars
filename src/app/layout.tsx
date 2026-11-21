@@ -1,18 +1,26 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
+import { OrientationNotice } from "@/components/common/OrientationNotice";
 
 export const metadata: Metadata = {
   title: "IPL Bid Wars — BUILD. BID. DOMINATE.",
-  description: "Independent multiplayer cricket auction simulator based on the IPL auction format. Create rooms, draft squads, manage purse budgets, and dominate the bidding arena.",
-  keywords: ["cricket", "ipl", "auction", "multiplayer", "bid wars", "cricket game", "fantasy cricket"],
+  description:
+    "Independent multiplayer cricket auction simulator. Pick franchises, manage purses, bid against friends in real-time, and build championship squads.",
+  keywords: [
+    "cricket auction",
+    "ipl auction simulator",
+    "ipl bid wars",
+    "cricket game",
+    "multiplayer auction",
+  ],
 };
 
 export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
-  maximumScale: 1,
+  maximumScale: 5,
   viewportFit: "cover",
-  themeColor: "#080B10",
+  themeColor: "#07090E",
 };
 
 export default function RootLayout({
@@ -22,8 +30,9 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className="dark">
-      <body className="bg-[#080B10] text-slate-100 antialiased selection:bg-[#CCFF00] selection:text-black min-h-screen flex flex-col">
+      <body className="bg-[#07090E] text-slate-100 antialiased selection:bg-[#F5BD47] selection:text-black min-h-screen flex flex-col">
         {children}
+        <OrientationNotice />
       </body>
     </html>
   );

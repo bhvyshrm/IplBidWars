@@ -1,21 +1,26 @@
 @import "tailwindcss";
 
 :root {
-  --background: #080B10;
+  --background: #07090E;
   --foreground: #F8FAFC;
-  --surface: #0E131C;
-  --surface-card: #131924;
-  --surface-card-hover: #192231;
+  --surface: #0C1017;
+  --surface-card: #111722;
+  --surface-card-hover: #161E2C;
   --surface-border: #1E2838;
   --surface-border-light: #2A384E;
   
-  --accent-lime: #CCFF00;
-  --accent-lime-muted: #A3E635;
-  --accent-lime-glow: rgba(204, 255, 0, 0.15);
+  --accent-gold: #E5A93C;
+  --accent-gold-light: #F5BD47;
+  --accent-gold-dark: #C2871A;
+  --accent-gold-glow: rgba(229, 169, 60, 0.2);
   
-  --accent-gold: #F59E0B;
-  --accent-cyan: #06B6D4;
   --accent-red: #EF4444;
+  --accent-red-dark: #B91C1C;
+  --accent-red-glow: rgba(239, 68, 68, 0.25);
+}
+
+html {
+  scroll-behavior: smooth;
 }
 
 body {
@@ -26,22 +31,22 @@ body {
   min-height: 100vh;
 }
 
-/* Stadium atmosphere subtle vignette and grid */
+/* Stadium atmosphere subtle vignette and golden arena glow */
 .stadium-bg {
-  background-color: #080B10;
+  background-color: #07090E;
   background-image: 
-    radial-gradient(ellipse at 50% -10%, rgba(204, 255, 0, 0.08) 0%, transparent 60%),
-    radial-gradient(circle at 10% 20%, rgba(37, 99, 235, 0.05) 0%, transparent 40%),
-    radial-gradient(circle at 90% 80%, rgba(204, 255, 0, 0.03) 0%, transparent 40%),
-    linear-gradient(to bottom, transparent, #080B10);
+    radial-gradient(ellipse at 50% 0%, rgba(229, 169, 60, 0.08) 0%, transparent 55%),
+    radial-gradient(circle at 15% 15%, rgba(245, 189, 71, 0.03) 0%, transparent 40%),
+    radial-gradient(circle at 85% 85%, rgba(239, 68, 68, 0.02) 0%, transparent 40%),
+    linear-gradient(to bottom, #07090E 0%, #0A0D14 50%, #07090E 100%);
 }
 
-.stadium-glow {
-  box-shadow: 0 0 35px -5px rgba(204, 255, 0, 0.18);
+.gold-glow {
+  box-shadow: 0 0 35px -5px rgba(229, 169, 60, 0.25);
 }
 
-.stadium-glow-sm {
-  box-shadow: 0 0 15px -3px rgba(204, 255, 0, 0.22);
+.gold-glow-sm {
+  box-shadow: 0 0 15px -3px rgba(229, 169, 60, 0.2);
 }
 
 .sold-glow {
@@ -55,16 +60,16 @@ body {
 }
 
 ::-webkit-scrollbar-track {
-  background: #0b0f16;
+  background: #080B10;
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #1e2838;
+  background: #1E2838;
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: #2a384e;
+  background: #2A384E;
 }
 
 /* Tabular figures for countdowns and currency */
@@ -75,4 +80,34 @@ body {
 /* Touch action optimization */
 button, a {
   touch-action: manipulation;
+}
+
+/* Rotating phone keyframes for orientation prompt */
+@keyframes rotatePhoneAnimation {
+  0%, 15% {
+    transform: rotate(0deg);
+  }
+  45%, 70% {
+    transform: rotate(-90deg);
+  }
+  90%, 100% {
+    transform: rotate(0deg);
+  }
+}
+
+.animate-rotate-phone {
+  animation: rotatePhoneAnimation 3s ease-in-out infinite;
+  transform-origin: center center;
+}
+
+/* Respect reduced motion preferences */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }

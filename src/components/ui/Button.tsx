@@ -25,21 +25,21 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
     ref
   ) => {
     const baseStyles =
-      'inline-flex items-center justify-center font-bold tracking-wide transition-all duration-150 rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[#CCFF00] disabled:opacity-50 disabled:cursor-not-allowed select-none active:scale-[0.98] cursor-pointer';
+      'inline-flex items-center justify-center font-bold tracking-wide transition-all duration-150 rounded-xl focus:outline-none focus-visible:ring-2 focus-visible:ring-[#E5A93C] disabled:opacity-50 disabled:cursor-not-allowed select-none active:scale-[0.98] cursor-pointer';
 
     const variants = {
       primary:
-        'bg-[#CCFF00] text-[#080B10] hover:bg-[#B8E600] shadow-[0_0_20px_rgba(204,255,0,0.2)] hover:shadow-[0_0_25px_rgba(204,255,0,0.35)] border border-[#CCFF00]',
+        'bg-gradient-to-r from-[#F5BD47] via-[#E5A93C] to-[#C98816] text-[#07090E] font-black hover:from-[#FFC95C] hover:to-[#D99522] shadow-[0_0_20px_rgba(229,169,60,0.28)] hover:shadow-[0_0_30px_rgba(229,169,60,0.45)] border border-[#FDE68A]/30',
       secondary:
-        'bg-[#131924] text-slate-100 hover:bg-[#192231] border border-[#1E2838] hover:border-[#2A384E]',
+        'bg-[#111722] text-slate-100 hover:bg-[#161E2C] border border-[#1E2838] hover:border-[#2A384E]',
       outline:
-        'bg-transparent text-slate-200 border border-[#2A384E] hover:border-[#CCFF00] hover:text-[#CCFF00]',
+        'bg-transparent text-slate-200 border border-[#2A384E] hover:border-[#E5A93C] hover:text-[#E5A93C] hover:bg-[#E5A93C]/5',
       ghost:
         'bg-transparent text-slate-300 hover:text-white hover:bg-white/5',
       danger:
         'bg-red-500/20 text-red-300 border border-red-500/40 hover:bg-red-500/30 hover:border-red-500/60',
       gold:
-        'bg-gradient-to-r from-amber-500 to-amber-600 text-black hover:from-amber-400 hover:to-amber-500 shadow-[0_0_20px_rgba(245,158,11,0.25)] border border-amber-400',
+        'bg-gradient-to-r from-[#F5BD47] via-[#E5A93C] to-[#C98816] text-[#07090E] font-black hover:from-[#FFC95C] hover:to-[#D99522] shadow-[0_0_25px_rgba(229,169,60,0.3)] border border-[#FDE68A]/40',
     };
 
     const sizes = {
