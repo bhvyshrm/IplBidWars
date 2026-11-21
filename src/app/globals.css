@@ -1,0 +1,78 @@
+@import "tailwindcss";
+
+:root {
+  --background: #080B10;
+  --foreground: #F8FAFC;
+  --surface: #0E131C;
+  --surface-card: #131924;
+  --surface-card-hover: #192231;
+  --surface-border: #1E2838;
+  --surface-border-light: #2A384E;
+  
+  --accent-lime: #CCFF00;
+  --accent-lime-muted: #A3E635;
+  --accent-lime-glow: rgba(204, 255, 0, 0.15);
+  
+  --accent-gold: #F59E0B;
+  --accent-cyan: #06B6D4;
+  --accent-red: #EF4444;
+}
+
+body {
+  background-color: var(--background);
+  color: var(--foreground);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  overflow-x: hidden;
+  min-height: 100vh;
+}
+
+/* Stadium atmosphere subtle vignette and grid */
+.stadium-bg {
+  background-color: #080B10;
+  background-image: 
+    radial-gradient(ellipse at 50% -10%, rgba(204, 255, 0, 0.08) 0%, transparent 60%),
+    radial-gradient(circle at 10% 20%, rgba(37, 99, 235, 0.05) 0%, transparent 40%),
+    radial-gradient(circle at 90% 80%, rgba(204, 255, 0, 0.03) 0%, transparent 40%),
+    linear-gradient(to bottom, transparent, #080B10);
+}
+
+.stadium-glow {
+  box-shadow: 0 0 35px -5px rgba(204, 255, 0, 0.18);
+}
+
+.stadium-glow-sm {
+  box-shadow: 0 0 15px -3px rgba(204, 255, 0, 0.22);
+}
+
+.sold-glow {
+  box-shadow: 0 0 45px -5px rgba(245, 158, 11, 0.35);
+}
+
+/* Custom dark sports scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #0b0f16;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #1e2838;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #2a384e;
+}
+
+/* Tabular figures for countdowns and currency */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Touch action optimization */
+button, a {
+  touch-action: manipulation;
+}
