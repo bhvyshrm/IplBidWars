@@ -21,16 +21,16 @@ export function UpcomingQueue({
   const queue = players.filter((p) => p.id !== activePlayerId);
 
   return (
-    <div className="bg-[#101520] border border-[#1E2838] rounded-2xl p-4 flex flex-col h-full">
-      <div className="flex items-center justify-between pb-3 border-b border-[#1E2838] mb-3">
+    <div className="bg-[#141821] border border-[#242D3D] rounded-3xl p-4 flex flex-col h-full shadow-lg">
+      <div className="flex items-center justify-between pb-3 border-b border-[#242D3D] mb-3">
         <div className="flex items-center gap-2">
-          <ListOrdered className="w-4 h-4 text-[#CCFF00]" />
-          <h3 className="font-bold text-white text-sm tracking-wide">
-            Upcoming Auction Queue
+          <ListOrdered className="w-4 h-4 text-[#C7F36B]" />
+          <h3 className="font-bold text-[#F8FAFC] text-sm tracking-wide">
+            Upcoming Players
           </h3>
         </div>
-        <span className="text-[10px] font-mono text-slate-400 uppercase">
-          {queue.length} In Deck
+        <span className="text-[10px] font-mono text-[#929BAA] uppercase">
+          {queue.length} in Queue
         </span>
       </div>
 
@@ -40,20 +40,20 @@ export function UpcomingQueue({
           <div
             key={p.id}
             onClick={() => onSelectUpcoming && onSelectUpcoming(p)}
-            className="p-2.5 rounded-xl bg-[#0E131C] border border-[#1E2838] hover:border-[#2A384E] hover:bg-[#161D2B] transition-all cursor-pointer flex items-center justify-between text-xs group"
+            className="p-2.5 rounded-xl bg-[#090B10] border border-[#242D3D] hover:border-[#C7F36B]/60 hover:bg-[#1C2330] transition-all cursor-pointer flex items-center justify-between text-xs group"
           >
             <div className="flex items-center gap-2.5 min-w-0">
-              <span className="w-5 font-mono text-[11px] text-slate-500 text-center shrink-0">
+              <span className="w-5 font-mono text-[11px] text-[#929BAA] text-center shrink-0">
                 #{idx + 2}
               </span>
               <div className="truncate">
                 <div className="flex items-center gap-1.5">
-                  <span className="font-bold text-slate-200 group-hover:text-[#CCFF00] transition-colors truncate">
+                  <span className="font-bold text-[#F8FAFC] group-hover:text-[#C7F36B] transition-colors truncate">
                     {p.name}
                   </span>
                   {p.isOverseas && <OverseasBadge size="xs" />}
                 </div>
-                <div className="flex items-center gap-1 text-[10px] text-slate-400 mt-0.5">
+                <div className="flex items-center gap-1 text-[10px] text-[#929BAA] mt-0.5">
                   <RoleBadge role={p.role} size="xs" />
                   <span>•</span>
                   <span>{p.nationality}</span>
@@ -62,8 +62,8 @@ export function UpcomingQueue({
             </div>
 
             <div className="text-right shrink-0 ml-2">
-              <span className="text-[10px] uppercase font-mono text-slate-400 block">Base</span>
-              <span className="font-mono font-bold text-slate-300 text-xs">
+              <span className="text-[10px] uppercase font-mono text-[#929BAA] block">Base</span>
+              <span className="font-mono font-bold text-[#F8FAFC] text-xs">
                 {formatCrores(p.basePrice)}
               </span>
             </div>

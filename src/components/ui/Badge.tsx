@@ -5,7 +5,7 @@ import { Globe } from 'lucide-react';
 
 interface BadgeProps {
   children?: React.ReactNode;
-  variant?: 'default' | 'lime' | 'gold' | 'red' | 'blue' | 'purple' | 'slate';
+  variant?: 'default' | 'lime' | 'orange' | 'gold' | 'red' | 'blue' | 'purple' | 'slate';
   size?: 'xs' | 'sm' | 'md';
   className?: string;
 }
@@ -17,19 +17,20 @@ export function Badge({
   className,
 }: BadgeProps) {
   const variants = {
-    default: 'bg-slate-800/80 text-slate-300 border-slate-700',
-    lime: 'bg-[#CCFF00]/15 text-[#CCFF00] border-[#CCFF00]/30 font-semibold',
-    gold: 'bg-amber-500/15 text-amber-400 border-amber-500/30 font-semibold',
-    red: 'bg-rose-500/15 text-rose-400 border-rose-500/30 font-semibold',
-    blue: 'bg-sky-500/15 text-sky-400 border-sky-500/30 font-semibold',
-    purple: 'bg-purple-500/15 text-purple-300 border-purple-500/30 font-semibold',
-    slate: 'bg-slate-800 text-slate-400 border-slate-700',
+    default: 'bg-[#1C2330] text-[#929BAA] border-[#242D3D]',
+    lime: 'bg-[#C7F36B]/15 text-[#C7F36B] border-[#C7F36B]/30 font-bold',
+    orange: 'bg-[#FF9F43]/15 text-[#FF9F43] border-[#FF9F43]/30 font-bold',
+    gold: 'bg-[#F5C451]/15 text-[#F5C451] border-[#F5C451]/30 font-bold',
+    red: 'bg-[#FF5D68]/15 text-[#FF5D68] border-[#FF5D68]/30 font-bold',
+    blue: 'bg-sky-500/15 text-sky-400 border-sky-500/30 font-bold',
+    purple: 'bg-purple-500/15 text-purple-300 border-purple-500/30 font-bold',
+    slate: 'bg-[#141821] text-[#929BAA] border-[#242D3D]',
   };
 
   const sizes = {
-    xs: 'text-[10px] px-1.5 py-0.5 rounded',
-    sm: 'text-xs px-2.5 py-1 rounded-md',
-    md: 'text-sm px-3 py-1.5 rounded-lg',
+    xs: 'text-[10px] px-1.5 py-0.5 rounded-md',
+    sm: 'text-xs px-2.5 py-1 rounded-lg',
+    md: 'text-sm px-3 py-1.5 rounded-xl',
   };
 
   return (
@@ -51,7 +52,7 @@ export function RoleBadge({ role, size = 'sm' }: { role: PlayerRole; size?: 'xs'
     Batter: { variant: 'blue', label: 'Batter' },
     Bowler: { variant: 'purple', label: 'Bowler' },
     'All-Rounder': { variant: 'lime', label: 'All-Rounder' },
-    Wicketkeeper: { variant: 'gold', label: 'Wicketkeeper' },
+    Wicketkeeper: { variant: 'orange', label: 'Wicketkeeper' },
   };
 
   const config = roleConfig[role] || { variant: 'default', label: role };
@@ -76,26 +77,26 @@ export function StatusBadge({ status }: { status: 'UPCOMING' | 'IN_AUCTION' | 'S
   switch (status) {
     case 'IN_AUCTION':
       return (
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-[#CCFF00]/20 text-[#CCFF00] border border-[#CCFF00]/40 animate-pulse">
-          <span className="w-2 h-2 rounded-full bg-[#CCFF00]" />
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-[#C7F36B]/20 text-[#C7F36B] border border-[#C7F36B]/40 animate-pulse">
+          <span className="w-2 h-2 rounded-full bg-[#C7F36B]" />
           LIVE ON BLOCK
         </span>
       );
     case 'SOLD':
       return (
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-[#FF9F43]/20 text-[#FF9F43] border border-[#FF9F43]/40">
           SOLD
         </span>
       );
     case 'UNSOLD':
       return (
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-rose-500/20 text-rose-400 border border-rose-500/40">
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-bold bg-[#FF5D68]/20 text-[#FF5D68] border border-[#FF5D68]/40">
           UNSOLD
         </span>
       );
     default:
       return (
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-slate-800/80 text-slate-400 border border-slate-700">
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium bg-[#1C2330] text-[#929BAA] border border-[#242D3D]">
           IN QUEUE
         </span>
       );

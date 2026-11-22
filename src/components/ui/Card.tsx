@@ -13,10 +13,10 @@ export const Card = React.forwardRef<HTMLDivElement, CardProps>(
       <div
         ref={ref}
         className={cn(
-          'bg-[#131924] rounded-2xl transition-all duration-200',
-          bordered && 'border border-[#1E2838]',
-          glow && 'shadow-[0_0_25px_rgba(0,0,0,0.4)]',
-          glowAccent && 'border-[#CCFF00]/40 shadow-[0_0_30px_rgba(204,255,0,0.12)]',
+          'bg-[#141821] rounded-2xl transition-all duration-200',
+          bordered && 'border border-[#242D3D]',
+          glow && 'shadow-[0_0_25px_rgba(0,0,0,0.5)]',
+          glowAccent && 'border-[#C7F36B]/50 shadow-[0_0_30px_rgba(199,243,107,0.15)]',
           className
         )}
         {...props}
@@ -36,7 +36,7 @@ export function CardHeader({
 }: React.HTMLAttributes<HTMLDivElement>) {
   return (
     <div
-      className={cn('px-5 py-4 border-b border-[#1E2838] flex items-center justify-between', className)}
+      className={cn('px-5 py-4 border-b border-[#242D3D] flex items-center justify-between', className)}
       {...props}
     >
       {children}
@@ -63,7 +63,7 @@ export function CardFooter({
 }: React.HTMLAttributes<HTMLDivElement>) {
   return (
     <div
-      className={cn('px-5 py-4 border-t border-[#1E2838] bg-[#0E131C]/60 rounded-b-2xl', className)}
+      className={cn('px-5 py-4 border-t border-[#242D3D] bg-[#090B10]/60 rounded-b-2xl', className)}
       {...props}
     >
       {children}

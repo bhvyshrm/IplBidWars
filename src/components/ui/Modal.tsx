@@ -47,24 +47,24 @@ export function Modal({
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
       {/* Backdrop */}
       <div
-        className="fixed inset-0 bg-black/80 backdrop-blur-sm transition-opacity"
+        className="fixed inset-0 bg-black/85 backdrop-blur-sm transition-opacity"
         onClick={onClose}
       />
 
       {/* Modal Dialog */}
       <div
         className={cn(
-          'relative z-10 w-full bg-[#131924] border border-[#2A384E] rounded-2xl shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150',
+          'relative z-10 w-full bg-[#141821] border border-[#242D3D] rounded-3xl shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150',
           maxWidths[maxWidth],
           className
         )}
       >
         {title && (
-          <div className="flex items-center justify-between px-6 py-4 border-b border-[#1E2838]">
-            <div className="text-lg font-bold text-white tracking-wide">{title}</div>
+          <div className="flex items-center justify-between px-6 py-4 border-b border-[#242D3D] bg-[#090B10]">
+            <div className="text-base font-bold text-[#F8FAFC] tracking-wide">{title}</div>
             <button
               onClick={onClose}
-              className="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-white/10 transition-colors"
+              className="text-[#929BAA] hover:text-[#F8FAFC] p-1.5 rounded-xl hover:bg-[#1C2330] transition-colors cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>
