@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/Button';
 import { FranchiseCard } from '@/components/franchise/FranchiseCard';
 import {
   INITIAL_FRANCHISES,
+  MOCK_PARTICIPANTS,
 } from '@/lib/mock-data';
 import { Franchise } from '@/lib/types';
 import { formatCrores } from '@/lib/utils';
@@ -58,7 +59,7 @@ export default function RoomsPage() {
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
 
-  // Room Preview State (null before creation/join, populated afterwards)
+  // Active Room State (Pre-populated with active demo room so users can immediately test)
   const [activeRoomState, setActiveRoomState] = useState<{
     code: string;
     roomName: string;
@@ -68,7 +69,16 @@ export default function RoomsPage() {
     maxSquad: number;
     timer: number;
     isJoined: boolean;
-  } | null>(null);
+  }>({
+    code: 'BID2026',
+    roomName: 'Grand Auction League 2026',
+    hostName: 'AuctioneerPro',
+    maxPlayers: 10,
+    purse: 120,
+    maxSquad: 25,
+    timer: 15,
+    isJoined: true,
+  });
 
   // Restore room state if available in sessionStorage on initial mount
   useEffect(() => {
@@ -103,6 +113,15 @@ export default function RoomsPage() {
         return f;
       })
     );
+
+    // Persist user selection
+    try {
+      const current = sessionStorage.getItem('ipl_bidwars_room');
+      const parsed = current ? JSON.parse(current) : activeRoomState;
+      sessionStorage.setItem('ipl_bidwars_room', JSON.stringify({ ...parsed, selectedFranchiseId: franchise.id }));
+    } catch {
+      // ignore
+    }
   };
 
   const selectedFranchise = franchises.find((f) => f.id === selectedFranchiseId) || franchises[0];
@@ -192,8 +211,15 @@ export default function RoomsPage() {
   };
 
   const copyRoomCode = (code: string) => {
-    if (navigator?.clipboard) {
-      navigator.clipboard.writeText(code);
+    if (typeof window !== 'undefined' && navigator?.clipboard?.writeText) {
+      navigator.clipboard.writeText(code).then(() => {
+        setCopiedCode(true);
+        setTimeout(() => setCopiedCode(false), 2000);
+      }).catch(() => {
+        setCopiedCode(true);
+        setTimeout(() => setCopiedCode(false), 2000);
+      });
+    } else {
       setCopiedCode(true);
       setTimeout(() => setCopiedCode(false), 2000);
     }
@@ -224,11 +250,9 @@ export default function RoomsPage() {
               </span>
             </div>
 
-            {/* Exact Heading from Spec */}
             <h1 className="text-3xl sm:text-4xl md:text-5xl font-black text-[#F8FAFC] uppercase tracking-tight">
               LET&apos;S GET YOUR AUCTION STARTED.
             </h1>
-            {/* Exact Subheading from Spec */}
             <p className="text-xs sm:text-sm text-[#929BAA] mt-1">
               Gather your squad. Set the rules. Get ready to bid.
             </p>
@@ -280,7 +304,7 @@ export default function RoomsPage() {
           </div>
         )}
 
-        {/* ROOM PREVIEW BANNER (Appears if active room exists) */}
+        {/* ROOM PREVIEW BANNER */}
         {activeRoomState && (
           <div className="mb-8 rounded-3xl bg-[#141821] border border-[#C7F36B] p-6 sm:p-8 shadow-[0_0_40px_rgba(199,243,107,0.18)] relative overflow-hidden">
             <div className="absolute top-0 right-0 w-80 h-80 bg-[#C7F36B]/10 rounded-full blur-3xl pointer-events-none" />
@@ -296,7 +320,7 @@ export default function RoomsPage() {
                     Host: <strong className="text-[#F8FAFC]">{activeRoomState.hostName}</strong>
                   </span>
                   <span className="text-xs font-mono text-[#929BAA]">
-                    • 8/{activeRoomState.maxPlayers} Participants Connected
+                    • {MOCK_PARTICIPANTS.length}/{activeRoomState.maxPlayers} Participants Connected
                   </span>
                 </div>
 
@@ -341,7 +365,7 @@ export default function RoomsPage() {
                     className="p-2.5 rounded-xl bg-[#1C2330] border border-[#242D3D] hover:border-[#C7F36B] text-[#929BAA] hover:text-[#F8FAFC] transition-all cursor-pointer"
                     title="Copy Room Code"
                   >
-                    {copiedCode ? <Check className="w-4 h-4 text-[#C7F36B]" /> : <Copy className="w-4 h-4" />}
+                    {copiedCode ? <Check className="w-4 h-4 text-[#C7F36B]" /> : <Copy className="w-4 h-4 text-[#929BAA]" />}
                   </button>
                 </div>
 
@@ -357,6 +381,131 @@ export default function RoomsPage() {
               </div>
             </div>
           </div>
+        )}
+
+        {/* MOCK PARTICIPANT LOBBY GRID */}
+        {activeRoomState && (
+          <section className="mb-10 rounded-3xl bg-[#141821] border border-[#242D3D] p-6 sm:p-8 shadow-xl">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 mb-6 border-b border-[#242D3D]">
+              <div>
+                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#1C2330] border border-[#C7F36B]/30 text-[10px] font-mono font-bold text-[#C7F36B] uppercase mb-1">
+                  <Users className="w-3 h-3" />
+                  <span>MOCK PARTICIPANT LOBBY • {MOCK_PARTICIPANTS.length}/{activeRoomState.maxPlayers} MANAGERS CONNECTED</span>
+                </div>
+                <h3 className="text-xl sm:text-2xl font-black text-[#F8FAFC] uppercase tracking-tight">
+                  Lobby Participants
+                </h3>
+                <p className="text-xs text-[#929BAA] mt-0.5">
+                  Simulated managers connected to your room awaiting auction start.
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <span className="w-2.5 h-2.5 rounded-full bg-[#C7F36B] animate-pulse" />
+                <span className="text-xs font-mono font-bold text-[#C7F36B]">LOBBY READY</span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3.5 mb-6">
+              {MOCK_PARTICIPANTS.map((participant) => {
+                const participantFranchise = franchises.find((f) => f.id === participant.franchiseId);
+                const isCurrentUser = participant.id === 'user-host' || participant.username === hostName || participant.username === joinPlayerName;
+
+                return (
+                  <div
+                    key={participant.id}
+                    className={`p-3.5 rounded-2xl border transition-all ${
+                      isCurrentUser
+                        ? 'bg-[#1C2330] border-[#C7F36B]/60 shadow-[0_0_15px_rgba(199,243,107,0.15)] ring-1 ring-[#C7F36B]/40'
+                        : 'bg-[#090B10] border-[#242D3D]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-2">
+                      <div className="flex items-center gap-2">
+                        <div
+                          className="w-7 h-7 rounded-lg flex items-center justify-center font-black text-[10px] text-white"
+                          style={{ backgroundColor: participantFranchise?.primaryColor || '#C7F36B' }}
+                        >
+                          {participantFranchise?.shortName || 'BID'}
+                        </div>
+                        <div className="truncate">
+                          <span className="text-xs font-bold text-[#F8FAFC] block truncate">
+                            {isCurrentUser ? `${participant.username} (You)` : participant.username}
+                          </span>
+                          <span className="text-[10px] font-mono text-[#929BAA] block">
+                            {participant.isHost ? 'Host Manager' : 'Player'}
+                          </span>
+                        </div>
+                      </div>
+                      <span className="text-[10px] font-mono text-[#929BAA]">
+                        {participant.pingMs}ms
+                      </span>
+                    </div>
+
+                    <div className="flex items-center justify-between pt-2 border-t border-[#242D3D] text-[11px]">
+                      <span className="text-[#929BAA] truncate max-w-[120px]">
+                        {participantFranchise?.name || 'Unassigned'}
+                      </span>
+                      {participant.isReady ? (
+                        <span className="inline-flex items-center gap-1 font-mono font-bold text-[10px] text-[#C7F36B]">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#C7F36B]" />
+                          READY
+                        </span>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 font-mono font-bold text-[10px] text-[#FF9F43]">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#FF9F43]" />
+                          CHOOSING
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+
+              {/* Open Slots */}
+              {Array.from({ length: Math.max(0, activeRoomState.maxPlayers - MOCK_PARTICIPANTS.length) }).map((_, i) => (
+                <div
+                  key={`empty-${i}`}
+                  className="p-3.5 rounded-2xl border border-dashed border-[#242D3D] bg-[#090B10]/40 flex flex-col items-center justify-center text-center py-5"
+                >
+                  <Users className="w-5 h-5 text-[#929BAA]/40 mb-1" />
+                  <span className="text-xs font-mono font-bold text-[#929BAA]/60 uppercase">
+                    Slot #{MOCK_PARTICIPANTS.length + i + 1} Open
+                  </span>
+                  <span className="text-[10px] text-[#929BAA]/40 mt-0.5">
+                    Share code: {activeRoomState.code}
+                  </span>
+                </div>
+              ))}
+            </div>
+
+            {/* Launch Banner inside lobby */}
+            <div className="pt-4 border-t border-[#242D3D] flex flex-col sm:flex-row items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-[#C7F36B]/15 border border-[#C7F36B]/30 flex items-center justify-center text-[#C7F36B]">
+                  <Play className="w-5 h-5" />
+                </div>
+                <div>
+                  <h4 className="text-sm font-black text-[#F8FAFC] uppercase">
+                    All set to begin the bidding war?
+                  </h4>
+                  <p className="text-xs text-[#929BAA]">
+                    Click Start Auction to enter the live demo auction arena as {selectedFranchise?.name || 'your franchise'}.
+                  </p>
+                </div>
+              </div>
+
+              <Button
+                size="lg"
+                variant="primary"
+                onClick={handleStartAuction}
+                leftIcon={<Play className="w-5 h-5 text-[#090B10]" />}
+                className="w-full sm:w-auto uppercase tracking-wider font-black px-8 py-3.5 shadow-[0_0_25px_rgba(199,243,107,0.3)]"
+              >
+                START AUCTION
+              </Button>
+            </div>
+          </section>
         )}
 
         {/* DUAL OPTION CARDS (Option A: CREATE ROOM vs Option B: JOIN ROOM) */}
@@ -707,7 +856,7 @@ export default function RoomsPage() {
             variant="primary"
             onClick={handleStartAuction}
             rightIcon={<ArrowRight className="w-5 h-5 text-[#090B10]" />}
-            className="uppercase tracking-wider font-black w-full sm:w-auto px-8"
+            className="uppercase tracking-wider font-black w-full sm:w-auto px-8 shadow-[0_0_25px_rgba(199,243,107,0.3)]"
           >
             CONTINUE TO AUCTION DEMO
           </Button>

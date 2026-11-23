@@ -63,6 +63,24 @@ export function LiveAuctionControlRoom({ initialRoomCode = 'BID2026' }: LiveAuct
   const [mobileTab, setMobileTab] = useState<'purses' | 'feed' | 'queue' | 'roster'>('purses');
   const [drawerOpen, setDrawerOpen] = useState<boolean>(false);
   const [drawerContent, setDrawerContent] = useState<'purses' | 'feed' | 'queue' | 'roster'>('purses');
+  const [isCompactLandscape, setIsCompactLandscape] = useState(false);
+
+  // Detect mobile landscape dynamically
+  useEffect(() => {
+    const checkOrientation = () => {
+      if (typeof window === 'undefined') return;
+      const isLandscape = window.innerWidth > window.innerHeight;
+      const isShort = window.innerHeight <= 600;
+      setIsCompactLandscape(isLandscape && isShort);
+    };
+    checkOrientation();
+    window.addEventListener('resize', checkOrientation);
+    window.addEventListener('orientationchange', checkOrientation);
+    return () => {
+      window.removeEventListener('resize', checkOrientation);
+      window.removeEventListener('orientationchange', checkOrientation);
+    };
+  }, []);
 
   // Load user selected franchise and code from sessionStorage if set in /rooms
   useEffect(() => {
@@ -177,6 +195,11 @@ export function LiveAuctionControlRoom({ initialRoomCode = 'BID2026' }: LiveAuct
     setHammerStage(3);
     setShowSoldOverlay(true);
 
+    const now = new Date();
+    const timeStr = `${now.getHours()}:${String(now.getMinutes()).padStart(2, '0')}:${String(
+      now.getSeconds()
+    ).padStart(2, '0')}`;
+
     if (leadingFranchise) {
       setSoldRoster((prev) => [
         { player: activePlayer, price: currentBid, franchise: leadingFranchise },
@@ -198,6 +221,18 @@ export function LiveAuctionControlRoom({ initialRoomCode = 'BID2026' }: LiveAuct
           return f;
         })
       );
+
+      const soldEvent: BidEvent = {
+        id: `sold-${Date.now()}`,
+        timestamp: timeStr,
+        playerId: activePlayer.id,
+        bidderUsername: leadingFranchise.name,
+        franchiseId: leadingFranchise.id,
+        amount: currentBid,
+        type: 'SOLD',
+        message: `HAMMER DROPPED! ${activePlayer.name} acquired by ${leadingFranchise.name} for ${formatCrores(currentBid)}.`,
+      };
+      setEvents((prev) => [soldEvent, ...prev]);
     }
   };
 
@@ -205,6 +240,23 @@ export function LiveAuctionControlRoom({ initialRoomCode = 'BID2026' }: LiveAuct
   const handleCallUnsold = () => {
     setIsTimerRunning(false);
     setShowUnsoldOverlay(true);
+
+    const now = new Date();
+    const timeStr = `${now.getHours()}:${String(now.getMinutes()).padStart(2, '0')}:${String(
+      now.getSeconds()
+    ).padStart(2, '0')}`;
+
+    const unsoldEvent: BidEvent = {
+      id: `unsold-${Date.now()}`,
+      timestamp: timeStr,
+      playerId: activePlayer.id,
+      bidderUsername: 'Auctioneer',
+      franchiseId: '',
+      amount: 0,
+      type: 'UNSOLD',
+      message: `UNSOLD: ${activePlayer.name} passes to the reserve pool at ${formatCrores(activePlayer.basePrice)} base price.`,
+    };
+    setEvents((prev) => [unsoldEvent, ...prev]);
   };
 
   // Handler: Next Player
@@ -242,7 +294,7 @@ export function LiveAuctionControlRoom({ initialRoomCode = 'BID2026' }: LiveAuct
 
   return (
     <div className="min-h-screen flex flex-col stadium-bg text-[#F8FAFC]">
-      {/* Tasteful Mobile Portrait Orientation Notice */}
+      {/* Mobile Portrait Orientation Notice */}
       <OrientationNotice />
 
       {/* 1. MAIN AUCTION BROADCAST HEADER */}
@@ -270,14 +322,14 @@ export function LiveAuctionControlRoom({ initialRoomCode = 'BID2026' }: LiveAuct
                 </span>
                 <span className="text-[10px] uppercase font-mono px-1.5 py-0.5 rounded bg-[#FF5D68]/20 text-[#FF5D68] border border-[#FF5D68]/40 font-black animate-pulse flex items-center gap-1">
                   <span className="w-1.5 h-1.5 rounded-full bg-[#FF5D68]" />
-                  <span>LIVE AUCTION</span>
+                  <span>DEMO AUCTION</span>
                 </span>
                 <span className="text-xs text-[#929BAA] font-bold hidden sm:inline truncate">
                   ROUND 1: MARQUEE ALL-ROUNDERS
                 </span>
               </div>
               <p className="text-[10px] text-[#929BAA] font-mono mt-0.5 hidden xs:block">
-                Lot #{activePlayerIndex + 1} of {players.length} • Hammer Timer Active
+                Lot #{activePlayerIndex + 1} of {players.length} • Hammer Timer Active • Mock State
               </p>
             </div>
           </div>
@@ -361,13 +413,20 @@ export function LiveAuctionControlRoom({ initialRoomCode = 'BID2026' }: LiveAuct
           </div>
 
           {/* CENTER STAGE: Player Spotlight Card & Live Bidding Console (6 Cols on Desktop) */}
-          <div className="lg:col-span-6 space-y-4">
+          <div
+            className={
+              isCompactLandscape
+                ? 'lg:col-span-6 grid grid-cols-1 sm:grid-cols-2 gap-3 items-start'
+                : 'lg:col-span-6 space-y-4'
+            }
+          >
             {/* Player Presentation Card */}
             <PlayerSpotlight
               player={activePlayer}
               currentBid={currentBid}
               leadingFranchiseName={leadingFranchise?.name}
               leadingFranchiseColor={leadingFranchise?.primaryColor}
+              compactLandscape={isCompactLandscape}
             />
 
             {/* Bidding Controls Console */}
@@ -391,6 +450,7 @@ export function LiveAuctionControlRoom({ initialRoomCode = 'BID2026' }: LiveAuct
                 setIsTimerRunning(true);
                 setHammerStage(0);
               }}
+              compactLandscape={isCompactLandscape}
             />
           </div>
 

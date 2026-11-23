@@ -68,7 +68,7 @@ export function OrientationNotice() {
     <aside
       role="status"
       aria-live="polite"
-      className="fixed bottom-4 left-3 right-3 sm:left-auto sm:right-6 sm:max-w-md z-50 animate-in fade-in slide-in-from-bottom-3 duration-300 pointer-events-auto"
+      className="fixed bottom-4 left-3 right-3 sm:left-auto sm:right-6 sm:max-w-md z-50 animate-in fade-in slide-in-from-bottom-3 duration-300 pointer-events-auto landscape:hidden"
     >
       <div className="bg-[#141821]/95 backdrop-blur-md border border-[#C7F36B]/40 rounded-2xl p-4 shadow-[0_10px_35px_rgba(0,0,0,0.85)] flex items-center justify-between gap-3 text-left">
         {/* Animated Rotating Phone Icon */}
