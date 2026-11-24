@@ -5,6 +5,7 @@ import { Franchise, Player } from '@/lib/types';
 import { FranchiseBadge } from '@/components/game/FranchiseBadge';
 import { formatCrores } from '@/lib/utils';
 import { Gavel, Swords, XCircle, ArrowRight, Sparkles } from 'lucide-react';
+import { useAudio } from '@/context/AudioContext';
 
 interface GameBiddingPanelProps {
   player?: Player;
@@ -28,6 +29,7 @@ export function GameBiddingPanel({
   onCallUnsold,
   onNextPlayer,
 }: GameBiddingPanelProps) {
+  const { playSound } = useAudio();
   const [selectedIncrement, setSelectedIncrement] = useState<number>(0.5);
 
   // Calculate default next bid
@@ -43,8 +45,20 @@ export function GameBiddingPanel({
   ];
 
   const handleBidSubmit = () => {
-    if (!canAfford) return;
+    if (!canAfford) {
+      playSound('insufficient-purse');
+      return;
+    }
     onPlaceBid(nextBidAmount);
+  };
+
+  const handleSelectIncrement = (val: number) => {
+    playSound('selection');
+    setSelectedIncrement(val);
+  };
+
+  const handleHover = () => {
+    playSound('button-hover');
   };
 
   return (
@@ -99,7 +113,8 @@ export function GameBiddingPanel({
             <button
               key={inc.value}
               type="button"
-              onClick={() => setSelectedIncrement(inc.value)}
+              onClick={() => handleSelectIncrement(inc.value)}
+              onMouseEnter={handleHover}
               className={`py-1 sm:py-1.5 px-2 rounded-xl font-game font-black text-xs sm:text-sm uppercase transition-all border ${
                 selectedIncrement === inc.value
                   ? 'bg-gradient-to-r from-[#FFC94A] to-[#FF8138] text-[#071B35] border-white shadow-[0_0_10px_rgba(255,201,74,0.4)]'
@@ -118,12 +133,12 @@ export function GameBiddingPanel({
         <div className="sm:col-span-8">
           <button
             type="button"
-            disabled={!canAfford}
             onClick={handleBidSubmit}
+            onMouseEnter={handleHover}
             className={`arcade-btn w-full py-3 sm:py-4 px-4 text-base sm:text-lg flex items-center justify-center gap-2.5 tracking-wide ${
               canAfford
                 ? 'arcade-btn-green'
-                : 'bg-gray-700 text-gray-400 border-gray-600 cursor-not-allowed shadow-none'
+                : 'bg-red-950/40 text-red-400 border-red-500/50 hover:bg-red-900/40 shadow-none cursor-pointer'
             }`}
           >
             <Gavel className="w-5 h-5 text-[#071B35]" />
@@ -139,6 +154,7 @@ export function GameBiddingPanel({
           <button
             type="button"
             onClick={onSimulateRivalBid}
+            onMouseEnter={handleHover}
             className="arcade-btn arcade-btn-orange w-full py-3 sm:py-4 px-3 text-xs sm:text-sm flex items-center justify-center gap-1.5"
             title="Simulate competing franchise placing a counter-bid"
           >
@@ -158,6 +174,7 @@ export function GameBiddingPanel({
           <button
             type="button"
             onClick={onDropHammer}
+            onMouseEnter={handleHover}
             className="arcade-btn arcade-btn-dark px-3 py-1.5 text-xs text-[#B8F34A] border-[#B8F34A]/40 flex items-center gap-1.5 hover:border-[#B8F34A]"
           >
             <Gavel className="w-3.5 h-3.5" />
@@ -168,6 +185,7 @@ export function GameBiddingPanel({
           <button
             type="button"
             onClick={onCallUnsold}
+            onMouseEnter={handleHover}
             className="arcade-btn arcade-btn-dark px-3 py-1.5 text-xs text-[#FF5D68] border-[#FF5D68]/40 flex items-center gap-1.5 hover:border-[#FF5D68]"
           >
             <XCircle className="w-3.5 h-3.5" />
@@ -178,6 +196,7 @@ export function GameBiddingPanel({
           <button
             type="button"
             onClick={onNextPlayer}
+            onMouseEnter={handleHover}
             className="arcade-btn arcade-btn-dark px-3 py-1.5 text-xs text-[#35C5E8] border-[#35C5E8]/40 flex items-center gap-1.5 hover:border-[#35C5E8]"
           >
             <span>NEXT PLAYER</span>

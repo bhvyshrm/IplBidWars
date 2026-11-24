@@ -1,12 +1,10 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
 import {
   LogOut,
   Activity,
-  Volume2,
-  VolumeX,
 } from 'lucide-react';
 import { StadiumIllustration } from '@/components/game/StadiumIllustration';
 import { CartoonHostAvatar } from '@/components/game/CartoonHostAvatar';
@@ -18,6 +16,8 @@ import { GameActivitySidebar } from '@/components/auction/GameActivitySidebar';
 import { GameSoldOverlay } from '@/components/auction/GameSoldOverlay';
 import { GameUnsoldOverlay } from '@/components/auction/GameUnsoldOverlay';
 import { OrientationNotice } from '@/components/common/OrientationNotice';
+import { AudioControlPill } from '@/components/audio/AudioControlPill';
+import { useAudio } from '@/context/AudioContext';
 import {
   MOCK_PLAYERS,
   INITIAL_FRANCHISES,
@@ -33,6 +33,12 @@ interface LiveAuctionControlRoomProps {
 export function LiveAuctionControlRoom({
   initialRoomCode = 'BID2026',
 }: LiveAuctionControlRoomProps) {
+  const { playSound, stopCountdown, stopMusic } = useAudio();
+  const hasAuctionStartedRef = useRef(false);
+  const hasPlayedVictoryRef = useRef(false);
+  const lastSoldPlayerIdRef = useRef<string | null>(null);
+  const lastUnsoldPlayerIdRef = useRef<string | null>(null);
+
   // Players State
   const [players] = useState<Player[]>(MOCK_PLAYERS);
   const [activePlayerIndex, setActivePlayerIndex] = useState<number>(0);
@@ -62,7 +68,25 @@ export function LiveAuctionControlRoom({
 
   // Mobile Activity Panel Toggle
   const [showMobileActivity, setShowMobileActivity] = useState<boolean>(false);
-  const [isMuted, setIsMuted] = useState<boolean>(false);
+
+  // Stop countdown on component unmount
+  useEffect(() => {
+    return () => {
+      stopCountdown();
+    };
+  }, [stopCountdown]);
+
+  // Initial Auction Entrance Audio (auction-start followed by player-intro)
+  useEffect(() => {
+    if (!hasAuctionStartedRef.current) {
+      hasAuctionStartedRef.current = true;
+      playSound('auction-start');
+      const introTimer = setTimeout(() => {
+        playSound('player-intro');
+      }, 1600);
+      return () => clearTimeout(introTimer);
+    }
+  }, [playSound]);
 
   // Load user selected franchise and code from sessionStorage if set
   useEffect(() => {
@@ -89,8 +113,14 @@ export function LiveAuctionControlRoom({
   // Handler: Drop Hammer (SOLD)
   const handleDropHammer = useCallback(() => {
     setIsTimerRunning(false);
+    stopCountdown();
     setHammerStage(3);
     setShowSoldOverlay(true);
+
+    if (lastSoldPlayerIdRef.current !== activePlayer.id) {
+      lastSoldPlayerIdRef.current = activePlayer.id;
+      playSound('player-sold');
+    }
 
     const winner = leadingFranchise || userFranchise;
     const now = new Date();
@@ -132,7 +162,36 @@ export function LiveAuctionControlRoom({
       message: `HAMMER DOWN! ${activePlayer.name} SOLD to ${winner.shortName} for ${formatCrores(currentBid)}!`,
     };
     setEvents((prev) => [soldEvent, ...prev]);
-  }, [leadingFranchise, userFranchise, activePlayer, currentBid]);
+  }, [leadingFranchise, userFranchise, activePlayer, currentBid, playSound, stopCountdown]);
+
+  // Handler: Call Unsold
+  const handleCallUnsold = useCallback(() => {
+    setIsTimerRunning(false);
+    stopCountdown();
+    setShowUnsoldOverlay(true);
+
+    if (lastUnsoldPlayerIdRef.current !== activePlayer.id) {
+      lastUnsoldPlayerIdRef.current = activePlayer.id;
+      playSound('player-unsold');
+    }
+
+    const now = new Date();
+    const timeStr = `${now.getHours()}:${String(now.getMinutes()).padStart(2, '0')}:${String(
+      now.getSeconds()
+    ).padStart(2, '0')}`;
+
+    const unsoldEvent: BidEvent = {
+      id: `unsold-${Date.now()}`,
+      timestamp: timeStr,
+      playerId: activePlayer.id,
+      bidderUsername: 'Auctioneer Hugh',
+      franchiseId: '',
+      amount: 0,
+      type: 'UNSOLD',
+      message: `UNSOLD: ${activePlayer.name} passed to reserve pool at ${formatCrores(activePlayer.basePrice)}.`,
+    };
+    setEvents((prev) => [unsoldEvent, ...prev]);
+  }, [activePlayer, playSound, stopCountdown]);
 
   // 15-second Countdown Timer Hook
   useEffect(() => {
@@ -143,27 +202,45 @@ export function LiveAuctionControlRoom({
           const next = prev - 1;
           if (next === 6) setHammerStage(1); // Going once
           if (next === 3) setHammerStage(2); // Going twice
+
+          // Audio ticking logic
+          if (next > 5) {
+            playSound('countdown-tick');
+          } else if (next > 0) {
+            // Urgent countdown final 5 seconds (5, 4, 3, 2, 1)
+            playSound('countdown-urgent');
+          }
+
           if (next === 0) {
             setIsTimerRunning(false);
+            stopCountdown();
             if (currentBid > activePlayer.basePrice) {
               setHammerStage(3);
               handleDropHammer();
             } else {
-              setShowUnsoldOverlay(true);
+              handleCallUnsold();
             }
           }
           return next;
         });
       }, 1000);
+    } else {
+      stopCountdown();
     }
     return () => {
       if (interval) clearInterval(interval);
     };
-  }, [isTimerRunning, timerSeconds, currentBid, activePlayer.basePrice, handleDropHammer]);
+  }, [isTimerRunning, timerSeconds, currentBid, activePlayer.basePrice, handleDropHammer, handleCallUnsold, playSound, stopCountdown]);
 
   // Handler: User Places Bid
   const handlePlaceBid = (newAmount: number) => {
-    if (userFranchise.purse < newAmount) return;
+    if (userFranchise.purse < newAmount) {
+      playSound('insufficient-purse');
+      return;
+    }
+
+    stopCountdown();
+    playSound('bid-placed');
 
     setCurrentBid(newAmount);
     setLeadingFranchiseId(userFranchise.id);
@@ -197,6 +274,9 @@ export function LiveAuctionControlRoom({
       rivalFranchises[Math.floor(Math.random() * rivalFranchises.length)];
     const rivalBidAmount = Number((currentBid + 0.5).toFixed(2));
 
+    stopCountdown();
+    playSound('higher-bid');
+
     setCurrentBid(rivalBidAmount);
     setLeadingFranchiseId(randomRival.id);
     setTimerSeconds(15);
@@ -222,36 +302,23 @@ export function LiveAuctionControlRoom({
     setEvents((prev) => [newEvent, ...prev]);
   };
 
-  // Handler: Call Unsold
-  const handleCallUnsold = () => {
-    setIsTimerRunning(false);
-    setShowUnsoldOverlay(true);
-
-    const now = new Date();
-    const timeStr = `${now.getHours()}:${String(now.getMinutes()).padStart(2, '0')}:${String(
-      now.getSeconds()
-    ).padStart(2, '0')}`;
-
-    const unsoldEvent: BidEvent = {
-      id: `unsold-${Date.now()}`,
-      timestamp: timeStr,
-      playerId: activePlayer.id,
-      bidderUsername: 'Auctioneer Hugh',
-      franchiseId: '',
-      amount: 0,
-      type: 'UNSOLD',
-      message: `UNSOLD: ${activePlayer.name} passed to reserve pool at ${formatCrores(activePlayer.basePrice)}.`,
-    };
-    setEvents((prev) => [unsoldEvent, ...prev]);
-  };
-
   // Handler: Next Player
   const handleNextPlayer = () => {
+    stopCountdown();
     setShowSoldOverlay(false);
     setShowUnsoldOverlay(false);
 
     const nextIndex = (activePlayerIndex + 1) % players.length;
     setActivePlayerIndex(nextIndex);
+
+    // Check for victory celebration when all players are done
+    if (soldRoster.length + 1 >= players.length && !hasPlayedVictoryRef.current) {
+      hasPlayedVictoryRef.current = true;
+      playSound('victory');
+    } else {
+      // Sequence player-intro after sold/unsold sequence finishes
+      playSound('player-intro');
+    }
 
     const nextPlayer = players[nextIndex];
     setCurrentBid(nextPlayer.currentBid || nextPlayer.basePrice);
@@ -263,6 +330,11 @@ export function LiveAuctionControlRoom({
 
   // Handler: Select Player from Queue Strip
   const handleSelectPlayerFromQueue = (selectedPlayer: Player) => {
+    stopCountdown();
+    setShowSoldOverlay(false);
+    setShowUnsoldOverlay(false);
+    playSound('player-intro');
+
     const idx = players.findIndex((p) => p.id === selectedPlayer.id);
     if (idx !== -1) {
       setActivePlayerIndex(idx);
@@ -304,13 +376,8 @@ export function LiveAuctionControlRoom({
 
           {/* Top-Right: Sound toggle + Activity toggle on mobile + Exit */}
           <div className="flex items-center gap-2 shrink-0">
-            <button
-              onClick={() => setIsMuted(!isMuted)}
-              className="w-8 h-8 rounded-xl bg-[#071B35] border border-white/20 flex items-center justify-center text-white/70 hover:text-white transition-colors cursor-pointer"
-              title={isMuted ? 'Unmute Sound FX' : 'Mute Sound FX'}
-            >
-              {isMuted ? <VolumeX className="w-4 h-4 text-white/40" /> : <Volume2 className="w-4 h-4 text-[#B8F34A]" />}
-            </button>
+            {/* Audio Settings & Quick Mute */}
+            <AudioControlPill compact />
 
             {/* Mobile Activity Toggle */}
             <button
@@ -323,6 +390,11 @@ export function LiveAuctionControlRoom({
 
             <Link
               href="/"
+              onClick={() => {
+                playSound('button-click');
+                stopCountdown();
+                stopMusic(500);
+              }}
               className="arcade-btn arcade-btn-dark px-3 py-1.5 text-xs flex items-center gap-1.5 text-[#FF5D68] border-[#FF5D68]/30 hover:border-[#FF5D68]"
             >
               <LogOut className="w-3.5 h-3.5" />

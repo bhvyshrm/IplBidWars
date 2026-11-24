@@ -1,6 +1,9 @@
+'use client';
+
 import React, { useEffect } from 'react';
 import { X } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { audioManager } from '@/lib/audio-manager';
 
 interface ModalProps {
   isOpen: boolean;
@@ -21,9 +24,13 @@ export function Modal({
 }: ModalProps) {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        audioManager.playSound('button-click');
+        onClose();
+      }
     };
     if (isOpen) {
+      audioManager.playSound('modal-open');
       document.body.style.overflow = 'hidden';
       window.addEventListener('keydown', handleKeyDown);
     }
@@ -34,6 +41,11 @@ export function Modal({
   }, [isOpen, onClose]);
 
   if (!isOpen) return null;
+
+  const handleClose = () => {
+    audioManager.playSound('button-click');
+    onClose();
+  };
 
   const maxWidths = {
     sm: 'max-w-sm',
@@ -48,7 +60,7 @@ export function Modal({
       {/* Backdrop */}
       <div
         className="fixed inset-0 bg-black/85 backdrop-blur-sm transition-opacity"
-        onClick={onClose}
+        onClick={handleClose}
       />
 
       {/* Modal Dialog */}
@@ -63,7 +75,7 @@ export function Modal({
           <div className="flex items-center justify-between px-6 py-4 border-b border-[#242D3D] bg-[#090B10]">
             <div className="text-base font-bold text-[#F8FAFC] tracking-wide">{title}</div>
             <button
-              onClick={onClose}
+              onClick={handleClose}
               className="text-[#929BAA] hover:text-[#F8FAFC] p-1.5 rounded-xl hover:bg-[#1C2330] transition-colors cursor-pointer"
             >
               <X className="w-5 h-5" />

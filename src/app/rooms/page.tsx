@@ -13,6 +13,7 @@ import {
 } from '@/lib/mock-data';
 import { Franchise } from '@/lib/types';
 import { formatCrores } from '@/lib/utils';
+import { useAudio } from '@/context/AudioContext';
 import {
   PlusCircle,
   Users,
@@ -33,6 +34,7 @@ import {
 
 export default function RoomsPage() {
   const router = useRouter();
+  const { playSound, unlockAudio } = useAudio();
 
   // Active Tab: 'create' | 'join'
   const [activeTab, setActiveTab] = useState<'create' | 'join'>('create');
@@ -98,9 +100,11 @@ export default function RoomsPage() {
 
   const handleSelectFranchise = (franchise: Franchise) => {
     if (franchise.claimedBy && franchise.claimedBy !== 'AuctioneerPro (You)' && franchise.claimedBy !== joinPlayerName) {
+      playSound('error');
       return;
     }
 
+    playSound('selection');
     setSelectedFranchiseId(franchise.id);
     setFranchises((prev) =>
       prev.map((f) => {
@@ -129,17 +133,21 @@ export default function RoomsPage() {
   // Handle Option A: Create Room
   const handleCreateRoom = (e: React.FormEvent) => {
     e.preventDefault();
+    unlockAudio();
     setErrorMessage(null);
 
     if (!roomName.trim()) {
+      playSound('error');
       setErrorMessage('Please enter a room name.');
       return;
     }
     if (!hostName.trim()) {
+      playSound('error');
       setErrorMessage('Please enter a host manager name.');
       return;
     }
     if (minSquad >= maxSquad) {
+      playSound('error');
       setErrorMessage('Maximum squad size must be greater than minimum squad size.');
       return;
     }
@@ -157,6 +165,7 @@ export default function RoomsPage() {
       isJoined: false,
     };
 
+    playSound('room-created');
     setActiveRoomState(newRoom);
     setSuccessMessage(`Room "${roomName}" created successfully! Code: ${generatedCode}`);
     try {
@@ -169,14 +178,17 @@ export default function RoomsPage() {
   // Handle Option B: Join Room
   const handleJoinRoom = (e: React.FormEvent) => {
     e.preventDefault();
+    unlockAudio();
     setErrorMessage(null);
 
     const cleanCode = joinRoomCode.trim().toUpperCase();
     if (!cleanCode) {
+      playSound('error');
       setErrorMessage('Please enter a room code.');
       return;
     }
     if (!joinPlayerName.trim()) {
+      playSound('error');
       setErrorMessage('Please enter your player manager name.');
       return;
     }
@@ -186,6 +198,7 @@ export default function RoomsPage() {
     const isValid = validCodes.includes(cleanCode) || cleanCode.startsWith('BID');
 
     if (!isValid) {
+      playSound('error');
       setErrorMessage(`Room "${cleanCode}" not found. Try active demo code: BID2026 or WARS26.`);
       return;
     }
@@ -201,6 +214,7 @@ export default function RoomsPage() {
       isJoined: true,
     };
 
+    playSound('room-joined');
     setActiveRoomState(joinedRoom);
     setSuccessMessage(`Successfully joined room ${cleanCode}!`);
     try {
@@ -211,6 +225,7 @@ export default function RoomsPage() {
   };
 
   const copyRoomCode = (code: string) => {
+    playSound('button-click');
     if (typeof window !== 'undefined' && navigator?.clipboard?.writeText) {
       navigator.clipboard.writeText(code).then(() => {
         setCopiedCode(true);
@@ -226,6 +241,8 @@ export default function RoomsPage() {
   };
 
   const handleStartAuction = () => {
+    unlockAudio();
+    playSound('button-click');
     router.push('/auction/demo');
   };
 

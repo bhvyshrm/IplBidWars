@@ -10,18 +10,22 @@ import { FranchiseCard } from '@/components/franchise/FranchiseCard';
 import { INITIAL_FRANCHISES } from '@/lib/mock-data';
 import { Franchise } from '@/lib/types';
 import { ArrowLeft, Check } from 'lucide-react';
+import { useAudio } from '@/context/AudioContext';
 
 export default function DedicatedFranchisePage() {
   const params = useParams();
   const roomId = (params?.roomId as string) || 'WARS26';
+  const { playSound } = useAudio();
 
   const [franchises, setFranchises] = useState<Franchise[]>(INITIAL_FRANCHISES);
   const [selectedFranchiseId, setSelectedFranchiseId] = useState<string>('blr-titans');
 
   const handleSelectFranchise = (franchise: Franchise) => {
     if (franchise.claimedBy && franchise.claimedBy !== 'AuctioneerPro (You)') {
+      playSound('error');
       return;
     }
+    playSound('selection');
     setSelectedFranchiseId(franchise.id);
     setFranchises((prev) =>
       prev.map((f) => {

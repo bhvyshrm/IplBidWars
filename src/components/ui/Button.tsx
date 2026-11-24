@@ -1,5 +1,8 @@
+'use client';
+
 import React from 'react';
 import { cn } from '@/lib/utils';
+import { audioManager } from '@/lib/audio-manager';
 
 export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: 'primary' | 'secondary' | 'outline' | 'ghost' | 'danger' | 'gold' | 'orange';
@@ -7,6 +10,7 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
   fullWidth?: boolean;
   leftIcon?: React.ReactNode;
   rightIcon?: React.ReactNode;
+  disableSound?: boolean;
 }
 
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
@@ -18,8 +22,11 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       fullWidth = false,
       leftIcon,
       rightIcon,
+      disableSound = false,
       children,
       disabled,
+      onClick,
+      onMouseEnter,
       ...props
     },
     ref
@@ -51,10 +58,26 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       lg: 'text-base px-6 py-3.5 h-12 gap-2.5 font-extrabold',
     };
 
+    const handleClick = (e: React.MouseEvent<HTMLButtonElement>) => {
+      if (!disabled && !disableSound) {
+        audioManager.playSound('button-click');
+      }
+      onClick?.(e);
+    };
+
+    const handleMouseEnter = (e: React.MouseEvent<HTMLButtonElement>) => {
+      if (!disabled && !disableSound) {
+        audioManager.playSound('button-hover');
+      }
+      onMouseEnter?.(e);
+    };
+
     return (
       <button
         ref={ref}
         disabled={disabled}
+        onClick={handleClick}
+        onMouseEnter={handleMouseEnter}
         className={cn(
           baseStyles,
           variants[variant],

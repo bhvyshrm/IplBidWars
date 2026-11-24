@@ -15,6 +15,7 @@ import {
 import { INITIAL_FRANCHISES } from '@/lib/mock-data';
 import { FranchiseBadge } from './FranchiseBadge';
 import { formatCrores } from '@/lib/utils';
+import { useAudio } from '@/context/AudioContext';
 
 // ==========================================
 // 1. HOW TO PLAY MODAL
@@ -26,7 +27,25 @@ interface HowToPlayModalProps {
 }
 
 export function HowToPlayModal({ isOpen, onClose, onOpenPlayNow }: HowToPlayModalProps) {
+  const { playSound, unlockAudio } = useAudio();
+
   if (!isOpen) return null;
+
+  const handleClose = () => {
+    playSound('button-click');
+    onClose();
+  };
+
+  const handleOpenPlay = () => {
+    unlockAudio();
+    playSound('button-click');
+    onClose();
+    onOpenPlayNow();
+  };
+
+  const handleHover = () => {
+    playSound('button-hover');
+  };
 
   const steps = [
     {
@@ -66,7 +85,8 @@ export function HowToPlayModal({ isOpen, onClose, onOpenPlayNow }: HowToPlayModa
       <div className="relative w-full max-w-xl game-card-elevated p-6 sm:p-8 z-10 text-left border-2 border-[#35C5E8]/60 shadow-[0_20px_60px_rgba(0,0,0,0.85)]">
         {/* Close Button */}
         <button
-          onClick={onClose}
+          onClick={handleClose}
+          onMouseEnter={handleHover}
           className="absolute top-4 right-4 w-9 h-9 rounded-xl bg-[#071B35] border border-white/20 flex items-center justify-center text-white/70 hover:text-white hover:border-[#FF8138] transition-colors cursor-pointer"
         >
           <X className="w-5 h-5" />
@@ -116,10 +136,8 @@ export function HowToPlayModal({ isOpen, onClose, onOpenPlayNow }: HowToPlayModa
         <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-4 border-t border-white/15">
           <span className="text-xs text-white/50 font-medium">Ready to test your bidding instinct?</span>
           <button
-            onClick={() => {
-              onClose();
-              onOpenPlayNow();
-            }}
+            onClick={handleOpenPlay}
+            onMouseEnter={handleHover}
             className="arcade-btn arcade-btn-green px-6 py-2.5 text-sm w-full sm:w-auto"
           >
             LET&apos;S PLAY NOW!
@@ -139,7 +157,18 @@ interface GameRulesModalProps {
 }
 
 export function GameRulesModal({ isOpen, onClose }: GameRulesModalProps) {
+  const { playSound } = useAudio();
+
   if (!isOpen) return null;
+
+  const handleClose = () => {
+    playSound('button-click');
+    onClose();
+  };
+
+  const handleHover = () => {
+    playSound('button-hover');
+  };
 
   const rules = [
     {
@@ -182,12 +211,13 @@ export function GameRulesModal({ isOpen, onClose }: GameRulesModalProps) {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
-      <div className="fixed inset-0 bg-[#071B35]/85 backdrop-blur-md" onClick={onClose} />
+      <div className="fixed inset-0 bg-[#071B35]/85 backdrop-blur-md" onClick={handleClose} />
 
       <div className="relative w-full max-w-2xl game-card-elevated p-6 sm:p-8 z-10 text-left border-2 border-[#FFC94A]/60 shadow-[0_20px_60px_rgba(0,0,0,0.85)] max-h-[90vh] overflow-y-auto">
         {/* Close Button */}
         <button
-          onClick={onClose}
+          onClick={handleClose}
+          onMouseEnter={handleHover}
           className="absolute top-4 right-4 w-9 h-9 rounded-xl bg-[#071B35] border border-white/20 flex items-center justify-center text-white/70 hover:text-white hover:border-[#FF8138] transition-colors cursor-pointer"
         >
           <X className="w-5 h-5" />
@@ -241,7 +271,8 @@ export function GameRulesModal({ isOpen, onClose }: GameRulesModalProps) {
 
         <div className="flex justify-end">
           <button
-            onClick={onClose}
+            onClick={handleClose}
+            onMouseEnter={handleHover}
             className="arcade-btn arcade-btn-dark px-6 py-2 text-xs uppercase"
           >
             GOT IT, CLOSE RULES
@@ -262,6 +293,7 @@ interface SetupRoomModalProps {
 
 export function SetupRoomModal({ isOpen, onClose }: SetupRoomModalProps) {
   const router = useRouter();
+  const { playSound, unlockAudio } = useAudio();
   const [mode, setMode] = useState<'create' | 'join'>('create');
   const [playerName, setPlayerName] = useState('AuctioneerPro');
   const [roomCode, setRoomCode] = useState('BID2026');
@@ -269,7 +301,28 @@ export function SetupRoomModal({ isOpen, onClose }: SetupRoomModalProps) {
 
   if (!isOpen) return null;
 
+  const handleClose = () => {
+    playSound('button-click');
+    onClose();
+  };
+
+  const handleHover = () => {
+    playSound('button-hover');
+  };
+
+  const handleSelectFranchise = (id: string) => {
+    playSound('selection');
+    setSelectedFranchiseId(id);
+  };
+
+  const handleToggleMode = (newMode: 'create' | 'join') => {
+    playSound('button-click');
+    setMode(newMode);
+  };
+
   const handleEnterAuction = () => {
+    unlockAudio();
+    playSound('button-click');
     // Save selection in session storage
     if (typeof window !== 'undefined') {
       sessionStorage.setItem(
@@ -297,7 +350,8 @@ export function SetupRoomModal({ isOpen, onClose }: SetupRoomModalProps) {
       <div className="relative w-full max-w-2xl game-card-elevated p-5 sm:p-7 z-10 text-left border-2 border-[#B8F34A]/60 shadow-[0_20px_70px_rgba(0,0,0,0.9)] max-h-[92vh] overflow-y-auto">
         {/* Close Button */}
         <button
-          onClick={onClose}
+          onClick={handleClose}
+          onMouseEnter={handleHover}
           className="absolute top-4 right-4 w-9 h-9 rounded-xl bg-[#071B35] border border-white/20 flex items-center justify-center text-white/70 hover:text-white hover:border-[#FF8138] transition-colors cursor-pointer"
         >
           <X className="w-5 h-5" />
@@ -321,7 +375,8 @@ export function SetupRoomModal({ isOpen, onClose }: SetupRoomModalProps) {
         <div className="grid grid-cols-2 gap-2 p-1.5 bg-[#071B35] rounded-2xl border border-white/15 mb-4">
           <button
             type="button"
-            onClick={() => setMode('create')}
+            onClick={() => handleToggleMode('create')}
+            onMouseEnter={handleHover}
             className={`py-2 px-3 rounded-xl font-game font-black text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-2 ${
               mode === 'create'
                 ? 'bg-gradient-to-r from-[#B8F34A] to-[#90DF1E] text-[#071B35] shadow-md'
@@ -333,7 +388,8 @@ export function SetupRoomModal({ isOpen, onClose }: SetupRoomModalProps) {
           </button>
           <button
             type="button"
-            onClick={() => setMode('join')}
+            onClick={() => handleToggleMode('join')}
+            onMouseEnter={handleHover}
             className={`py-2 px-3 rounded-xl font-game font-black text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-2 ${
               mode === 'join'
                 ? 'bg-gradient-to-r from-[#35C5E8] to-[#15A2C5] text-[#071B35] shadow-md'
@@ -395,7 +451,8 @@ export function SetupRoomModal({ isOpen, onClose }: SetupRoomModalProps) {
                 <button
                   key={f.id}
                   type="button"
-                  onClick={() => setSelectedFranchiseId(f.id)}
+                  onClick={() => handleSelectFranchise(f.id)}
+                  onMouseEnter={handleHover}
                   className={`p-2.5 rounded-xl border-2 transition-all flex flex-col items-center text-center cursor-pointer relative ${
                     isSelected
                       ? 'border-[#B8F34A] bg-[#B8F34A]/15 shadow-[0_0_15px_rgba(184,243,74,0.3)] scale-[1.02]'
@@ -452,6 +509,7 @@ export function SetupRoomModal({ isOpen, onClose }: SetupRoomModalProps) {
         {/* Action Button: ENTER AUCTION */}
         <button
           onClick={handleEnterAuction}
+          onMouseEnter={handleHover}
           className="arcade-btn arcade-btn-green w-full py-3.5 text-base sm:text-lg flex items-center justify-center gap-3 tracking-wider shadow-[0_6px_0_#5E9911,0_12px_28px_rgba(184,243,74,0.45)]"
         >
           <Gavel className="w-5 h-5 text-[#071B35]" />

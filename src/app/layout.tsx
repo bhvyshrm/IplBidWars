@@ -1,6 +1,8 @@
 import type { Metadata, Viewport } from "next";
 import "./globals.css";
 import { OrientationNotice } from "@/components/common/OrientationNotice";
+import { AudioProvider } from "@/context/AudioContext";
+import { AudioSettingsModal } from "@/components/audio/AudioSettingsModal";
 
 export const metadata: Metadata = {
   title: "IPL Bid Wars — BUILD YOUR DREAM XI!",
@@ -31,8 +33,11 @@ export default function RootLayout({
   return (
     <html lang="en" className="dark">
       <body className="bg-[#101C32] text-[#FFFFFF] antialiased selection:bg-[#B8F34A] selection:text-[#071B35] min-h-screen flex flex-col font-sans">
-        {children}
-        <OrientationNotice />
+        <AudioProvider>
+          {children}
+          <OrientationNotice />
+          <AudioSettingsModal />
+        </AudioProvider>
       </body>
     </html>
   );

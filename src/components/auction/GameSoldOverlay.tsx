@@ -6,6 +6,7 @@ import { formatCrores } from '@/lib/utils';
 import { FranchiseBadge } from '@/components/game/FranchiseBadge';
 import { CartoonPlayerArt } from '@/components/game/CartoonPlayerArt';
 import { ArrowRight } from 'lucide-react';
+import { useAudio } from '@/context/AudioContext';
 
 interface GameSoldOverlayProps {
   player: Player;
@@ -20,6 +21,12 @@ export function GameSoldOverlay({
   winningFranchise,
   onNextPlayer,
 }: GameSoldOverlayProps) {
+  const { playSound } = useAudio();
+
+  const handleNext = () => {
+    playSound('button-click');
+    onNextPlayer();
+  };
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#071B35]/85 backdrop-blur-md animate-in fade-in duration-200 select-none">
       {/* Celebration Backdrop Burst */}
@@ -103,7 +110,7 @@ export function GameSoldOverlay({
 
         {/* Action Button: NEXT PLAYER */}
         <button
-          onClick={onNextPlayer}
+          onClick={handleNext}
           className="arcade-btn arcade-btn-green w-full py-3.5 sm:py-4 px-6 text-base sm:text-lg flex items-center justify-center gap-2.5 tracking-wider"
         >
           <span>CONTINUE TO NEXT PLAYER</span>

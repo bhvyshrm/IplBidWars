@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Gavel, Menu, X, Sparkles, Swords, Layers } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
+import { AudioControlPill } from '@/components/audio/AudioControlPill';
 
 interface TopNavigationProps {
   onStartPlaying?: () => void;
@@ -86,6 +87,7 @@ export function TopNavigation({ showDemoBadge = true }: TopNavigationProps) {
 
         {/* Prominent CTA on Desktop */}
         <div className="hidden md:flex items-center gap-3">
+          <AudioControlPill compact />
           <Link href="/rooms">
             <Button
               size="sm"
@@ -100,6 +102,7 @@ export function TopNavigation({ showDemoBadge = true }: TopNavigationProps) {
 
         {/* Mobile Hamburger Button */}
         <div className="flex md:hidden items-center gap-2">
+          <AudioControlPill compact />
           <Link href="/rooms">
             <Button
               size="compact"

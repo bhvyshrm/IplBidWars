@@ -17,11 +17,38 @@ import {
   SetupRoomModal,
 } from '@/components/game/GameModals';
 import { FranchiseBadge } from '@/components/game/FranchiseBadge';
+import { useAudio } from '@/context/AudioContext';
+import { AudioControlPill } from '@/components/audio/AudioControlPill';
 
 export default function HomePage() {
   const [showHowToPlay, setShowHowToPlay] = useState(false);
   const [showRules, setShowRules] = useState(false);
   const [showSetup, setShowSetup] = useState(false);
+  const { playSound, playMusic, unlockAudio } = useAudio();
+
+  const handleOpenHowToPlay = () => {
+    playSound('button-click');
+    playSound('modal-open');
+    setShowHowToPlay(true);
+  };
+
+  const handleOpenRules = () => {
+    playSound('button-click');
+    playSound('modal-open');
+    setShowRules(true);
+  };
+
+  const handlePlayNow = () => {
+    unlockAudio();
+    playSound('button-click');
+    playSound('modal-open');
+    playMusic('main-menu');
+    setShowSetup(true);
+  };
+
+  const handleHover = () => {
+    playSound('button-hover');
+  };
 
   return (
     <div className="relative min-h-screen h-screen max-h-screen overflow-hidden flex flex-col justify-between bg-[#101C32] text-white select-none">
@@ -39,8 +66,12 @@ export default function HomePage() {
 
         {/* Quick Top Controls */}
         <div className="flex items-center gap-2 sm:gap-3">
+          {/* Audio Speaker & Settings Pill */}
+          <AudioControlPill compact />
+
           <button
-            onClick={() => setShowHowToPlay(true)}
+            onClick={handleOpenHowToPlay}
+            onMouseEnter={handleHover}
             className="arcade-btn arcade-btn-dark px-3 py-1.5 text-xs flex items-center gap-1.5"
             title="How to Play"
           >
@@ -49,7 +80,8 @@ export default function HomePage() {
           </button>
 
           <button
-            onClick={() => setShowRules(true)}
+            onClick={handleOpenRules}
+            onMouseEnter={handleHover}
             className="arcade-btn arcade-btn-dark px-3 py-1.5 text-xs flex items-center gap-1.5"
             title="Game Rules"
           >
@@ -59,6 +91,11 @@ export default function HomePage() {
 
           <Link
             href="/auction/demo"
+            onClick={() => {
+              unlockAudio();
+              playSound('button-click');
+            }}
+            onMouseEnter={handleHover}
             className="arcade-btn arcade-btn-orange px-3.5 py-1.5 text-xs flex items-center gap-1.5 font-black shadow-none"
           >
             <Gavel className="w-3.5 h-3.5" />
@@ -117,7 +154,8 @@ export default function HomePage() {
         {/* Main Big Interactive PLAY NOW Action Button */}
         <div className="flex flex-col sm:flex-row items-center justify-center gap-3 sm:gap-4 w-full max-w-md">
           <button
-            onClick={() => setShowSetup(true)}
+            onClick={handlePlayNow}
+            onMouseEnter={handleHover}
             className="arcade-btn arcade-btn-green w-full py-4 sm:py-5 px-8 text-xl sm:text-2xl flex items-center justify-center gap-3 tracking-widest group shadow-[0_8px_0_#5E9911,0_16px_35px_rgba(184,243,74,0.5)]"
           >
             <Gamepad2 className="w-6 h-6 text-[#071B35] group-hover:scale-110 transition-transform" />
@@ -129,7 +167,8 @@ export default function HomePage() {
         {/* Secondary Compact Navigation Buttons */}
         <div className="flex items-center justify-center gap-3 mt-4 sm:mt-5">
           <button
-            onClick={() => setShowHowToPlay(true)}
+            onClick={handleOpenHowToPlay}
+            onMouseEnter={handleHover}
             className="arcade-btn arcade-btn-dark px-4 py-2 text-xs sm:text-sm flex items-center gap-2"
           >
             <HelpCircle className="w-4 h-4 text-[#35C5E8]" />
@@ -137,7 +176,8 @@ export default function HomePage() {
           </button>
 
           <button
-            onClick={() => setShowRules(true)}
+            onClick={handleOpenRules}
+            onMouseEnter={handleHover}
             className="arcade-btn arcade-btn-dark px-4 py-2 text-xs sm:text-sm flex items-center gap-2"
           >
             <BookOpen className="w-4 h-4 text-[#FFC94A]" />

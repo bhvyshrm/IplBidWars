@@ -5,6 +5,7 @@ import { Player } from '@/lib/types';
 import { formatCrores } from '@/lib/utils';
 import { CartoonPlayerArt } from '@/components/game/CartoonPlayerArt';
 import { ArrowRight, RotateCcw } from 'lucide-react';
+import { useAudio } from '@/context/AudioContext';
 
 interface GameUnsoldOverlayProps {
   player: Player;
@@ -17,6 +18,17 @@ export function GameUnsoldOverlay({
   onNextPlayer,
   onReAuction,
 }: GameUnsoldOverlayProps) {
+  const { playSound } = useAudio();
+
+  const handleNext = () => {
+    playSound('button-click');
+    onNextPlayer();
+  };
+
+  const handleReAuction = () => {
+    playSound('button-click');
+    onReAuction();
+  };
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#071B35]/85 backdrop-blur-md animate-in fade-in duration-200 select-none">
       <div className="relative w-full max-w-md game-card p-6 sm:p-8 text-center border-4 border-[#FF5D68] shadow-[0_20px_80px_rgba(255,93,104,0.4)] z-10 flex flex-col items-center">
@@ -56,14 +68,14 @@ export function GameUnsoldOverlay({
         {/* Actions */}
         <div className="grid grid-cols-2 gap-2.5 w-full">
           <button
-            onClick={onReAuction}
+            onClick={handleReAuction}
             className="arcade-btn arcade-btn-dark py-3 px-3 text-xs sm:text-sm flex items-center justify-center gap-1.5 text-white/90"
           >
             <RotateCcw className="w-4 h-4 text-[#FFC94A]" />
             <span>RE-AUCTION</span>
           </button>
           <button
-            onClick={onNextPlayer}
+            onClick={handleNext}
             className="arcade-btn arcade-btn-orange py-3 px-3 text-xs sm:text-sm flex items-center justify-center gap-1.5"
           >
             <span>NEXT PLAYER</span>

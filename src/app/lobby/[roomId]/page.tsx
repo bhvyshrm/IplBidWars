@@ -10,6 +10,7 @@ import { FranchiseCard } from '@/components/franchise/FranchiseCard';
 import { INITIAL_FRANCHISES, DEFAULT_DEMO_ROOM, MOCK_PARTICIPANTS } from '@/lib/mock-data';
 import { Franchise } from '@/lib/types';
 import { formatCrores } from '@/lib/utils';
+import { useAudio } from '@/context/AudioContext';
 import {
   Users,
   Copy,
@@ -26,6 +27,7 @@ export default function WaitingLobbyPage() {
   const params = useParams();
   const roomId = (params?.roomId as string) || 'BID2026';
 
+  const { playSound } = useAudio();
   const [copied, setCopied] = useState(false);
   const participants = MOCK_PARTICIPANTS;
   const [franchises, setFranchises] = useState<Franchise[]>(INITIAL_FRANCHISES);
@@ -34,6 +36,7 @@ export default function WaitingLobbyPage() {
   const [activeTab, setActiveTab] = useState<'lobby' | 'franchises'>('lobby');
 
   const copyCode = () => {
+    playSound('button-click');
     navigator.clipboard?.writeText(roomId);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
@@ -41,9 +44,11 @@ export default function WaitingLobbyPage() {
 
   const handleSelectFranchise = (franchise: Franchise) => {
     if (franchise.claimedBy && franchise.claimedBy !== 'AuctioneerPro (You)') {
+      playSound('error');
       return;
     }
 
+    playSound('selection');
     setSelectedFranchiseId(franchise.id);
     setFranchises((prev) =>
       prev.map((f) => {
