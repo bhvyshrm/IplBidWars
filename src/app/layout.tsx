@@ -3,15 +3,15 @@ import "./globals.css";
 import { OrientationNotice } from "@/components/common/OrientationNotice";
 
 export const metadata: Metadata = {
-  title: "IPL Bid Wars — BUILD. BID. DOMINATE.",
+  title: "IPL Bid Wars — BUILD YOUR DREAM XI!",
   description:
-    "Original cricket player auction multiplayer game. Pick franchises, manage your purse budget, bid against friends, and construct championship squads.",
+    "An immersive, playful, cartoon-style cricket auction video game. Pick your franchise, bid against rivals, and build your dream champion squad!",
   keywords: [
     "cricket auction",
     "ipl bid wars",
-    "cricket game",
-    "multiplayer auction",
+    "cricket video game",
     "auction simulator",
+    "dream xi",
   ],
 };
 
@@ -20,7 +20,7 @@ export const viewport: Viewport = {
   initialScale: 1,
   maximumScale: 5,
   viewportFit: "cover",
-  themeColor: "#090B10",
+  themeColor: "#071B35",
 };
 
 export default function RootLayout({
@@ -30,7 +30,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className="dark">
-      <body className="bg-[#090B10] text-[#F8FAFC] antialiased selection:bg-[#C7F36B] selection:text-[#090B10] min-h-screen flex flex-col">
+      <body className="bg-[#101C32] text-[#FFFFFF] antialiased selection:bg-[#B8F34A] selection:text-[#071B35] min-h-screen flex flex-col font-sans">
         {children}
         <OrientationNotice />
       </body>

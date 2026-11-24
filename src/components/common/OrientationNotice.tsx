@@ -68,21 +68,21 @@ export function OrientationNotice() {
     <aside
       role="status"
       aria-live="polite"
-      className="fixed bottom-4 left-3 right-3 sm:left-auto sm:right-6 sm:max-w-md z-50 animate-in fade-in slide-in-from-bottom-3 duration-300 pointer-events-auto landscape:hidden"
+      className="fixed inset-x-3 bottom-3 sm:bottom-4 sm:left-auto sm:right-6 sm:max-w-md z-50 animate-in fade-in slide-in-from-bottom-3 duration-300 pointer-events-auto landscape:hidden select-none"
     >
-      <div className="bg-[#141821]/95 backdrop-blur-md border border-[#C7F36B]/40 rounded-2xl p-4 shadow-[0_10px_35px_rgba(0,0,0,0.85)] flex items-center justify-between gap-3 text-left">
+      <div className="game-card p-3.5 border-2 border-[#B8F34A] shadow-[0_12px_40px_rgba(0,0,0,0.9)] flex items-center justify-between gap-3 text-left">
         {/* Animated Rotating Phone Icon */}
-        <div className="w-11 h-11 rounded-xl bg-[#C7F36B]/15 border border-[#C7F36B]/30 flex items-center justify-center shrink-0">
+        <div className="w-11 h-11 rounded-2xl bg-[#B8F34A]/20 border-2 border-[#B8F34A] flex items-center justify-center shrink-0">
           <svg
-            className="w-6 h-6 text-[#C7F36B] animate-rotate-phone"
+            className="w-6 h-6 text-[#B8F34A] animate-rotate-phone"
             viewBox="0 0 24 24"
             fill="none"
             stroke="currentColor"
-            strokeWidth="2"
+            strokeWidth="2.5"
             strokeLinecap="round"
             strokeLinejoin="round"
           >
-            <rect width="14" height="20" x="5" y="2" rx="2" ry="2" />
+            <rect width="14" height="20" x="5" y="2" rx="3" ry="3" />
             <path d="M12 18h.01" />
           </svg>
         </div>
@@ -90,20 +90,20 @@ export function OrientationNotice() {
         {/* Text Content */}
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-1.5">
-            <span className="w-1.5 h-1.5 rounded-full bg-[#C7F36B] animate-pulse" />
-            <h4 className="text-xs font-black uppercase tracking-wider text-[#C7F36B]">
+            <span className="w-2 h-2 rounded-full bg-[#B8F34A] animate-ping" />
+            <h4 className="font-game text-xs font-black uppercase tracking-wider text-[#B8F34A]">
               ROTATE YOUR PHONE
             </h4>
           </div>
-          <p className="text-[11px] text-[#F8FAFC] leading-snug mt-0.5">
-            Turn your phone sideways for the best auction experience.
+          <p className="font-game text-[11px] text-white/90 leading-snug mt-0.5">
+            Turn your phone sideways into landscape mode for the best stadium video game experience!
           </p>
         </div>
 
         {/* Dismiss Button */}
         <button
           onClick={handleDismiss}
-          className="p-1.5 rounded-lg text-[#929BAA] hover:text-[#F8FAFC] hover:bg-[#1C2330] transition-colors shrink-0 cursor-pointer"
+          className="w-8 h-8 rounded-xl bg-[#071B35] border border-white/20 text-white/70 hover:text-white flex items-center justify-center transition-colors shrink-0 cursor-pointer"
           aria-label="Dismiss orientation suggestion"
         >
           <X className="w-4 h-4" />

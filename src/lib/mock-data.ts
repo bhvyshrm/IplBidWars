@@ -205,6 +205,33 @@ export const INITIAL_FRANCHISES: Franchise[] = [
 
 export const MOCK_PLAYERS: Player[] = [
   {
+    id: 'p-00',
+    name: 'Rishabh Pant',
+    role: 'Wicketkeeper',
+    subRole: 'Explosive Southpaw & Dynamic WK',
+    nationality: 'India',
+    isOverseas: false,
+    age: 27,
+    battingStyle: 'Left-hand aggressive bat',
+    bowlingStyle: 'Right-arm medium (Occasional)',
+    basePrice: 2.0,
+    currentBid: 19.5,
+    status: 'IN_AUCTION',
+    stats: {
+      matches: 111,
+      runs: 3284,
+      strikeRate: 148.9,
+      average: 35.3,
+      hundreds: 1,
+      fifties: 18,
+      catches: 75,
+      stumpings: 23,
+    },
+    previousFranchise: 'Delhi Vortex',
+    marqueeTier: 'Marquee Set 1',
+    accentColor: '#FF8138',
+  },
+  {
     id: 'p-01',
     name: 'Hardik Pandya',
     role: 'All-Rounder',
