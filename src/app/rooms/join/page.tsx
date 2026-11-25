@@ -7,7 +7,7 @@ export default function JoinRoomRedirect() {
   const router = useRouter();
 
   useEffect(() => {
-    router.replace('/rooms');
+    router.replace('/rooms?tab=join');
   }, [router]);
 
   return (

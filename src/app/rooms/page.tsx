@@ -1,19 +1,21 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { TopNavigation } from '@/components/layout/TopNavigation';
 import { Footer } from '@/components/layout/Footer';
-import { Button } from '@/components/ui/Button';
-import { FranchiseCard } from '@/components/franchise/FranchiseCard';
-import {
-  INITIAL_FRANCHISES,
-  MOCK_PARTICIPANTS,
-} from '@/lib/mock-data';
-import { Franchise } from '@/lib/types';
+import { FranchiseBadge } from '@/components/game/FranchiseBadge';
+import { StadiumIllustration } from '@/components/game/StadiumIllustration';
+import { INITIAL_FRANCHISES } from '@/lib/mock-data';
 import { formatCrores } from '@/lib/utils';
 import { useAudio } from '@/context/AudioContext';
+import {
+  createNewRoom,
+  joinExistingRoom,
+  DEMO_ROOM_CODES,
+  RoomState,
+} from '@/lib/room-store';
 import {
   PlusCircle,
   Users,
@@ -24,213 +26,135 @@ import {
   ArrowRight,
   ArrowLeft,
   Sparkles,
-  KeyRound,
-  AlertCircle,
   Coins,
-  Settings2,
   Clock,
-  UserCheck,
+  AlertCircle,
+  TrendingUp,
+  Info,
 } from 'lucide-react';
 
-export default function RoomsPage() {
+function RoomsContent() {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { playSound, unlockAudio } = useAudio();
 
   // Active Tab: 'create' | 'join'
-  const [activeTab, setActiveTab] = useState<'create' | 'join'>('create');
+  const initialTab = searchParams?.get('tab') === 'join' ? 'join' : 'create';
+  const [activeTab, setActiveTab] = useState<'create' | 'join'>(initialTab);
 
-  // Franchise Selection State
-  const [franchises, setFranchises] = useState<Franchise[]>(INITIAL_FRANCHISES);
+  // --- Option A: Create Room Form State ---
+  const [hostName, setHostName] = useState('AuctioneerPro');
+  const [roomName, setRoomName] = useState('Premier Clash 2026');
+  const [maxParticipants, setMaxParticipants] = useState<number>(10);
+  const [purse, setPurse] = useState<number>(120); // Default ₹120 Cr
+  const [minSquad, setMinSquad] = useState<number>(15); // Default 15
+  const [maxSquad, setMaxSquad] = useState<number>(25); // Default 25
+  const [auctionTimer, setAuctionTimer] = useState<number>(15); // Default 15 seconds
+  const [bidIncrement, setBidIncrement] = useState<number>(0.5); // Default +₹50 L
   const [selectedFranchiseId, setSelectedFranchiseId] = useState<string>('blr-titans');
 
-  // Option A — Create Room Form State
-  const [roomName, setRoomName] = useState('Premier Clash 2026');
-  const [hostName, setHostName] = useState('AuctioneerPro');
-  const [maxPlayers, setMaxPlayers] = useState<number>(10);
-  const [virtualPurse, setVirtualPurse] = useState<number>(120); // Default ₹120 Cr
-  const [minSquad, setMinSquad] = useState<number>(18);
-  const [maxSquad, setMaxSquad] = useState<number>(25); // Default 25 players
-  const [auctionTimer, setAuctionTimer] = useState<number>(15); // Default 15 seconds
-
-  // Option B — Join Room Form State
-  const [joinRoomCode, setJoinRoomCode] = useState('');
+  // --- Option B: Join Room Form State ---
+  const [joinCode, setJoinCode] = useState('');
   const [joinPlayerName, setJoinPlayerName] = useState('CricketStrategist');
 
-  // Status & Validation
+  // Feedback State
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [createdRoom, setCreatedRoom] = useState<RoomState | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
 
-  // Active Room State (Pre-populated with active demo room so users can immediately test)
-  const [activeRoomState, setActiveRoomState] = useState<{
-    code: string;
-    roomName: string;
-    hostName: string;
-    maxPlayers: number;
-    purse: number;
-    maxSquad: number;
-    timer: number;
-    isJoined: boolean;
-  }>({
-    code: 'BID2026',
-    roomName: 'Grand Auction League 2026',
-    hostName: 'AuctioneerPro',
-    maxPlayers: 10,
-    purse: 120,
-    maxSquad: 25,
-    timer: 15,
-    isJoined: true,
-  });
-
-  // Restore room state if available in sessionStorage on initial mount
+  // Sync tab with URL if changed
   useEffect(() => {
-    try {
-      const saved = sessionStorage.getItem('ipl_bidwars_room');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        setActiveRoomState(parsed);
-        if (parsed.selectedFranchiseId) {
-          setSelectedFranchiseId(parsed.selectedFranchiseId);
-        }
-      }
-    } catch {
-      // ignore
+    const tabParam = searchParams?.get('tab');
+    if (tabParam === 'join' || tabParam === 'create') {
+      setActiveTab(tabParam);
     }
-  }, []);
+  }, [searchParams]);
 
-  const handleSelectFranchise = (franchise: Franchise) => {
-    if (franchise.claimedBy && franchise.claimedBy !== 'AuctioneerPro (You)' && franchise.claimedBy !== joinPlayerName) {
-      playSound('error');
-      return;
-    }
-
-    playSound('selection');
-    setSelectedFranchiseId(franchise.id);
-    setFranchises((prev) =>
-      prev.map((f) => {
-        if (f.id === franchise.id) {
-          return { ...f, claimedBy: 'You (Selected)' };
-        }
-        if (f.claimedBy === 'You (Selected)') {
-          return { ...f, claimedBy: undefined };
-        }
-        return f;
-      })
-    );
-
-    // Persist user selection
-    try {
-      const current = sessionStorage.getItem('ipl_bidwars_room');
-      const parsed = current ? JSON.parse(current) : activeRoomState;
-      sessionStorage.setItem('ipl_bidwars_room', JSON.stringify({ ...parsed, selectedFranchiseId: franchise.id }));
-    } catch {
-      // ignore
-    }
+  const handleTabChange = (tab: 'create' | 'join') => {
+    playSound('button-click');
+    setErrorMessage(null);
+    setActiveTab(tab);
   };
 
-  const selectedFranchise = franchises.find((f) => f.id === selectedFranchiseId) || franchises[0];
+  const handleHover = () => {
+    playSound('button-hover');
+  };
 
-  // Handle Option A: Create Room
-  const handleCreateRoom = (e: React.FormEvent) => {
+  // Franchise Selection
+  const handleSelectFranchise = (id: string) => {
+    playSound('selection');
+    setSelectedFranchiseId(id);
+  };
+
+  const selectedFranchise =
+    INITIAL_FRANCHISES.find((f) => f.id === selectedFranchiseId) || INITIAL_FRANCHISES[0];
+
+  // Submit: Create Room
+  const handleCreateSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     unlockAudio();
     setErrorMessage(null);
 
     if (!roomName.trim()) {
       playSound('error');
-      setErrorMessage('Please enter a room name.');
+      setErrorMessage('Please enter a tournament room name.');
       return;
     }
     if (!hostName.trim()) {
       playSound('error');
-      setErrorMessage('Please enter a host manager name.');
+      setErrorMessage('Please enter your host manager name.');
       return;
     }
     if (minSquad >= maxSquad) {
       playSound('error');
-      setErrorMessage('Maximum squad size must be greater than minimum squad size.');
+      setErrorMessage('Maximum squad size must be strictly greater than minimum squad size.');
+      return;
+    }
+    if (purse < 50 || purse > 300) {
+      playSound('error');
+      setErrorMessage('Virtual purse must be between ₹50 Cr and ₹300 Cr.');
       return;
     }
 
-    // Generate simulated room code
-    const generatedCode = 'BID' + Math.floor(1000 + Math.random() * 9000);
-    const newRoom = {
-      code: generatedCode,
-      roomName: roomName.trim(),
-      hostName: hostName.trim(),
-      maxPlayers,
-      purse: virtualPurse,
-      maxSquad,
-      timer: auctionTimer,
-      isJoined: false,
-    };
+    const room = createNewRoom(
+      {
+        name: roomName.trim(),
+        hostName: hostName.trim(),
+        maxParticipants,
+        purse,
+        minSquad,
+        maxSquad,
+        timerSeconds: auctionTimer,
+        bidIncrement,
+      },
+      selectedFranchiseId
+    );
 
     playSound('room-created');
-    setActiveRoomState(newRoom);
-    setSuccessMessage(`Room "${roomName}" created successfully! Code: ${generatedCode}`);
-    try {
-      sessionStorage.setItem('ipl_bidwars_room', JSON.stringify({ ...newRoom, selectedFranchiseId }));
-    } catch {
-      // ignore
-    }
+    setCreatedRoom(room);
   };
 
-  // Handle Option B: Join Room
-  const handleJoinRoom = (e: React.FormEvent) => {
+  // Submit: Join Room
+  const handleJoinSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     unlockAudio();
     setErrorMessage(null);
 
-    const cleanCode = joinRoomCode.trim().toUpperCase();
-    if (!cleanCode) {
+    const result = joinExistingRoom(joinCode, joinPlayerName);
+    if (!result.success || !result.room) {
       playSound('error');
-      setErrorMessage('Please enter a room code.');
+      setErrorMessage(result.error || 'Failed to join room.');
       return;
     }
-    if (!joinPlayerName.trim()) {
-      playSound('error');
-      setErrorMessage('Please enter your player manager name.');
-      return;
-    }
-
-    // Demo code validation: accept BID2026, WARS26, or any 6-7 char code
-    const validCodes = ['BID2026', 'WARS26', 'IPL2026', 'DEMO10'];
-    const isValid = validCodes.includes(cleanCode) || cleanCode.startsWith('BID');
-
-    if (!isValid) {
-      playSound('error');
-      setErrorMessage(`Room "${cleanCode}" not found. Try active demo code: BID2026 or WARS26.`);
-      return;
-    }
-
-    const joinedRoom = {
-      code: cleanCode,
-      roomName: cleanCode === 'BID2026' ? 'Grand Auction League 2026' : 'Premier Clash 2026',
-      hostName: 'AuctioneerPro',
-      maxPlayers: 10,
-      purse: 120,
-      maxSquad: 25,
-      timer: 15,
-      isJoined: true,
-    };
 
     playSound('room-joined');
-    setActiveRoomState(joinedRoom);
-    setSuccessMessage(`Successfully joined room ${cleanCode}!`);
-    try {
-      sessionStorage.setItem('ipl_bidwars_room', JSON.stringify({ ...joinedRoom, selectedFranchiseId }));
-    } catch {
-      // ignore
-    }
+    router.push(`/lobby/${result.room.code}`);
   };
 
-  const copyRoomCode = (code: string) => {
+  const handleCopyCode = (code: string) => {
     playSound('button-click');
     if (typeof window !== 'undefined' && navigator?.clipboard?.writeText) {
       navigator.clipboard.writeText(code).then(() => {
-        setCopiedCode(true);
-        setTimeout(() => setCopiedCode(false), 2000);
-      }).catch(() => {
         setCopiedCode(true);
         setTimeout(() => setCopiedCode(false), 2000);
       });
@@ -240,647 +164,591 @@ export default function RoomsPage() {
     }
   };
 
-  const handleStartAuction = () => {
+  const handleGoToLobby = (code: string) => {
     unlockAudio();
     playSound('button-click');
-    router.push('/auction/demo');
+    router.push(`/lobby/${code}`);
   };
 
   return (
-    <div className="min-h-screen flex flex-col stadium-bg text-[#F8FAFC]">
+    <div className="relative min-h-screen flex flex-col justify-between bg-[#101C32] text-white select-none">
+      {/* Stadium Environment Background */}
+      <StadiumIllustration showCrowd={true} showPitch={true} />
+
       <TopNavigation />
 
-      <main className="flex-1 max-w-7xl mx-auto px-4 sm:px-6 py-8 w-full">
-        {/* Header Section */}
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-8 pb-6 border-b border-[#242D3D]">
-          <div>
-            <div className="flex items-center gap-2 mb-2">
-              <Link
-                href="/"
-                className="inline-flex items-center gap-1.5 text-xs font-mono font-bold text-[#929BAA] hover:text-[#C7F36B] transition-colors py-1 px-2.5 rounded-lg bg-[#141821] border border-[#242D3D]"
-              >
-                <ArrowLeft className="w-3.5 h-3.5" />
-                <span>BACK TO HOME</span>
-              </Link>
-              <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-[#C7F36B]/15 text-[#C7F36B] border border-[#C7F36B]/30 uppercase">
-                ⚡ DEMO LOBBY • MOCK STATE
-              </span>
-            </div>
+      <main className="relative z-10 flex-1 max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-8 w-full">
+        {/* Navigation Breadcrumb & Disclaimer */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
+          <Link
+            href="/"
+            onClick={() => playSound('button-click')}
+            onMouseEnter={handleHover}
+            className="inline-flex items-center gap-1.5 text-xs font-game font-bold text-white/70 hover:text-[#B8F34A] transition-colors py-1.5 px-3 rounded-xl bg-[#071B35]/80 border border-white/15 w-fit"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>BACK TO HOME</span>
+          </Link>
 
-            <h1 className="text-3xl sm:text-4xl md:text-5xl font-black text-[#F8FAFC] uppercase tracking-tight">
-              LET&apos;S GET YOUR AUCTION STARTED.
-            </h1>
-            <p className="text-xs sm:text-sm text-[#929BAA] mt-1">
-              Gather your squad. Set the rules. Get ready to bid.
-            </p>
-          </div>
-
-          {/* Quick Direct Link to Live Auction Demo */}
-          <div className="shrink-0">
-            <Link href="/auction/demo">
-              <Button
-                variant="outline"
-                size="sm"
-                rightIcon={<ArrowRight className="w-4 h-4 text-[#C7F36B]" />}
-                className="text-xs font-bold uppercase tracking-wider"
-              >
-                Jump Straight to Demo Auction
-              </Button>
-            </Link>
+          {/* Prototype Banner */}
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#35C5E8]/10 border border-[#35C5E8]/30 text-[11px] font-game text-[#35C5E8]">
+            <Info className="w-3.5 h-3.5 shrink-0" />
+            <span>LOCAL PROTOTYPE • Matches run in simulated browser sandbox</span>
           </div>
         </div>
 
-        {/* Global Notifications */}
+        {/* Section Header */}
+        <div className="text-center mb-6">
+          <span className="font-game text-xs font-black tracking-widest text-[#B8F34A] uppercase">
+            ARCADE MATCHMAKING
+          </span>
+          <h1 className="font-display text-4xl sm:text-5xl md:text-6xl text-white tracking-wide uppercase leading-none mt-1">
+            CRICKET AUCTION ROOMS
+          </h1>
+          <p className="text-xs sm:text-sm text-white/70 max-w-lg mx-auto mt-2 font-medium">
+            Create your custom auction house or join an active match with friends using a room code.
+          </p>
+        </div>
+
+        {/* Mode Toggle Tabs (Create Room vs Join Room) */}
+        <div className="max-w-md mx-auto grid grid-cols-2 gap-2 p-1.5 bg-[#071B35]/90 rounded-2xl border-2 border-white/15 mb-8 shadow-xl">
+          <button
+            type="button"
+            onClick={() => handleTabChange('create')}
+            onMouseEnter={handleHover}
+            className={`py-2.5 px-4 rounded-xl font-game font-black text-xs sm:text-sm uppercase tracking-wider transition-all flex items-center justify-center gap-2 cursor-pointer ${
+              activeTab === 'create'
+                ? 'bg-gradient-to-r from-[#B8F34A] to-[#90DF1E] text-[#071B35] shadow-[0_0_15px_rgba(184,243,74,0.4)]'
+                : 'text-white/60 hover:text-white'
+            }`}
+          >
+            <PlusCircle className="w-4 h-4" />
+            <span>CREATE ROOM</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => handleTabChange('join')}
+            onMouseEnter={handleHover}
+            className={`py-2.5 px-4 rounded-xl font-game font-black text-xs sm:text-sm uppercase tracking-wider transition-all flex items-center justify-center gap-2 cursor-pointer ${
+              activeTab === 'join'
+                ? 'bg-gradient-to-r from-[#35C5E8] to-[#15A2C5] text-[#071B35] shadow-[0_0_15px_rgba(53,197,232,0.4)]'
+                : 'text-white/60 hover:text-white'
+            }`}
+          >
+            <Users className="w-4 h-4" />
+            <span>JOIN ROOM</span>
+          </button>
+        </div>
+
+        {/* Error Alert Box */}
         {errorMessage && (
-          <div className="mb-6 p-4 rounded-2xl bg-[#FF5D68]/15 border border-[#FF5D68]/40 text-[#FF5D68] text-xs flex items-center justify-between gap-3 animate-in fade-in">
+          <div className="max-w-xl mx-auto mb-6 p-3.5 rounded-2xl bg-[#FF5D68]/20 border border-[#FF5D68]/50 text-[#FF5D68] text-xs font-game font-bold flex items-center justify-between gap-3 animate-in fade-in">
             <div className="flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{errorMessage}</span>
             </div>
             <button
               onClick={() => setErrorMessage(null)}
-              className="text-xs font-mono underline hover:text-[#F8FAFC] cursor-pointer"
+              className="text-[10px] uppercase font-mono underline hover:text-white cursor-pointer"
             >
               Dismiss
             </button>
           </div>
         )}
 
-        {successMessage && (
-          <div className="mb-6 p-4 rounded-2xl bg-[#C7F36B]/15 border border-[#C7F36B]/40 text-[#C7F36B] text-xs flex items-center justify-between gap-3 animate-in fade-in">
-            <div className="flex items-center gap-2">
-              <Check className="w-4 h-4 shrink-0" />
-              <span className="font-bold">{successMessage}</span>
+        {/* ======================================================== */}
+        {/* TAB 1: CREATE ROOM INTERFACE                             */}
+        {/* ======================================================== */}
+        {activeTab === 'create' && (
+          <div className="game-card-elevated p-6 sm:p-8 border-2 border-[#B8F34A]/50 shadow-[0_20px_60px_rgba(0,0,0,0.85)] max-w-3xl mx-auto">
+            <div className="flex items-center gap-2 mb-2">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#B8F34A] animate-ping" />
+              <span className="font-game text-xs font-black text-[#B8F34A] uppercase tracking-wider">
+                CUSTOM ROOM CONFIGURATION
+              </span>
             </div>
-            <button
-              onClick={() => setSuccessMessage(null)}
-              className="text-xs font-mono underline hover:text-[#F8FAFC] cursor-pointer"
-            >
-              Dismiss
-            </button>
-          </div>
-        )}
-
-        {/* ROOM PREVIEW BANNER */}
-        {activeRoomState && (
-          <div className="mb-8 rounded-3xl bg-[#141821] border border-[#C7F36B] p-6 sm:p-8 shadow-[0_0_40px_rgba(199,243,107,0.18)] relative overflow-hidden">
-            <div className="absolute top-0 right-0 w-80 h-80 bg-[#C7F36B]/10 rounded-full blur-3xl pointer-events-none" />
-
-            <div className="relative z-10 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-              <div className="space-y-2">
-                <div className="flex flex-wrap items-center gap-2.5">
-                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#C7F36B]/20 text-[#C7F36B] border border-[#C7F36B]/40 animate-pulse flex items-center gap-1.5">
-                    <span className="w-2 h-2 rounded-full bg-[#C7F36B]" />
-                    LOBBY READY
-                  </span>
-                  <span className="text-xs font-mono text-[#929BAA]">
-                    Host: <strong className="text-[#F8FAFC]">{activeRoomState.hostName}</strong>
-                  </span>
-                  <span className="text-xs font-mono text-[#929BAA]">
-                    • {MOCK_PARTICIPANTS.length}/{activeRoomState.maxPlayers} Participants Connected
-                  </span>
-                </div>
-
-                <h2 className="text-2xl sm:text-3xl font-black text-[#F8FAFC] uppercase tracking-tight">
-                  {activeRoomState.roomName}
-                </h2>
-
-                {/* Settings summary badges */}
-                <div className="flex flex-wrap items-center gap-3 pt-1 text-xs font-mono text-[#929BAA]">
-                  <span className="px-2.5 py-1 rounded-xl bg-[#090B10] border border-[#242D3D] text-[#C7F36B] font-bold">
-                    Purse: {formatCrores(activeRoomState.purse)}
-                  </span>
-                  <span className="px-2.5 py-1 rounded-xl bg-[#090B10] border border-[#242D3D] text-[#F8FAFC]">
-                    Squad: Max {activeRoomState.maxSquad} Players
-                  </span>
-                  <span className="px-2.5 py-1 rounded-xl bg-[#090B10] border border-[#242D3D] text-[#FF9F43]">
-                    Timer: {activeRoomState.timer}s per bid
-                  </span>
-                  {selectedFranchise && (
-                    <span className="px-2.5 py-1 rounded-xl bg-[#090B10] border border-[#242D3D] text-[#F8FAFC] flex items-center gap-1.5">
-                      <span
-                        className="w-2.5 h-2.5 rounded-full"
-                        style={{ backgroundColor: selectedFranchise.primaryColor }}
-                      />
-                      <span>Your Franchise: <strong className="text-[#C7F36B]">{selectedFranchise.name}</strong></span>
-                    </span>
-                  )}
-                </div>
-              </div>
-
-              {/* Room Code & Start Auction Button */}
-              <div className="flex flex-wrap items-center gap-4">
-                <div className="bg-[#090B10] border border-[#242D3D] rounded-2xl px-4 py-2.5 flex items-center gap-3">
-                  <div>
-                    <span className="text-[10px] font-mono uppercase text-[#929BAA] block">Room Code</span>
-                    <span className="font-mono font-black text-xl text-[#C7F36B] tracking-wider">
-                      {activeRoomState.code}
-                    </span>
-                  </div>
-                  <button
-                    onClick={() => copyRoomCode(activeRoomState.code)}
-                    className="p-2.5 rounded-xl bg-[#1C2330] border border-[#242D3D] hover:border-[#C7F36B] text-[#929BAA] hover:text-[#F8FAFC] transition-all cursor-pointer"
-                    title="Copy Room Code"
-                  >
-                    {copiedCode ? <Check className="w-4 h-4 text-[#C7F36B]" /> : <Copy className="w-4 h-4 text-[#929BAA]" />}
-                  </button>
-                </div>
-
-                <Button
-                  size="lg"
-                  variant="primary"
-                  onClick={handleStartAuction}
-                  leftIcon={<Play className="w-5 h-5 text-[#090B10]" />}
-                  className="uppercase tracking-wider font-black shadow-xl px-7"
-                >
-                  START AUCTION
-                </Button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* MOCK PARTICIPANT LOBBY GRID */}
-        {activeRoomState && (
-          <section className="mb-10 rounded-3xl bg-[#141821] border border-[#242D3D] p-6 sm:p-8 shadow-xl">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 mb-6 border-b border-[#242D3D]">
-              <div>
-                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#1C2330] border border-[#C7F36B]/30 text-[10px] font-mono font-bold text-[#C7F36B] uppercase mb-1">
-                  <Users className="w-3 h-3" />
-                  <span>MOCK PARTICIPANT LOBBY • {MOCK_PARTICIPANTS.length}/{activeRoomState.maxPlayers} MANAGERS CONNECTED</span>
-                </div>
-                <h3 className="text-xl sm:text-2xl font-black text-[#F8FAFC] uppercase tracking-tight">
-                  Lobby Participants
-                </h3>
-                <p className="text-xs text-[#929BAA] mt-0.5">
-                  Simulated managers connected to your room awaiting auction start.
-                </p>
-              </div>
-
-              <div className="flex items-center gap-2">
-                <span className="w-2.5 h-2.5 rounded-full bg-[#C7F36B] animate-pulse" />
-                <span className="text-xs font-mono font-bold text-[#C7F36B]">LOBBY READY</span>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3.5 mb-6">
-              {MOCK_PARTICIPANTS.map((participant) => {
-                const participantFranchise = franchises.find((f) => f.id === participant.franchiseId);
-                const isCurrentUser = participant.id === 'user-host' || participant.username === hostName || participant.username === joinPlayerName;
-
-                return (
-                  <div
-                    key={participant.id}
-                    className={`p-3.5 rounded-2xl border transition-all ${
-                      isCurrentUser
-                        ? 'bg-[#1C2330] border-[#C7F36B]/60 shadow-[0_0_15px_rgba(199,243,107,0.15)] ring-1 ring-[#C7F36B]/40'
-                        : 'bg-[#090B10] border-[#242D3D]'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between mb-2">
-                      <div className="flex items-center gap-2">
-                        <div
-                          className="w-7 h-7 rounded-lg flex items-center justify-center font-black text-[10px] text-white"
-                          style={{ backgroundColor: participantFranchise?.primaryColor || '#C7F36B' }}
-                        >
-                          {participantFranchise?.shortName || 'BID'}
-                        </div>
-                        <div className="truncate">
-                          <span className="text-xs font-bold text-[#F8FAFC] block truncate">
-                            {isCurrentUser ? `${participant.username} (You)` : participant.username}
-                          </span>
-                          <span className="text-[10px] font-mono text-[#929BAA] block">
-                            {participant.isHost ? 'Host Manager' : 'Player'}
-                          </span>
-                        </div>
-                      </div>
-                      <span className="text-[10px] font-mono text-[#929BAA]">
-                        {participant.pingMs}ms
-                      </span>
-                    </div>
-
-                    <div className="flex items-center justify-between pt-2 border-t border-[#242D3D] text-[11px]">
-                      <span className="text-[#929BAA] truncate max-w-[120px]">
-                        {participantFranchise?.name || 'Unassigned'}
-                      </span>
-                      {participant.isReady ? (
-                        <span className="inline-flex items-center gap-1 font-mono font-bold text-[10px] text-[#C7F36B]">
-                          <span className="w-1.5 h-1.5 rounded-full bg-[#C7F36B]" />
-                          READY
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center gap-1 font-mono font-bold text-[10px] text-[#FF9F43]">
-                          <span className="w-1.5 h-1.5 rounded-full bg-[#FF9F43]" />
-                          CHOOSING
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-
-              {/* Open Slots */}
-              {Array.from({ length: Math.max(0, activeRoomState.maxPlayers - MOCK_PARTICIPANTS.length) }).map((_, i) => (
-                <div
-                  key={`empty-${i}`}
-                  className="p-3.5 rounded-2xl border border-dashed border-[#242D3D] bg-[#090B10]/40 flex flex-col items-center justify-center text-center py-5"
-                >
-                  <Users className="w-5 h-5 text-[#929BAA]/40 mb-1" />
-                  <span className="text-xs font-mono font-bold text-[#929BAA]/60 uppercase">
-                    Slot #{MOCK_PARTICIPANTS.length + i + 1} Open
-                  </span>
-                  <span className="text-[10px] text-[#929BAA]/40 mt-0.5">
-                    Share code: {activeRoomState.code}
-                  </span>
-                </div>
-              ))}
-            </div>
-
-            {/* Launch Banner inside lobby */}
-            <div className="pt-4 border-t border-[#242D3D] flex flex-col sm:flex-row items-center justify-between gap-4">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-[#C7F36B]/15 border border-[#C7F36B]/30 flex items-center justify-center text-[#C7F36B]">
-                  <Play className="w-5 h-5" />
-                </div>
-                <div>
-                  <h4 className="text-sm font-black text-[#F8FAFC] uppercase">
-                    All set to begin the bidding war?
-                  </h4>
-                  <p className="text-xs text-[#929BAA]">
-                    Click Start Auction to enter the live demo auction arena as {selectedFranchise?.name || 'your franchise'}.
-                  </p>
-                </div>
-              </div>
-
-              <Button
-                size="lg"
-                variant="primary"
-                onClick={handleStartAuction}
-                leftIcon={<Play className="w-5 h-5 text-[#090B10]" />}
-                className="w-full sm:w-auto uppercase tracking-wider font-black px-8 py-3.5 shadow-[0_0_25px_rgba(199,243,107,0.3)]"
-              >
-                START AUCTION
-              </Button>
-            </div>
-          </section>
-        )}
-
-        {/* DUAL OPTION CARDS (Option A: CREATE ROOM vs Option B: JOIN ROOM) */}
-        <div className="mb-12">
-          {/* Card Selector Navigation */}
-          <div className="flex items-center gap-3 mb-6">
-            <button
-              onClick={() => {
-                setActiveTab('create');
-                setErrorMessage(null);
-              }}
-              className={`flex-1 sm:flex-initial px-6 py-3 rounded-2xl font-black text-xs sm:text-sm uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-2 ${
-                activeTab === 'create'
-                  ? 'bg-[#C7F36B] text-[#090B10] shadow-[0_0_20px_rgba(199,243,107,0.3)]'
-                  : 'bg-[#141821] text-[#929BAA] hover:text-[#F8FAFC] border border-[#242D3D]'
-              }`}
-            >
-              <PlusCircle className="w-4 h-4" />
-              <span>OPTION A — CREATE ROOM</span>
-            </button>
-
-            <button
-              onClick={() => {
-                setActiveTab('join');
-                setErrorMessage(null);
-              }}
-              className={`flex-1 sm:flex-initial px-6 py-3 rounded-2xl font-black text-xs sm:text-sm uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-2 ${
-                activeTab === 'join'
-                  ? 'bg-[#C7F36B] text-[#090B10] shadow-[0_0_20px_rgba(199,243,107,0.3)]'
-                  : 'bg-[#141821] text-[#929BAA] hover:text-[#F8FAFC] border border-[#242D3D]'
-              }`}
-            >
-              <KeyRound className="w-4 h-4" />
-              <span>OPTION B — JOIN ROOM</span>
-            </button>
-          </div>
-
-          {/* OPTION A: CREATE ROOM PANEL */}
-          {activeTab === 'create' && (
-            <div className="rounded-3xl bg-[#141821] border border-[#242D3D] p-6 sm:p-8 shadow-xl">
-              <div className="mb-6 pb-4 border-b border-[#242D3D] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-xl sm:text-2xl font-black text-[#F8FAFC] uppercase tracking-tight flex items-center gap-2">
-                    <PlusCircle className="w-5 h-5 text-[#C7F36B]" />
-                    <span>Create Private Auction Room</span>
-                  </h2>
-                  <p className="text-xs text-[#929BAA] mt-0.5">
-                    Configure your game rules, starting virtual purse, and invite friends via custom room code.
-                  </p>
-                </div>
-                <span className="text-[10px] font-mono font-bold uppercase px-2.5 py-1 rounded-full bg-[#1C2330] text-[#929BAA] border border-[#242D3D]">
-                  HOST CONTROLS
-                </span>
-              </div>
-
-              <form onSubmit={handleCreateRoom} className="space-y-6">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                  {/* Host Name Input */}
-                  <div>
-                    <label className="text-xs font-mono uppercase text-[#929BAA] block mb-1.5 flex items-center gap-1.5">
-                      <UserCheck className="w-3.5 h-3.5 text-[#C7F36B]" />
-                      <span>Host Manager Name *</span>
-                    </label>
-                    <input
-                      type="text"
-                      value={hostName}
-                      onChange={(e) => setHostName(e.target.value)}
-                      required
-                      placeholder="e.g. AuctioneerPro"
-                      className="w-full px-4 py-3 bg-[#090B10] border border-[#242D3D] rounded-xl text-sm text-[#F8FAFC] placeholder-[#929BAA]/50 focus:outline-none focus:border-[#C7F36B] transition-colors"
-                    />
-                  </div>
-
-                  {/* Room Name Input */}
-                  <div>
-                    <label className="text-xs font-mono uppercase text-[#929BAA] block mb-1.5 flex items-center gap-1.5">
-                      <Settings2 className="w-3.5 h-3.5 text-[#C7F36B]" />
-                      <span>Room Name *</span>
-                    </label>
-                    <input
-                      type="text"
-                      value={roomName}
-                      onChange={(e) => setRoomName(e.target.value)}
-                      required
-                      placeholder="e.g. Premier Clash 2026"
-                      className="w-full px-4 py-3 bg-[#090B10] border border-[#242D3D] rounded-xl text-sm text-[#F8FAFC] placeholder-[#929BAA]/50 focus:outline-none focus:border-[#C7F36B] transition-colors"
-                    />
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-5 pt-2">
-                  {/* Maximum Players Selector (2-10) */}
-                  <div>
-                    <label className="text-xs font-mono uppercase text-[#929BAA] block mb-1.5 flex items-center gap-1.5">
-                      <Users className="w-3.5 h-3.5 text-[#FF9F43]" />
-                      <span>Max Players (2–10)</span>
-                    </label>
-                    <select
-                      value={maxPlayers}
-                      onChange={(e) => setMaxPlayers(Number(e.target.value))}
-                      className="w-full px-4 py-3 bg-[#090B10] border border-[#242D3D] rounded-xl text-sm text-[#F8FAFC] font-mono focus:outline-none focus:border-[#C7F36B] cursor-pointer"
-                    >
-                      <option value={2}>2 Players (Heads Up)</option>
-                      <option value={4}>4 Players (Mini League)</option>
-                      <option value={6}>6 Players</option>
-                      <option value={8}>8 Players</option>
-                      <option value={10}>10 Players (Full League)</option>
-                    </select>
-                  </div>
-
-                  {/* Starting Virtual Purse Setting (Default ₹120 Cr) */}
-                  <div>
-                    <div className="flex items-center justify-between mb-1.5">
-                      <label className="text-xs font-mono uppercase text-[#929BAA] flex items-center gap-1.5">
-                        <Coins className="w-3.5 h-3.5 text-[#C7F36B]" />
-                        <span>Starting Purse</span>
-                      </label>
-                      <span className="font-mono font-black text-sm text-[#C7F36B]">
-                        {formatCrores(virtualPurse)}
-                      </span>
-                    </div>
-                    <select
-                      value={virtualPurse}
-                      onChange={(e) => setVirtualPurse(Number(e.target.value))}
-                      className="w-full px-4 py-3 bg-[#090B10] border border-[#242D3D] rounded-xl text-sm text-[#F8FAFC] font-mono focus:outline-none focus:border-[#C7F36B] cursor-pointer"
-                    >
-                      <option value={80}>₹80.00 Cr</option>
-                      <option value={100}>₹100.00 Cr</option>
-                      <option value={120}>₹120.00 Cr (Demo Default)</option>
-                      <option value={150}>₹150.00 Cr (High Roller)</option>
-                    </select>
-                  </div>
-
-                  {/* Auction Timer Setting (Default 15 seconds) */}
-                  <div>
-                    <label className="text-xs font-mono uppercase text-[#929BAA] block mb-1.5 flex items-center gap-1.5">
-                      <Clock className="w-3.5 h-3.5 text-[#F5C451]" />
-                      <span>Auction Timer</span>
-                    </label>
-                    <select
-                      value={auctionTimer}
-                      onChange={(e) => setAuctionTimer(Number(e.target.value))}
-                      className="w-full px-4 py-3 bg-[#090B10] border border-[#242D3D] rounded-xl text-sm text-[#F8FAFC] font-mono focus:outline-none focus:border-[#C7F36B] cursor-pointer"
-                    >
-                      <option value={10}>10 Seconds (Blitz)</option>
-                      <option value={15}>15 Seconds (Demo Default)</option>
-                      <option value={20}>20 Seconds (Tactical)</option>
-                      <option value={30}>30 Seconds (Relaxed)</option>
-                    </select>
-                  </div>
-                </div>
-
-                {/* Squad Limits Setting (Default 25 players) */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 pt-2">
-                  <div>
-                    <label className="text-xs font-mono uppercase text-[#929BAA] block mb-1.5">
-                      Minimum Squad Target
-                    </label>
-                    <input
-                      type="number"
-                      min="12"
-                      max="20"
-                      value={minSquad}
-                      onChange={(e) => setMinSquad(Number(e.target.value))}
-                      className="w-full px-4 py-2.5 bg-[#090B10] border border-[#242D3D] rounded-xl text-sm text-[#F8FAFC] font-mono focus:outline-none focus:border-[#C7F36B]"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="text-xs font-mono uppercase text-[#929BAA] block mb-1.5">
-                      Maximum Squad Target (Demo Default: 25)
-                    </label>
-                    <input
-                      type="number"
-                      min="18"
-                      max="28"
-                      value={maxSquad}
-                      onChange={(e) => setMaxSquad(Number(e.target.value))}
-                      className="w-full px-4 py-2.5 bg-[#090B10] border border-[#242D3D] rounded-xl text-sm text-[#F8FAFC] font-mono focus:outline-none focus:border-[#C7F36B]"
-                    />
-                  </div>
-                </div>
-
-                <div className="pt-4 flex flex-col sm:flex-row items-center justify-between gap-4 border-t border-[#242D3D]">
-                  <p className="text-xs text-[#929BAA]">
-                    * Configurable prototype defaults. Generates mock code and initializes simulated lobby.
-                  </p>
-
-                  <Button
-                    type="submit"
-                    size="lg"
-                    variant="primary"
-                    rightIcon={<ArrowRight className="w-5 h-5 text-[#090B10]" />}
-                    className="w-full sm:w-auto uppercase tracking-wider font-black px-8"
-                  >
-                    CREATE ROOM
-                  </Button>
-                </div>
-              </form>
-            </div>
-          )}
-
-          {/* OPTION B: JOIN ROOM PANEL */}
-          {activeTab === 'join' && (
-            <div className="rounded-3xl bg-[#141821] border border-[#242D3D] p-6 sm:p-8 shadow-xl max-w-2xl mx-auto">
-              <div className="text-center mb-6 pb-4 border-b border-[#242D3D]">
-                <div className="w-12 h-12 rounded-2xl bg-[#C7F36B]/15 border border-[#C7F36B]/30 flex items-center justify-center mx-auto mb-3 shadow-[0_0_20px_rgba(199,243,107,0.2)]">
-                  <KeyRound className="w-6 h-6 text-[#C7F36B]" />
-                </div>
-                <h2 className="text-2xl font-black text-[#F8FAFC] uppercase tracking-tight">
-                  Join Existing Auction Room
-                </h2>
-                <p className="text-xs text-[#929BAA] mt-1">
-                  Enter the room invitation code provided by your host to enter the lobby.
-                </p>
-              </div>
-
-              <form onSubmit={handleJoinRoom} className="space-y-5">
-                <div>
-                  <label className="text-xs font-mono uppercase text-[#929BAA] block mb-1.5">
-                    Room Code *
-                  </label>
-                  <input
-                    type="text"
-                    maxLength={10}
-                    value={joinRoomCode}
-                    onChange={(e) => {
-                      setJoinRoomCode(e.target.value.toUpperCase());
-                      setErrorMessage(null);
-                    }}
-                    placeholder="e.g. BID2026 or WARS26"
-                    className="w-full px-4 py-3.5 bg-[#090B10] border border-[#242D3D] rounded-xl text-center text-lg font-mono font-black tracking-widest text-[#C7F36B] uppercase placeholder-[#929BAA]/40 focus:outline-none focus:border-[#C7F36B]"
-                  />
-                </div>
-
-                <div>
-                  <label className="text-xs font-mono uppercase text-[#929BAA] block mb-1.5">
-                    Manager Display Name *
-                  </label>
-                  <input
-                    type="text"
-                    value={joinPlayerName}
-                    onChange={(e) => setJoinPlayerName(e.target.value)}
-                    required
-                    placeholder="Your username"
-                    className="w-full px-4 py-3 bg-[#090B10] border border-[#242D3D] rounded-xl text-sm text-[#F8FAFC] placeholder-[#929BAA]/40 focus:outline-none focus:border-[#C7F36B]"
-                  />
-                </div>
-
-                {/* Quick Demo Code Test helper button */}
-                <div className="pt-1">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setJoinRoomCode('BID2026');
-                      setErrorMessage(null);
-                    }}
-                    className="w-full py-2.5 px-3.5 rounded-xl bg-[#1C2330] border border-[#242D3D] hover:border-[#C7F36B]/60 text-xs text-[#929BAA] hover:text-[#F8FAFC] transition-colors flex items-center justify-between cursor-pointer"
-                  >
-                    <span className="flex items-center gap-1.5">
-                      <Sparkles className="w-3.5 h-3.5 text-[#C7F36B]" />
-                      <span>Click to autofill recommended demo code:</span>
-                    </span>
-                    <span className="font-mono font-bold text-[#C7F36B]">BID2026</span>
-                  </button>
-                </div>
-
-                <Button
-                  type="submit"
-                  size="lg"
-                  variant="primary"
-                  fullWidth
-                  rightIcon={<ArrowRight className="w-5 h-5 text-[#090B10]" />}
-                  className="uppercase tracking-wider font-black py-3.5"
-                >
-                  JOIN ROOM
-                </Button>
-              </form>
-            </div>
-          )}
-        </div>
-
-        {/* FRANCHISE SELECTION AREA */}
-        <section className="pt-6 border-t border-[#242D3D]">
-          <div className="mb-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#141821] border border-[#242D3D] text-[10px] font-mono font-bold text-[#C7F36B] uppercase mb-2">
-                <Shield className="w-3 h-3" />
-                <span>FRANCHISE SELECTION</span>
-              </div>
-              <h2 className="text-2xl sm:text-3xl font-black text-[#F8FAFC] uppercase tracking-tight">
-                Pick Your Franchise Identity
-              </h2>
-              <p className="text-xs text-[#929BAA] mt-0.5">
-                Choose one of 10 original cricket clubs. Your selection will carry into the live auction room.
-              </p>
-            </div>
-
-            {selectedFranchise && (
-              <div className="flex items-center gap-3 bg-[#141821] border border-[#C7F36B]/40 px-4 py-2 rounded-2xl">
-                <div
-                  className="w-8 h-8 rounded-lg flex items-center justify-center font-black text-xs text-white"
-                  style={{ backgroundColor: selectedFranchise.primaryColor }}
-                >
-                  {selectedFranchise.shortName}
-                </div>
-                <div className="text-left">
-                  <span className="text-[10px] font-mono text-[#929BAA] uppercase block">Selected Team</span>
-                  <span className="text-xs font-bold text-[#F8FAFC]">{selectedFranchise.name}</span>
-                </div>
-              </div>
-            )}
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
-            {franchises.map((f) => {
-              const isSelected = f.id === selectedFranchiseId;
-              const isClaimedByOther = !!f.claimedBy && f.claimedBy !== 'You (Selected)' && f.claimedBy !== 'AuctioneerPro (You)';
-              const claimedByCurrentUser = isSelected || f.claimedBy === 'You (Selected)';
-
-              return (
-                <FranchiseCard
-                  key={f.id}
-                  franchise={f}
-                  isSelected={isSelected}
-                  isClaimedByOther={isClaimedByOther}
-                  claimedByCurrentUser={claimedByCurrentUser}
-                  onSelect={handleSelectFranchise}
-                />
-              );
-            })}
-          </div>
-        </section>
-
-        {/* Bottom CTA to Auction Demo */}
-        <div className="mt-12 p-6 sm:p-8 rounded-3xl bg-[#141821] border border-[#242D3D] flex flex-col sm:flex-row items-center justify-between gap-6 text-center sm:text-left">
-          <div>
-            <h3 className="text-lg sm:text-xl font-black text-[#F8FAFC] uppercase tracking-tight">
-              Ready to enter the bidding war?
-            </h3>
-            <p className="text-xs text-[#929BAA] mt-1">
-              Your room and franchise configurations are saved in local demo state.
+            <h2 className="font-display text-3xl sm:text-4xl text-white uppercase tracking-wide mb-1">
+              HOST YOUR AUCTION BATTLE
+            </h2>
+            <p className="text-xs sm:text-sm text-[#35C5E8] font-medium mb-6">
+              Configure virtual purse, squad parameters, and gavel countdown timer.
             </p>
-          </div>
 
-          <Button
-            size="lg"
-            variant="primary"
-            onClick={handleStartAuction}
-            rightIcon={<ArrowRight className="w-5 h-5 text-[#090B10]" />}
-            className="uppercase tracking-wider font-black w-full sm:w-auto px-8 shadow-[0_0_25px_rgba(199,243,107,0.3)]"
-          >
-            CONTINUE TO AUCTION DEMO
-          </Button>
-        </div>
+            <form onSubmit={handleCreateSubmit} className="space-y-6">
+              {/* Row 1: Player Name & Room Name */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="block font-game text-[11px] font-black uppercase text-white/80 mb-1.5 tracking-wider">
+                    YOUR HOST GAMERTAG
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={hostName}
+                    onChange={(e) => setHostName(e.target.value)}
+                    placeholder="e.g. AuctioneerPro"
+                    className="w-full bg-[#071B35] border-2 border-white/20 rounded-xl px-4 py-2.5 font-game font-bold text-white text-sm focus:border-[#B8F34A] outline-none transition-colors"
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-game text-[11px] font-black uppercase text-white/80 mb-1.5 tracking-wider">
+                    ROOM / TOURNAMENT NAME
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={roomName}
+                    onChange={(e) => setRoomName(e.target.value)}
+                    placeholder="e.g. Premier Clash 2026"
+                    className="w-full bg-[#071B35] border-2 border-white/20 rounded-xl px-4 py-2.5 font-game font-bold text-white text-sm focus:border-[#B8F34A] outline-none transition-colors"
+                  />
+                </div>
+              </div>
+
+              {/* Row 2: Sliders & Settings Grid */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                {/* Virtual Purse */}
+                <div className="bg-[#071B35]/80 border border-white/15 rounded-2xl p-4">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="font-game text-xs font-black uppercase text-white/80 flex items-center gap-1.5">
+                      <Coins className="w-4 h-4 text-[#FFC94A]" />
+                      <span>VIRTUAL PURSE</span>
+                    </span>
+                    <span className="font-numbers font-black text-sm text-[#B8F34A]">
+                      ₹{purse} Cr
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min="60"
+                    max="200"
+                    step="10"
+                    value={purse}
+                    onChange={(e) => setPurse(Number(e.target.value))}
+                    className="w-full accent-[#B8F34A] bg-white/10 h-2 rounded-lg cursor-pointer"
+                  />
+                  <div className="flex justify-between text-[10px] font-game text-white/40 mt-1">
+                    <span>₹60 Cr</span>
+                    <span className="text-[#B8F34A] font-bold">DEFAULT: ₹120 Cr</span>
+                    <span>₹200 Cr</span>
+                  </div>
+                </div>
+
+                {/* Auction Timer */}
+                <div className="bg-[#071B35]/80 border border-white/15 rounded-2xl p-4">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="font-game text-xs font-black uppercase text-white/80 flex items-center gap-1.5">
+                      <Clock className="w-4 h-4 text-[#35C5E8]" />
+                      <span>AUCTION TIMER</span>
+                    </span>
+                    <span className="font-numbers font-black text-sm text-[#35C5E8]">
+                      {auctionTimer}s
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-4 gap-1.5">
+                    {[10, 15, 20, 30].map((t) => (
+                      <button
+                        key={t}
+                        type="button"
+                        onClick={() => {
+                          playSound('button-click');
+                          setAuctionTimer(t);
+                        }}
+                        className={`py-1.5 rounded-xl font-game font-black text-xs uppercase border transition-all cursor-pointer ${
+                          auctionTimer === t
+                            ? 'bg-[#35C5E8] text-[#071B35] border-white shadow-[0_0_10px_rgba(53,197,232,0.4)]'
+                            : 'bg-[#071B35] text-white/70 border-white/10 hover:border-white/30'
+                        }`}
+                      >
+                        {t}s
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Squad Limits: Min 15, Max 25 */}
+                <div className="bg-[#071B35]/80 border border-white/15 rounded-2xl p-4">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="font-game text-xs font-black uppercase text-white/80 flex items-center gap-1.5">
+                      <Shield className="w-4 h-4 text-[#FF8138]" />
+                      <span>SQUAD COMPOSITION</span>
+                    </span>
+                    <span className="font-numbers font-black text-xs text-[#FFC94A]">
+                      {minSquad} – {maxSquad} Slots
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2 text-center">
+                    <div>
+                      <span className="block text-[10px] font-game text-white/50 mb-1">
+                        MIN SQUAD
+                      </span>
+                      <div className="flex items-center justify-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playSound('button-click');
+                            setMinSquad(Math.max(12, minSquad - 1));
+                          }}
+                          className="w-7 h-7 rounded-lg bg-[#071B35] border border-white/20 text-white font-bold cursor-pointer"
+                        >
+                          -
+                        </button>
+                        <span className="font-numbers font-black text-sm text-white">
+                          {minSquad}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playSound('button-click');
+                            setMinSquad(Math.min(maxSquad - 1, minSquad + 1));
+                          }}
+                          className="w-7 h-7 rounded-lg bg-[#071B35] border border-white/20 text-white font-bold cursor-pointer"
+                        >
+                          +
+                        </button>
+                      </div>
+                    </div>
+                    <div>
+                      <span className="block text-[10px] font-game text-white/50 mb-1">
+                        MAX SQUAD
+                      </span>
+                      <div className="flex items-center justify-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playSound('button-click');
+                            setMaxSquad(Math.max(minSquad + 1, maxSquad - 1));
+                          }}
+                          className="w-7 h-7 rounded-lg bg-[#071B35] border border-white/20 text-white font-bold cursor-pointer"
+                        >
+                          -
+                        </button>
+                        <span className="font-numbers font-black text-sm text-white">
+                          {maxSquad}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            playSound('button-click');
+                            setMaxSquad(Math.min(30, maxSquad + 1));
+                          }}
+                          className="w-7 h-7 rounded-lg bg-[#071B35] border border-white/20 text-white font-bold cursor-pointer"
+                        >
+                          +
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Maximum Participants (2–10) */}
+                <div className="bg-[#071B35]/80 border border-white/15 rounded-2xl p-4">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="font-game text-xs font-black uppercase text-white/80 flex items-center gap-1.5">
+                      <Users className="w-4 h-4 text-[#35C5E8]" />
+                      <span>MAX PARTICIPANTS</span>
+                    </span>
+                    <span className="font-numbers font-black text-xs text-[#35C5E8]">
+                      {maxParticipants} Players (2–10)
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between gap-3">
+                    <input
+                      type="range"
+                      min="2"
+                      max="10"
+                      step="1"
+                      value={maxParticipants}
+                      onChange={(e) => {
+                        playSound('selection');
+                        setMaxParticipants(Number(e.target.value));
+                      }}
+                      className="w-full accent-[#35C5E8] bg-white/10 h-2 rounded-lg cursor-pointer"
+                    />
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playSound('button-click');
+                          setMaxParticipants(Math.max(2, maxParticipants - 1));
+                        }}
+                        className="w-7 h-7 rounded-lg bg-[#071B35] border border-white/20 text-white font-bold cursor-pointer"
+                      >
+                        -
+                      </button>
+                      <span className="w-6 text-center font-numbers font-black text-sm text-white">
+                        {maxParticipants}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playSound('button-click');
+                          setMaxParticipants(Math.min(10, maxParticipants + 1));
+                        }}
+                        className="w-7 h-7 rounded-lg bg-[#071B35] border border-white/20 text-white font-bold cursor-pointer"
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Bid Increment */}
+                <div className="bg-[#071B35]/80 border border-white/15 rounded-2xl p-4 sm:col-span-2">
+                  <div className="flex items-center justify-between mb-2">
+                    <span className="font-game text-xs font-black uppercase text-white/80 flex items-center gap-1.5">
+                      <TrendingUp className="w-4 h-4 text-[#B8F34A]" />
+                      <span>BID INCREMENT</span>
+                    </span>
+                    <span className="font-numbers font-black text-xs text-[#B8F34A]">
+                      +₹{bidIncrement >= 1 ? `${bidIncrement} Cr` : `${bidIncrement * 100} L`}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 gap-2">
+                    {[
+                      { label: '+25 L', val: 0.25 },
+                      { label: '+50 L (Default)', val: 0.5 },
+                      { label: '+1.0 Cr', val: 1.0 },
+                    ].map((inc) => (
+                      <button
+                        key={inc.val}
+                        type="button"
+                        onClick={() => {
+                          playSound('selection');
+                          setBidIncrement(inc.val);
+                        }}
+                        className={`py-2 rounded-xl font-game font-black text-xs uppercase border transition-all cursor-pointer ${
+                          bidIncrement === inc.val
+                            ? 'bg-[#B8F34A] text-[#071B35] border-white shadow-[0_0_10px_rgba(184,243,74,0.4)]'
+                            : 'bg-[#071B35] text-white/70 border-white/10 hover:border-white/30'
+                        }`}
+                      >
+                        {inc.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Franchise Selection (Pick Your Team) */}
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <label className="font-game text-xs font-black uppercase text-white/90 tracking-wider">
+                    CLAIM YOUR HOST FRANCHISE (10 AVAILABLE)
+                  </label>
+                  <span className="font-game text-xs font-black text-[#B8F34A]">
+                    SELECTED: {selectedFranchise.name}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 max-h-48 overflow-y-auto p-1.5 bg-[#071B35]/80 rounded-2xl border border-white/15">
+                  {INITIAL_FRANCHISES.map((f) => {
+                    const isSelected = f.id === selectedFranchiseId;
+                    return (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => handleSelectFranchise(f.id)}
+                        onMouseEnter={handleHover}
+                        className={`p-2.5 rounded-xl border-2 transition-all flex flex-col items-center text-center cursor-pointer relative ${
+                          isSelected
+                            ? 'border-[#B8F34A] bg-[#B8F34A]/15 shadow-[0_0_15px_rgba(184,243,74,0.3)] scale-[1.02]'
+                            : 'border-white/10 hover:border-white/30 bg-[#071B35]'
+                        }`}
+                      >
+                        <FranchiseBadge
+                          shortName={f.shortName}
+                          primaryColor={f.primaryColor}
+                          secondaryColor={f.secondaryColor}
+                          size="sm"
+                          isActive={isSelected}
+                        />
+                        <span className="font-game font-black text-[11px] text-white mt-1.5 truncate max-w-full">
+                          {f.shortName}
+                        </span>
+                        <span className="font-numbers text-[9px] text-[#35C5E8]">
+                          {formatCrores(purse)}
+                        </span>
+                        {isSelected && (
+                          <div className="absolute top-1 right-1 w-4 h-4 rounded-full bg-[#B8F34A] text-[#071B35] flex items-center justify-center">
+                            <Check className="w-2.5 h-2.5 stroke-[3]" />
+                          </div>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Action Submit Button */}
+              <button
+                type="submit"
+                onMouseEnter={handleHover}
+                className="arcade-btn arcade-btn-green w-full py-4 text-base sm:text-lg flex items-center justify-center gap-3 tracking-wider shadow-[0_6px_0_#5E9911,0_15px_30px_rgba(184,243,74,0.4)] cursor-pointer"
+              >
+                <PlusCircle className="w-5 h-5 text-[#071B35]" />
+                <span>CREATE TOURNAMENT ROOM & ENTER LOBBY</span>
+                <ArrowRight className="w-5 h-5 text-[#071B35]" />
+              </button>
+            </form>
+          </div>
+        )}
+
+        {/* ======================================================== */}
+        {/* TAB 2: JOIN ROOM INTERFACE                               */}
+        {/* ======================================================== */}
+        {activeTab === 'join' && (
+          <div className="game-card-elevated p-6 sm:p-8 border-2 border-[#35C5E8]/50 shadow-[0_20px_60px_rgba(0,0,0,0.85)] max-w-xl mx-auto">
+            <div className="flex items-center gap-2 mb-2">
+              <span className="w-2.5 h-2.5 rounded-full bg-[#35C5E8] animate-ping" />
+              <span className="font-game text-xs font-black text-[#35C5E8] uppercase tracking-wider">
+                JOIN EXISTING MATCH
+              </span>
+            </div>
+            <h2 className="font-display text-3xl sm:text-4xl text-white uppercase tracking-wide mb-1">
+              ENTER ROOM CODE
+            </h2>
+            <p className="text-xs sm:text-sm text-white/70 font-medium mb-6">
+              Type the 6–7 digit code shared by your tournament host or pick an active demo match.
+            </p>
+
+            <form onSubmit={handleJoinSubmit} className="space-y-5">
+              <div>
+                <label className="block font-game text-[11px] font-black uppercase text-white/80 mb-1.5 tracking-wider">
+                  YOUR PLAYER MANAGER NAME
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={joinPlayerName}
+                  onChange={(e) => setJoinPlayerName(e.target.value)}
+                  placeholder="Enter manager name"
+                  className="w-full bg-[#071B35] border-2 border-white/20 rounded-xl px-4 py-2.5 font-game font-bold text-white text-sm focus:border-[#35C5E8] outline-none transition-colors"
+                />
+              </div>
+
+              <div>
+                <label className="block font-game text-[11px] font-black uppercase text-white/80 mb-1.5 tracking-wider">
+                  ROOM CODE
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={joinCode}
+                  onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
+                  placeholder="e.g. BID2026"
+                  className="w-full bg-[#071B35] border-2 border-white/20 rounded-xl px-4 py-3 font-numbers font-black text-2xl text-[#FFC94A] tracking-widest uppercase focus:border-[#FFC94A] outline-none transition-colors text-center"
+                />
+              </div>
+
+              {/* Demo Room Support Chips */}
+              <div>
+                <span className="block text-[10px] font-game font-bold uppercase text-white/50 mb-2">
+                  CLICK TO QUICK-LOAD ACTIVE DEMO ROOMS:
+                </span>
+                <div className="flex flex-wrap gap-2">
+                  {DEMO_ROOM_CODES.map((code) => (
+                    <button
+                      key={code}
+                      type="button"
+                      onClick={() => {
+                        playSound('button-click');
+                        setJoinCode(code);
+                      }}
+                      onMouseEnter={handleHover}
+                      className="px-3 py-1.5 rounded-xl bg-[#071B35] border border-white/15 hover:border-[#35C5E8] text-xs font-numbers font-bold text-[#35C5E8] transition-all cursor-pointer flex items-center gap-1.5"
+                    >
+                      <span>#{code}</span>
+                      <span className="text-[10px] text-white/40 font-game">
+                        {code === 'BID2026' ? 'Mega' : code === 'WARS26' ? 'Clash' : 'Blitz'}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Action Button: Join Room */}
+              <button
+                type="submit"
+                onMouseEnter={handleHover}
+                className="arcade-btn arcade-btn-orange w-full py-4 text-base sm:text-lg flex items-center justify-center gap-3 tracking-wider shadow-[0_6px_0_#A85108,0_15px_30px_rgba(255,129,56,0.4)] cursor-pointer mt-4"
+              >
+                <Users className="w-5 h-5 text-[#071B35]" />
+                <span>JOIN TOURNAMENT LOBBY</span>
+                <ArrowRight className="w-5 h-5 text-[#071B35]" />
+              </button>
+            </form>
+          </div>
+        )}
+
+        {/* ======================================================== */}
+        {/* ROOM CREATED CONFIRMATION MODAL                          */}
+        {/* ======================================================== */}
+        {createdRoom && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#071B35]/90 backdrop-blur-md animate-in fade-in duration-200">
+            <div className="relative w-full max-w-lg game-card-elevated p-6 sm:p-8 text-center border-4 border-[#B8F34A] shadow-[0_20px_80px_rgba(184,243,74,0.4)] z-10 flex flex-col items-center">
+              <div className="w-16 h-16 rounded-2xl bg-[#B8F34A]/20 border-2 border-[#B8F34A] flex items-center justify-center mb-3 text-[#B8F34A] animate-bounce">
+                <Sparkles className="w-8 h-8" />
+              </div>
+
+              <span className="font-game text-xs font-black tracking-widest text-[#B8F34A] uppercase">
+                ROOM CREATED SUCCESSFULLY!
+              </span>
+              <h3 className="font-display text-3xl sm:text-4xl text-white uppercase tracking-wide mt-1 mb-2">
+                {createdRoom.settings.name}
+              </h3>
+              <p className="text-xs text-white/70 max-w-sm mb-5">
+                Share this unique room code with your friends so they can join your cricket auction lobby.
+              </p>
+
+              {/* Big Copyable Code Card */}
+              <div className="w-full bg-[#071B35] border-2 border-dashed border-[#FFC94A] rounded-2xl p-4 flex items-center justify-between gap-3 mb-6">
+                <div className="text-left">
+                  <span className="text-[10px] font-game text-white/50 uppercase block">
+                    ROOM INVITATION CODE
+                  </span>
+                  <span className="font-numbers font-black text-2xl sm:text-3xl text-[#FFC94A] tracking-widest">
+                    #{createdRoom.code}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleCopyCode(createdRoom.code)}
+                  className={`arcade-btn px-4 py-2 text-xs flex items-center gap-1.5 cursor-pointer ${
+                    copiedCode ? 'arcade-btn-green' : 'arcade-btn-dark border-white/30'
+                  }`}
+                >
+                  {copiedCode ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                  <span>{copiedCode ? 'COPIED!' : 'COPY CODE'}</span>
+                </button>
+              </div>
+
+              {/* Action to proceed to Lobby */}
+              <button
+                type="button"
+                onClick={() => handleGoToLobby(createdRoom.code)}
+                className="arcade-btn arcade-btn-green w-full py-4 text-base sm:text-lg flex items-center justify-center gap-2 tracking-wider shadow-[0_6px_0_#5E9911,0_15px_30px_rgba(184,243,74,0.4)] cursor-pointer"
+              >
+                <Play className="w-5 h-5 text-[#071B35]" />
+                <span>STEP INTO LOBBY ARENA</span>
+                <ArrowRight className="w-5 h-5 text-[#071B35]" />
+              </button>
+            </div>
+          </div>
+        )}
       </main>
 
       <Footer />
     </div>
+  );
+}
+
+export default function RoomsPage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen bg-[#101C32]" />}>
+      <RoomsContent />
+    </Suspense>
   );
 }

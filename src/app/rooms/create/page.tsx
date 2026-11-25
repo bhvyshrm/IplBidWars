@@ -7,7 +7,7 @@ export default function CreateRoomRedirect() {
   const router = useRouter();
 
   useEffect(() => {
-    router.replace('/rooms');
+    router.replace('/rooms?tab=create');
   }, [router]);
 
   return (
