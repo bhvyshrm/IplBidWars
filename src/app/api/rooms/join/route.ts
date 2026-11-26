@@ -1,0 +1,42 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { joinRoomSchema, normalizeRoomCode } from '@/lib/validation/rooms';
+import { joinRoom } from '@/lib/services/room-service';
+import { setRoomSessionCookie } from '@/lib/auth/guest-session';
+import { emitInternalRoomEvent } from '@/lib/realtime/internal-emit';
+import {
+  getSessionTokenFromRequest,
+  handleApiError,
+  parseJsonBody,
+} from '@/lib/api/route-helpers';
+
+export async function POST(request: NextRequest) {
+  try {
+    const input = await parseJsonBody(request, joinRoomSchema);
+    const existingToken = getSessionTokenFromRequest(
+      request,
+      normalizeRoomCode(input.code)
+    );
+
+    const result = await joinRoom(input, existingToken);
+
+    await emitInternalRoomEvent(result.room.id, 'participant:joined', {
+      participantId: result.participantId,
+      room: result.room,
+    });
+
+    const response = NextResponse.json(
+      {
+        room: result.room,
+        currentParticipantId: result.participantId,
+        socketToken: result.socketToken,
+        rejoined: result.rejoined,
+      },
+      { status: 200 }
+    );
+
+    setRoomSessionCookie(response, result.room.code, result.sessionToken);
+    return response;
+  } catch (err) {
+    return handleApiError(err);
+  }
+}

@@ -1,0 +1,132 @@
+import { z } from 'zod';
+import { VALID_FRANCHISE_IDS } from '@/lib/franchises';
+
+export function normalizeRoomCode(code: string): string {
+  return code.trim().toUpperCase().replace(/^#/, '');
+}
+
+export function normalizeDisplayName(name: string): string {
+  return name.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+export function cleanDisplayName(name: string): string {
+  return name.trim().replace(/\s+/g, ' ');
+}
+
+const displayNameSchema = z
+  .string()
+  .transform(cleanDisplayName)
+  .pipe(
+    z
+      .string()
+      .min(2, 'Display name must be at least 2 characters.')
+      .max(30, 'Display name must be at most 30 characters.')
+      .regex(
+        /^[a-zA-Z0-9 _.-]+$/,
+        'Display name may only contain letters, numbers, spaces, underscores, dots, and hyphens.'
+      )
+  );
+
+const roomNameSchema = z
+  .string()
+  .transform((val) => val.trim().replace(/\s+/g, ' '))
+  .pipe(
+    z
+      .string()
+      .min(2, 'Room name must be at least 2 characters.')
+      .max(60, 'Room name must be at most 60 characters.')
+  );
+
+const franchiseIdSchema = z
+  .string()
+  .trim()
+  .refine((id) => VALID_FRANCHISE_IDS.has(id), {
+    message: 'Invalid franchise selection.',
+  });
+
+export const createRoomSchema = z
+  .object({
+    hostName: displayNameSchema,
+    roomName: roomNameSchema,
+    maxParticipants: z.coerce
+      .number()
+      .int('Maximum participants must be a whole number.')
+      .min(2, 'Maximum participants must be between 2 and 10.')
+      .max(10, 'Maximum participants must be between 2 and 10.'),
+    purse: z.coerce
+      .number()
+      .int('Virtual purse must be a whole number in Crores.')
+      .min(50, 'Virtual purse must be between ₹50 Cr and ₹300 Cr.')
+      .max(300, 'Virtual purse must be between ₹50 Cr and ₹300 Cr.'),
+    minSquad: z.coerce
+      .number()
+      .int('Minimum squad size must be a whole number.')
+      .min(11, 'Minimum squad size must be at least 11.')
+      .max(29, 'Minimum squad size must be at most 29.'),
+    maxSquad: z.coerce
+      .number()
+      .int('Maximum squad size must be a whole number.')
+      .min(12, 'Maximum squad size must be at least 12.')
+      .max(30, 'Maximum squad size must be at most 30.'),
+    timerSeconds: z.coerce
+      .number()
+      .int('Auction timer must be a whole number of seconds.')
+      .min(5, 'Auction timer must be between 5 and 120 seconds.')
+      .max(120, 'Auction timer must be between 5 and 120 seconds.'),
+    bidIncrement: z.coerce
+      .number()
+      .min(0.1, 'Bid increment must be at least ₹10 L (0.10 Cr).')
+      .max(5, 'Bid increment cannot exceed ₹5.00 Cr.'),
+    franchiseId: franchiseIdSchema,
+  })
+  .refine((data) => data.minSquad < data.maxSquad, {
+    message: 'Maximum squad size must be strictly greater than minimum squad size.',
+    path: ['maxSquad'],
+  });
+
+export const joinRoomSchema = z.object({
+  code: z
+    .string()
+    .transform(normalizeRoomCode)
+    .pipe(
+      z
+        .string()
+        .min(4, 'Please enter a valid room code.')
+        .max(12, 'Room code is too long.')
+        .regex(/^[A-Z0-9]+$/, 'Room code may only contain letters and numbers.')
+    ),
+  displayName: displayNameSchema,
+  franchiseId: franchiseIdSchema.optional(),
+});
+
+export const selectFranchiseSchema = z.object({
+  franchiseId: franchiseIdSchema,
+});
+
+export const toggleReadySchema = z.object({
+  isReady: z.boolean().optional(),
+});
+
+export const updateRoomSettingsSchema = z.object({
+  name: roomNameSchema.optional(),
+  maxParticipants: z.coerce
+    .number()
+    .int()
+    .min(2, 'Maximum participants must be between 2 and 10.')
+    .max(10, 'Maximum participants must be between 2 and 10.')
+    .optional(),
+  purse: z.coerce
+    .number()
+    .int()
+    .min(50, 'Virtual purse must be between ₹50 Cr and ₹300 Cr.')
+    .max(300, 'Virtual purse must be between ₹50 Cr and ₹300 Cr.')
+    .optional(),
+  minSquad: z.coerce.number().int().min(11).max(29).optional(),
+  maxSquad: z.coerce.number().int().min(12).max(30).optional(),
+  timerSeconds: z.coerce.number().int().min(5).max(120).optional(),
+  bidIncrement: z.coerce.number().min(0.1).max(5).optional(),
+});
+
+export type CreateRoomInput = z.infer<typeof createRoomSchema>;
+export type JoinRoomInput = z.infer<typeof joinRoomSchema>;
+export type UpdateRoomSettingsInput = z.infer<typeof updateRoomSettingsSchema>;

@@ -1,0 +1,39 @@
+import { NextRequest, NextResponse } from 'next/server';
+import {
+  authenticateRoomParticipant,
+  startAuction,
+} from '@/lib/services/room-service';
+import { emitInternalRoomEvent } from '@/lib/realtime/internal-emit';
+import {
+  getSessionTokenFromRequest,
+  handleApiError,
+} from '@/lib/api/route-helpers';
+
+export async function POST(
+  request: NextRequest,
+  context: { params: Promise<{ code: string }> }
+) {
+  try {
+    const { code } = await context.params;
+    const sessionToken = getSessionTokenFromRequest(request, code);
+    const { room, participant } = await authenticateRoomParticipant(
+      code,
+      sessionToken
+    );
+
+    const updatedRoom = await startAuction(room.id, participant.id);
+
+    await emitInternalRoomEvent(room.id, 'room:starting', {
+      roomCode: updatedRoom.code,
+      redirectUrl: `/auction/${updatedRoom.code}`,
+      room: updatedRoom,
+    });
+
+    return NextResponse.json({
+      room: updatedRoom,
+      redirectUrl: `/auction/${updatedRoom.code}`,
+    });
+  } catch (err) {
+    return handleApiError(err);
+  }
+}

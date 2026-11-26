@@ -1,0 +1,963 @@
+import crypto from 'node:crypto';
+import { asc, eq, and } from 'drizzle-orm';
+import { getDb } from '@/db';
+import {
+  rooms,
+  participants,
+  type RoomRow,
+  type ParticipantRow,
+  type RoomStatus,
+} from '@/db/schema';
+import {
+  generateGuestSessionToken,
+  hashSessionToken,
+  signSocketToken,
+  verifySessionTokenHash,
+} from '@/lib/auth/guest-session';
+import {
+  normalizeRoomCode,
+  normalizeDisplayName,
+  cleanDisplayName,
+  type CreateRoomInput,
+  type JoinRoomInput,
+  type UpdateRoomSettingsInput,
+} from '@/lib/validation/rooms';
+
+// Unambiguous uppercase alphanumeric characters (excludes 0/O/1/I)
+const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const ROOM_CODE_LENGTH = 8;
+
+export class RoomServiceError extends Error {
+  public readonly status: number;
+  public readonly code: string;
+
+  constructor(code: string, message: string, status: number = 400) {
+    super(message);
+    this.name = 'RoomServiceError';
+    this.code = code;
+    this.status = status;
+  }
+}
+
+export interface PublicParticipant {
+  id: string;
+  roomId: string;
+  displayName: string;
+  selectedFranchise: string | null;
+  isReady: boolean;
+  isHost: boolean;
+  isOnline: boolean;
+  joinedAt: string;
+  lastSeenAt: string;
+}
+
+export interface PublicRoomSnapshot {
+  id: string;
+  code: string;
+  name: string;
+  hostParticipantId: string | null;
+  status: RoomStatus;
+  maxParticipants: number;
+  purse: number;
+  minSquad: number;
+  maxSquad: number;
+  timerSeconds: number;
+  bidIncrement: number;
+  createdAt: string;
+  updatedAt: string;
+  participants: PublicParticipant[];
+}
+
+function serializeParticipant(row: ParticipantRow): PublicParticipant {
+  return {
+    id: row.id,
+    roomId: row.roomId,
+    displayName: row.displayName,
+    selectedFranchise: row.selectedFranchise,
+    isReady: row.isReady,
+    isHost: row.isHost,
+    isOnline: row.isOnline,
+    joinedAt: row.joinedAt.toISOString(),
+    lastSeenAt: row.lastSeenAt.toISOString(),
+  };
+}
+
+function serializeRoom(
+  room: RoomRow,
+  participantRows: ParticipantRow[]
+): PublicRoomSnapshot {
+  return {
+    id: room.id,
+    code: room.code,
+    name: room.name,
+    hostParticipantId: room.hostParticipantId,
+    status: room.status,
+    maxParticipants: room.maxParticipants,
+    purse: room.virtualPurse,
+    minSquad: room.minSquadSize,
+    maxSquad: room.maxSquadSize,
+    timerSeconds: room.auctionTimerDuration,
+    bidIncrement: Number(room.bidIncrement),
+    createdAt: room.createdAt.toISOString(),
+    updatedAt: room.updatedAt.toISOString(),
+    participants: participantRows.map(serializeParticipant),
+  };
+}
+
+function generateRandomRoomCode(): string {
+  let code = '';
+  for (let i = 0; i < ROOM_CODE_LENGTH; i++) {
+    code += ROOM_CODE_ALPHABET[crypto.randomInt(0, ROOM_CODE_ALPHABET.length)];
+  }
+  return code;
+}
+
+function isPgUniqueViolation(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const record = err as { code?: string; cause?: { code?: string } };
+  return record.code === '23505' || record.cause?.code === '23505';
+}
+
+type DbExecutor = Parameters<Parameters<ReturnType<typeof getDb>['transaction']>[0]>[0] | ReturnType<typeof getDb>;
+
+async function fetchRoomAndParticipants(
+  executor: DbExecutor,
+  roomId: string
+): Promise<PublicRoomSnapshot> {
+  const [room] = await executor.select().from(rooms).where(eq(rooms.id, roomId));
+  if (!room) {
+    throw new RoomServiceError('ROOM_NOT_FOUND', 'Room not found.', 404);
+  }
+  const participantRows = await executor
+    .select()
+    .from(participants)
+    .where(eq(participants.roomId, room.id))
+    .orderBy(asc(participants.joinedAt));
+
+  return serializeRoom(room, participantRows);
+}
+
+async function lockRoomById(executor: DbExecutor, roomId: string): Promise<RoomRow> {
+  const [room] = await executor
+    .select()
+    .from(rooms)
+    .where(eq(rooms.id, roomId))
+    .for('update');
+
+  if (!room) {
+    throw new RoomServiceError('ROOM_NOT_FOUND', 'Room not found.', 404);
+  }
+  return room;
+}
+
+export async function createRoom(input: CreateRoomInput): Promise<{
+  room: PublicRoomSnapshot;
+  participantId: string;
+  sessionToken: string;
+  socketToken: string;
+}> {
+  const db = getDb();
+  const sessionToken = generateGuestSessionToken();
+  const sessionTokenHash = hashSessionToken(sessionToken);
+
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const code = generateRandomRoomCode();
+    try {
+      const result = await db.transaction(async (tx) => {
+        const [createdRoom] = await tx
+          .insert(rooms)
+          .values({
+            code,
+            name: input.roomName,
+            status: 'waiting',
+            maxParticipants: input.maxParticipants,
+            virtualPurse: input.purse,
+            minSquadSize: input.minSquad,
+            maxSquadSize: input.maxSquad,
+            auctionTimerDuration: input.timerSeconds,
+            bidIncrement: input.bidIncrement.toFixed(2),
+          })
+          .returning();
+
+        const [hostParticipant] = await tx
+          .insert(participants)
+          .values({
+            roomId: createdRoom.id,
+            displayName: cleanDisplayName(input.hostName),
+            normalizedDisplayName: normalizeDisplayName(input.hostName),
+            selectedFranchise: input.franchiseId,
+            isReady: false,
+            isHost: true,
+            isOnline: true,
+            sessionTokenHash,
+          })
+          .returning();
+
+        const [updatedRoom] = await tx
+          .update(rooms)
+          .set({
+            hostParticipantId: hostParticipant.id,
+            updatedAt: new Date(),
+          })
+          .where(eq(rooms.id, createdRoom.id))
+          .returning();
+
+        return {
+          room: serializeRoom(updatedRoom, [hostParticipant]),
+          participantId: hostParticipant.id,
+        };
+      });
+
+      const socketToken = signSocketToken(result.participantId, result.room.id);
+      return {
+        ...result,
+        sessionToken,
+        socketToken,
+      };
+    } catch (err) {
+      if (isPgUniqueViolation(err) && attempt < 9) {
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  throw new RoomServiceError(
+    'CODE_GENERATION_FAILED',
+    'Unable to generate a unique room code. Please try again.',
+    500
+  );
+}
+
+export async function joinRoom(
+  input: JoinRoomInput,
+  existingSessionToken?: string | null
+): Promise<{
+  room: PublicRoomSnapshot;
+  participantId: string;
+  sessionToken: string;
+  socketToken: string;
+  rejoined: boolean;
+}> {
+  const db = getDb();
+  const normalizedCode = normalizeRoomCode(input.code);
+  const cleanedName = cleanDisplayName(input.displayName);
+  const normalizedName = normalizeDisplayName(input.displayName);
+
+  return db.transaction(async (tx) => {
+    const [room] = await tx
+      .select()
+      .from(rooms)
+      .where(eq(rooms.code, normalizedCode))
+      .for('update');
+
+    if (!room) {
+      throw new RoomServiceError(
+        'ROOM_NOT_FOUND',
+        `No auction room found with code #${normalizedCode}.`,
+        404
+      );
+    }
+
+    const currentParticipants = await tx
+      .select()
+      .from(participants)
+      .where(eq(participants.roomId, room.id))
+      .orderBy(asc(participants.joinedAt));
+
+    // Check if the caller already holds a valid session in this room
+    if (existingSessionToken) {
+      const existingMember = currentParticipants.find((p) =>
+        verifySessionTokenHash(existingSessionToken, p.sessionTokenHash)
+      );
+      if (existingMember) {
+        await tx
+          .update(participants)
+          .set({ isOnline: true, lastSeenAt: new Date() })
+          .where(eq(participants.id, existingMember.id));
+
+        const snapshot = await fetchRoomAndParticipants(tx, room.id);
+        return {
+          room: snapshot,
+          participantId: existingMember.id,
+          sessionToken: existingSessionToken,
+          socketToken: signSocketToken(existingMember.id, room.id),
+          rejoined: true,
+        };
+      }
+    }
+
+    if (room.status !== 'waiting') {
+      throw new RoomServiceError(
+        'ROOM_ALREADY_STARTED',
+        'This auction has already started and is no longer accepting new managers.',
+        409
+      );
+    }
+
+    if (currentParticipants.length >= room.maxParticipants) {
+      throw new RoomServiceError(
+        'ROOM_FULL',
+        'This room is full. Maximum participant capacity has been reached.',
+        409
+      );
+    }
+
+    const nameConflict = currentParticipants.find(
+      (p) => p.normalizedDisplayName === normalizedName
+    );
+    if (nameConflict) {
+      throw new RoomServiceError(
+        'NAME_TAKEN',
+        `The manager name "${cleanedName}" is already taken in this room. Please choose another name.`,
+        409
+      );
+    }
+
+    if (input.franchiseId) {
+      const franchiseTaken = currentParticipants.find(
+        (p) => p.selectedFranchise === input.franchiseId
+      );
+      if (franchiseTaken) {
+        throw new RoomServiceError(
+          'FRANCHISE_TAKEN',
+          'That franchise has already been claimed by another manager.',
+          409
+        );
+      }
+    }
+
+    const sessionToken = generateGuestSessionToken();
+    const sessionTokenHash = hashSessionToken(sessionToken);
+
+    try {
+      const [inserted] = await tx
+        .insert(participants)
+        .values({
+          roomId: room.id,
+          displayName: cleanedName,
+          normalizedDisplayName: normalizedName,
+          selectedFranchise: input.franchiseId ?? null,
+          isReady: false,
+          isHost: false,
+          isOnline: true,
+          sessionTokenHash,
+        })
+        .returning();
+
+      await tx
+        .update(rooms)
+        .set({ updatedAt: new Date() })
+        .where(eq(rooms.id, room.id));
+
+      const snapshot = await fetchRoomAndParticipants(tx, room.id);
+      return {
+        room: snapshot,
+        participantId: inserted.id,
+        sessionToken,
+        socketToken: signSocketToken(inserted.id, room.id),
+        rejoined: false,
+      };
+    } catch (err) {
+      if (isPgUniqueViolation(err)) {
+        throw new RoomServiceError(
+          'JOIN_CONFLICT',
+          'That manager name or franchise was just claimed. Please try again.',
+          409
+        );
+      }
+      throw err;
+    }
+  });
+}
+
+export async function getRoomByCode(
+  code: string,
+  sessionToken?: string | null
+): Promise<{
+  room: PublicRoomSnapshot;
+  currentParticipantId: string | null;
+}> {
+  const db = getDb();
+  const normalizedCode = normalizeRoomCode(code);
+
+  const [room] = await db
+    .select()
+    .from(rooms)
+    .where(eq(rooms.code, normalizedCode));
+
+  if (!room) {
+    throw new RoomServiceError(
+      'ROOM_NOT_FOUND',
+      `No auction room found with code #${normalizedCode}.`,
+      404
+    );
+  }
+
+  const participantRows = await db
+    .select()
+    .from(participants)
+    .where(eq(participants.roomId, room.id))
+    .orderBy(asc(participants.joinedAt));
+
+  let currentParticipantId: string | null = null;
+  if (sessionToken) {
+    const matched = participantRows.find((p) =>
+      verifySessionTokenHash(sessionToken, p.sessionTokenHash)
+    );
+    if (matched) {
+      currentParticipantId = matched.id;
+    }
+  }
+
+  return {
+    room: serializeRoom(room, participantRows),
+    currentParticipantId,
+  };
+}
+
+export async function authenticateRoomParticipant(
+  roomCode: string,
+  sessionToken: string | null | undefined
+): Promise<{ room: RoomRow; participant: ParticipantRow }> {
+  if (!sessionToken) {
+    throw new RoomServiceError(
+      'UNAUTHORIZED',
+      'You must join this room before performing this action.',
+      401
+    );
+  }
+
+  const db = getDb();
+  const normalizedCode = normalizeRoomCode(roomCode);
+  const [room] = await db
+    .select()
+    .from(rooms)
+    .where(eq(rooms.code, normalizedCode));
+
+  if (!room) {
+    throw new RoomServiceError('ROOM_NOT_FOUND', 'Room not found.', 404);
+  }
+
+  const participantRows = await db
+    .select()
+    .from(participants)
+    .where(eq(participants.roomId, room.id));
+
+  const participant = participantRows.find((p) =>
+    verifySessionTokenHash(sessionToken, p.sessionTokenHash)
+  );
+
+  if (!participant) {
+    throw new RoomServiceError(
+      'UNAUTHORIZED',
+      'Your room session is invalid or you are no longer a participant in this room.',
+      401
+    );
+  }
+
+  return { room, participant };
+}
+
+export async function verifyParticipantMembershipById(
+  roomId: string,
+  participantId: string
+): Promise<{ room: RoomRow; participant: ParticipantRow }> {
+  const db = getDb();
+  const [room] = await db.select().from(rooms).where(eq(rooms.id, roomId));
+  if (!room) {
+    throw new RoomServiceError('ROOM_NOT_FOUND', 'Room not found.', 404);
+  }
+
+  const [participant] = await db
+    .select()
+    .from(participants)
+    .where(
+      and(eq(participants.id, participantId), eq(participants.roomId, roomId))
+    );
+
+  if (!participant) {
+    throw new RoomServiceError(
+      'UNAUTHORIZED',
+      'Participant is not a member of this room.',
+      401
+    );
+  }
+
+  return { room, participant };
+}
+
+export async function selectFranchise(
+  roomId: string,
+  participantId: string,
+  franchiseId: string
+): Promise<PublicRoomSnapshot> {
+  const db = getDb();
+
+  return db.transaction(async (tx) => {
+    const room = await lockRoomById(tx, roomId);
+    if (room.status !== 'waiting') {
+      throw new RoomServiceError(
+        'ROOM_LOCKED',
+        'Franchises cannot be changed once the auction has started.',
+        409
+      );
+    }
+
+    const roomParticipants = await tx
+      .select()
+      .from(participants)
+      .where(eq(participants.roomId, room.id));
+
+    const actor = roomParticipants.find((p) => p.id === participantId);
+    if (!actor) {
+      throw new RoomServiceError(
+        'UNAUTHORIZED',
+        'You are not a participant in this room.',
+        401
+      );
+    }
+
+    const existingOwner = roomParticipants.find(
+      (p) => p.selectedFranchise === franchiseId && p.id !== participantId
+    );
+    if (existingOwner) {
+      throw new RoomServiceError(
+        'FRANCHISE_TAKEN',
+        `That franchise is already claimed by ${existingOwner.displayName}.`,
+        409
+      );
+    }
+
+    const isChanging = actor.selectedFranchise !== franchiseId;
+    try {
+      await tx
+        .update(participants)
+        .set({
+          selectedFranchise: franchiseId,
+          isReady: isChanging ? false : actor.isReady,
+          lastSeenAt: new Date(),
+        })
+        .where(eq(participants.id, actor.id));
+    } catch (err) {
+      if (isPgUniqueViolation(err)) {
+        throw new RoomServiceError(
+          'FRANCHISE_TAKEN',
+          'That franchise was just claimed by another manager.',
+          409
+        );
+      }
+      throw err;
+    }
+
+    await tx
+      .update(rooms)
+      .set({ updatedAt: new Date() })
+      .where(eq(rooms.id, room.id));
+
+    return fetchRoomAndParticipants(tx, room.id);
+  });
+}
+
+export async function toggleReady(
+  roomId: string,
+  participantId: string,
+  explicitReady?: boolean
+): Promise<PublicRoomSnapshot> {
+  const db = getDb();
+
+  return db.transaction(async (tx) => {
+    const room = await lockRoomById(tx, roomId);
+    if (room.status !== 'waiting') {
+      throw new RoomServiceError(
+        'ROOM_LOCKED',
+        'Ready status cannot be changed after the auction has started.',
+        409
+      );
+    }
+
+    const [actor] = await tx
+      .select()
+      .from(participants)
+      .where(
+        and(eq(participants.id, participantId), eq(participants.roomId, room.id))
+      );
+
+    if (!actor) {
+      throw new RoomServiceError(
+        'UNAUTHORIZED',
+        'You are not a participant in this room.',
+        401
+      );
+    }
+
+    const nextReady =
+      typeof explicitReady === 'boolean' ? explicitReady : !actor.isReady;
+
+    if (nextReady && !actor.selectedFranchise) {
+      throw new RoomServiceError(
+        'FRANCHISE_REQUIRED',
+        'Select a franchise before marking yourself ready.',
+        400
+      );
+    }
+
+    await tx
+      .update(participants)
+      .set({ isReady: nextReady, lastSeenAt: new Date() })
+      .where(eq(participants.id, actor.id));
+
+    await tx
+      .update(rooms)
+      .set({ updatedAt: new Date() })
+      .where(eq(rooms.id, room.id));
+
+    return fetchRoomAndParticipants(tx, room.id);
+  });
+}
+
+export async function updateRoomSettings(
+  roomId: string,
+  hostParticipantId: string,
+  updates: UpdateRoomSettingsInput
+): Promise<PublicRoomSnapshot> {
+  const db = getDb();
+
+  return db.transaction(async (tx) => {
+    const room = await lockRoomById(tx, roomId);
+    if (room.status !== 'waiting') {
+      throw new RoomServiceError(
+        'ROOM_LOCKED',
+        'Room settings can only be modified while the lobby is waiting.',
+        409
+      );
+    }
+
+    const roomParticipants = await tx
+      .select()
+      .from(participants)
+      .where(eq(participants.roomId, room.id));
+
+    const actor = roomParticipants.find((p) => p.id === hostParticipantId);
+    if (!actor || !actor.isHost || room.hostParticipantId !== actor.id) {
+      throw new RoomServiceError(
+        'FORBIDDEN',
+        'Only the room host can update room settings.',
+        403
+      );
+    }
+
+    const nextMaxParticipants = updates.maxParticipants ?? room.maxParticipants;
+    if (nextMaxParticipants < roomParticipants.length) {
+      throw new RoomServiceError(
+        'INVALID_SETTINGS',
+        `Maximum participants (${nextMaxParticipants}) cannot be lower than current managers (${roomParticipants.length}).`,
+        400
+      );
+    }
+
+    const nextMinSquad = updates.minSquad ?? room.minSquadSize;
+    const nextMaxSquad = updates.maxSquad ?? room.maxSquadSize;
+    if (nextMinSquad >= nextMaxSquad) {
+      throw new RoomServiceError(
+        'INVALID_SETTINGS',
+        'Maximum squad size must be strictly greater than minimum squad size.',
+        400
+      );
+    }
+
+    const rulesChanged =
+      (updates.purse !== undefined && updates.purse !== room.virtualPurse) ||
+      (updates.minSquad !== undefined && updates.minSquad !== room.minSquadSize) ||
+      (updates.maxSquad !== undefined && updates.maxSquad !== room.maxSquadSize) ||
+      (updates.timerSeconds !== undefined &&
+        updates.timerSeconds !== room.auctionTimerDuration) ||
+      (updates.bidIncrement !== undefined &&
+        updates.bidIncrement.toFixed(2) !== room.bidIncrement);
+
+    await tx
+      .update(rooms)
+      .set({
+        name: updates.name ?? room.name,
+        maxParticipants: nextMaxParticipants,
+        virtualPurse: updates.purse ?? room.virtualPurse,
+        minSquadSize: nextMinSquad,
+        maxSquadSize: nextMaxSquad,
+        auctionTimerDuration: updates.timerSeconds ?? room.auctionTimerDuration,
+        bidIncrement:
+          updates.bidIncrement !== undefined
+            ? updates.bidIncrement.toFixed(2)
+            : room.bidIncrement,
+        updatedAt: new Date(),
+      })
+      .where(eq(rooms.id, room.id));
+
+    if (rulesChanged) {
+      // Reset non-host ready flags so managers acknowledge updated rules
+      await tx
+        .update(participants)
+        .set({ isReady: false })
+        .where(
+          and(eq(participants.roomId, room.id), eq(participants.isHost, false))
+        );
+    }
+
+    return fetchRoomAndParticipants(tx, room.id);
+  });
+}
+
+export async function removeParticipant(
+  roomId: string,
+  hostParticipantId: string,
+  targetParticipantId: string
+): Promise<PublicRoomSnapshot> {
+  const db = getDb();
+
+  return db.transaction(async (tx) => {
+    const room = await lockRoomById(tx, roomId);
+    if (room.status !== 'waiting') {
+      throw new RoomServiceError(
+        'ROOM_LOCKED',
+        'Participants cannot be removed once the auction has started.',
+        409
+      );
+    }
+
+    const roomParticipants = await tx
+      .select()
+      .from(participants)
+      .where(eq(participants.roomId, room.id));
+
+    const actor = roomParticipants.find((p) => p.id === hostParticipantId);
+    if (!actor || !actor.isHost || room.hostParticipantId !== actor.id) {
+      throw new RoomServiceError(
+        'FORBIDDEN',
+        'Only the room host can remove participants.',
+        403
+      );
+    }
+
+    if (targetParticipantId === actor.id) {
+      throw new RoomServiceError(
+        'CANNOT_REMOVE_HOST',
+        'The host cannot remove themselves. Use Leave Room instead.',
+        400
+      );
+    }
+
+    const target = roomParticipants.find((p) => p.id === targetParticipantId);
+    if (!target) {
+      throw new RoomServiceError(
+        'PARTICIPANT_NOT_FOUND',
+        'Target participant was not found in this room.',
+        404
+      );
+    }
+
+    await tx.delete(participants).where(eq(participants.id, target.id));
+    await tx
+      .update(rooms)
+      .set({ updatedAt: new Date() })
+      .where(eq(rooms.id, room.id));
+
+    return fetchRoomAndParticipants(tx, room.id);
+  });
+}
+
+export async function leaveRoom(
+  roomId: string,
+  participantId: string
+): Promise<{
+  roomClosed: boolean;
+  room: PublicRoomSnapshot | null;
+  newHostParticipantId: string | null;
+}> {
+  const db = getDb();
+
+  return db.transaction(async (tx) => {
+    const room = await lockRoomById(tx, roomId);
+
+    const roomParticipants = await tx
+      .select()
+      .from(participants)
+      .where(eq(participants.roomId, room.id))
+      .orderBy(asc(participants.joinedAt));
+
+    const actor = roomParticipants.find((p) => p.id === participantId);
+    if (!actor) {
+      return {
+        roomClosed: false,
+        room: serializeRoom(room, roomParticipants),
+        newHostParticipantId: room.hostParticipantId,
+      };
+    }
+
+    await tx.delete(participants).where(eq(participants.id, actor.id));
+
+    const remaining = roomParticipants.filter((p) => p.id !== actor.id);
+    if (remaining.length === 0) {
+      await tx.delete(rooms).where(eq(rooms.id, room.id));
+      return {
+        roomClosed: true,
+        room: null,
+        newHostParticipantId: null,
+      };
+    }
+
+    let nextHostId = room.hostParticipantId;
+    if (actor.isHost || room.hostParticipantId === actor.id) {
+      const promoted = remaining[0];
+      nextHostId = promoted.id;
+      await tx
+        .update(participants)
+        .set({ isHost: true })
+        .where(eq(participants.id, promoted.id));
+    }
+
+    await tx
+      .update(rooms)
+      .set({
+        hostParticipantId: nextHostId,
+        updatedAt: new Date(),
+      })
+      .where(eq(rooms.id, room.id));
+
+    const snapshot = await fetchRoomAndParticipants(tx, room.id);
+    return {
+      roomClosed: false,
+      room: snapshot,
+      newHostParticipantId: nextHostId,
+    };
+  });
+}
+
+export async function startAuction(
+  roomId: string,
+  hostParticipantId: string
+): Promise<PublicRoomSnapshot> {
+  const db = getDb();
+
+  return db.transaction(async (tx) => {
+    const room = await lockRoomById(tx, roomId);
+
+    const roomParticipants = await tx
+      .select()
+      .from(participants)
+      .where(eq(participants.roomId, room.id))
+      .orderBy(asc(participants.joinedAt));
+
+    const actor = roomParticipants.find((p) => p.id === hostParticipantId);
+    if (!actor || !actor.isHost || room.hostParticipantId !== actor.id) {
+      throw new RoomServiceError(
+        'FORBIDDEN',
+        'Only the room host can start the auction.',
+        403
+      );
+    }
+
+    if (room.status !== 'waiting') {
+      throw new RoomServiceError(
+        'ROOM_ALREADY_STARTED',
+        'This auction has already started.',
+        409
+      );
+    }
+
+    if (roomParticipants.length < 2) {
+      throw new RoomServiceError(
+        'MIN_PARTICIPANTS_REQUIRED',
+        'At least 2 managers must join before starting the auction.',
+        400
+      );
+    }
+
+    if (roomParticipants.length > room.maxParticipants) {
+      throw new RoomServiceError(
+        'INVALID_SETTINGS',
+        'Participant count exceeds room maximum.',
+        400
+      );
+    }
+
+    if (room.minSquadSize >= room.maxSquadSize) {
+      throw new RoomServiceError(
+        'INVALID_SETTINGS',
+        'Room squad size configuration is invalid.',
+        400
+      );
+    }
+
+    const missingFranchise = roomParticipants.find((p) => !p.selectedFranchise);
+    if (missingFranchise) {
+      throw new RoomServiceError(
+        'FRANCHISE_REQUIRED',
+        `${missingFranchise.displayName} must select a franchise before starting.`,
+        400
+      );
+    }
+
+    const franchiseSet = new Set(
+      roomParticipants.map((p) => p.selectedFranchise)
+    );
+    if (franchiseSet.size !== roomParticipants.length) {
+      throw new RoomServiceError(
+        'DUPLICATE_FRANCHISE',
+        'Each manager must have a unique franchise.',
+        409
+      );
+    }
+
+    const notReady = roomParticipants.filter((p) => !p.isReady);
+    if (notReady.length > 0) {
+      throw new RoomServiceError(
+        'PARTICIPANTS_NOT_READY',
+        `All managers must be ready before starting (${notReady.map((p) => p.displayName).join(', ')} not ready).`,
+        400
+      );
+    }
+
+    await tx
+      .update(rooms)
+      .set({
+        status: 'starting',
+        updatedAt: new Date(),
+      })
+      .where(eq(rooms.id, room.id));
+
+    return fetchRoomAndParticipants(tx, room.id);
+  });
+}
+
+export async function setParticipantPresence(
+  roomId: string,
+  participantId: string,
+  isOnline: boolean
+): Promise<PublicRoomSnapshot | null> {
+  const db = getDb();
+
+  const [existing] = await db
+    .select()
+    .from(participants)
+    .where(
+      and(eq(participants.id, participantId), eq(participants.roomId, roomId))
+    );
+
+  if (!existing) {
+    return null;
+  }
+
+  await db
+    .update(participants)
+    .set({
+      isOnline,
+      lastSeenAt: new Date(),
+    })
+    .where(eq(participants.id, participantId));
+
+  await db
+    .update(rooms)
+    .set({ updatedAt: new Date() })
+    .where(eq(rooms.id, roomId));
+
+  return fetchRoomAndParticipants(db, roomId);
+}
