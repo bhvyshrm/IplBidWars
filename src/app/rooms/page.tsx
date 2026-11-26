@@ -7,15 +7,11 @@ import { TopNavigation } from '@/components/layout/TopNavigation';
 import { Footer } from '@/components/layout/Footer';
 import { FranchiseBadge } from '@/components/game/FranchiseBadge';
 import { StadiumIllustration } from '@/components/game/StadiumIllustration';
-import { INITIAL_FRANCHISES } from '@/lib/mock-data';
+import { FRANCHISE_CATALOG } from '@/lib/franchises';
 import { formatCrores } from '@/lib/utils';
 import { useAudio } from '@/context/AudioContext';
-import {
-  createNewRoom,
-  joinExistingRoom,
-  DEMO_ROOM_CODES,
-  RoomState,
-} from '@/lib/room-store';
+import { createRoomApi, joinRoomApi } from '@/lib/api/rooms-client';
+import type { PublicRoomSnapshot } from '@/lib/services/room-service';
 import {
   PlusCircle,
   Users,
@@ -30,7 +26,8 @@ import {
   Clock,
   AlertCircle,
   TrendingUp,
-  Info,
+  Radio,
+  Loader2,
 } from 'lucide-react';
 
 function RoomsContent() {
@@ -38,35 +35,40 @@ function RoomsContent() {
   const searchParams = useSearchParams();
   const { playSound, unlockAudio } = useAudio();
 
-  // Active Tab: 'create' | 'join'
   const initialTab = searchParams?.get('tab') === 'join' ? 'join' : 'create';
+  const initialCode = (searchParams?.get('code') || '').toUpperCase();
+
   const [activeTab, setActiveTab] = useState<'create' | 'join'>(initialTab);
 
-  // --- Option A: Create Room Form State ---
-  const [hostName, setHostName] = useState('AuctioneerPro');
+  // Create Room Form State
+  const [hostName, setHostName] = useState('');
   const [roomName, setRoomName] = useState('Premier Clash 2026');
   const [maxParticipants, setMaxParticipants] = useState<number>(10);
-  const [purse, setPurse] = useState<number>(120); // Default ₹120 Cr
-  const [minSquad, setMinSquad] = useState<number>(15); // Default 15
-  const [maxSquad, setMaxSquad] = useState<number>(25); // Default 25
-  const [auctionTimer, setAuctionTimer] = useState<number>(15); // Default 15 seconds
-  const [bidIncrement, setBidIncrement] = useState<number>(0.5); // Default +₹50 L
+  const [purse, setPurse] = useState<number>(120);
+  const [minSquad, setMinSquad] = useState<number>(15);
+  const [maxSquad, setMaxSquad] = useState<number>(25);
+  const [auctionTimer, setAuctionTimer] = useState<number>(15);
+  const [bidIncrement, setBidIncrement] = useState<number>(0.5);
   const [selectedFranchiseId, setSelectedFranchiseId] = useState<string>('blr-titans');
 
-  // --- Option B: Join Room Form State ---
-  const [joinCode, setJoinCode] = useState('');
-  const [joinPlayerName, setJoinPlayerName] = useState('CricketStrategist');
+  // Join Room Form State
+  const [joinCode, setJoinCode] = useState(initialCode);
+  const [joinPlayerName, setJoinPlayerName] = useState('');
 
-  // Feedback State
+  // Async & Feedback State
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [createdRoom, setCreatedRoom] = useState<RoomState | null>(null);
+  const [createdRoom, setCreatedRoom] = useState<PublicRoomSnapshot | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
 
-  // Sync tab with URL if changed
   useEffect(() => {
     const tabParam = searchParams?.get('tab');
     if (tabParam === 'join' || tabParam === 'create') {
       setActiveTab(tabParam);
+    }
+    const codeParam = searchParams?.get('code');
+    if (codeParam) {
+      setJoinCode(codeParam.toUpperCase());
     }
   }, [searchParams]);
 
@@ -80,29 +82,33 @@ function RoomsContent() {
     playSound('button-hover');
   };
 
-  // Franchise Selection
   const handleSelectFranchise = (id: string) => {
     playSound('selection');
     setSelectedFranchiseId(id);
   };
 
   const selectedFranchise =
-    INITIAL_FRANCHISES.find((f) => f.id === selectedFranchiseId) || INITIAL_FRANCHISES[0];
+    FRANCHISE_CATALOG.find((f) => f.id === selectedFranchiseId) ||
+    FRANCHISE_CATALOG[0];
 
-  // Submit: Create Room
-  const handleCreateSubmit = (e: React.FormEvent) => {
+  const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
+
     unlockAudio();
     setErrorMessage(null);
 
-    if (!roomName.trim()) {
+    const trimmedRoom = roomName.trim();
+    const trimmedHost = hostName.trim();
+
+    if (trimmedHost.length < 2) {
       playSound('error');
-      setErrorMessage('Please enter a tournament room name.');
+      setErrorMessage('Host manager name must be at least 2 characters.');
       return;
     }
-    if (!hostName.trim()) {
+    if (trimmedRoom.length < 2) {
       playSound('error');
-      setErrorMessage('Please enter your host manager name.');
+      setErrorMessage('Room name must be at least 2 characters.');
       return;
     }
     if (minSquad >= maxSquad) {
@@ -110,45 +116,71 @@ function RoomsContent() {
       setErrorMessage('Maximum squad size must be strictly greater than minimum squad size.');
       return;
     }
-    if (purse < 50 || purse > 300) {
-      playSound('error');
-      setErrorMessage('Virtual purse must be between ₹50 Cr and ₹300 Cr.');
-      return;
-    }
 
-    const room = createNewRoom(
-      {
-        name: roomName.trim(),
-        hostName: hostName.trim(),
+    setIsSubmitting(true);
+    try {
+      const response = await createRoomApi({
+        hostName: trimmedHost,
+        roomName: trimmedRoom,
         maxParticipants,
         purse,
         minSquad,
         maxSquad,
         timerSeconds: auctionTimer,
         bidIncrement,
-      },
-      selectedFranchiseId
-    );
+        franchiseId: selectedFranchiseId,
+      });
 
-    playSound('room-created');
-    setCreatedRoom(room);
+      playSound('room-created');
+      setCreatedRoom(response.room);
+    } catch (err) {
+      playSound('error');
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Unable to create auction room.'
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
-  // Submit: Join Room
-  const handleJoinSubmit = (e: React.FormEvent) => {
+  const handleJoinSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
+
     unlockAudio();
     setErrorMessage(null);
 
-    const result = joinExistingRoom(joinCode, joinPlayerName);
-    if (!result.success || !result.room) {
+    const trimmedCode = joinCode.trim().toUpperCase().replace(/^#/, '');
+    const trimmedName = joinPlayerName.trim();
+
+    if (trimmedName.length < 2) {
       playSound('error');
-      setErrorMessage(result.error || 'Failed to join room.');
+      setErrorMessage('Manager name must be at least 2 characters.');
+      return;
+    }
+    if (trimmedCode.length < 4) {
+      playSound('error');
+      setErrorMessage('Please enter a valid room code.');
       return;
     }
 
-    playSound('room-joined');
-    router.push(`/lobby/${result.room.code}`);
+    setIsSubmitting(true);
+    try {
+      const response = await joinRoomApi({
+        code: trimmedCode,
+        displayName: trimmedName,
+      });
+
+      playSound('room-joined');
+      router.push(`/lobby/${response.room.code}`);
+    } catch (err) {
+      playSound('error');
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Unable to join room.'
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const handleCopyCode = (code: string) => {
@@ -172,13 +204,12 @@ function RoomsContent() {
 
   return (
     <div className="relative min-h-screen flex flex-col justify-between bg-[#101C32] text-white select-none">
-      {/* Stadium Environment Background */}
       <StadiumIllustration showCrowd={true} showPitch={true} />
 
-      <TopNavigation />
+      <TopNavigation showDemoBadge={false} />
 
       <main className="relative z-10 flex-1 max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-8 w-full">
-        {/* Navigation Breadcrumb & Disclaimer */}
+        {/* Navigation Breadcrumb & Live Multiplayer Status */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
           <Link
             href="/"
@@ -190,27 +221,26 @@ function RoomsContent() {
             <span>BACK TO HOME</span>
           </Link>
 
-          {/* Prototype Banner */}
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#35C5E8]/10 border border-[#35C5E8]/30 text-[11px] font-game text-[#35C5E8]">
-            <Info className="w-3.5 h-3.5 shrink-0" />
-            <span>LOCAL PROTOTYPE • Matches run in simulated browser sandbox</span>
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#B8F34A]/10 border border-[#B8F34A]/30 text-[11px] font-game text-[#B8F34A]">
+            <Radio className="w-3.5 h-3.5 shrink-0 animate-pulse" />
+            <span>LIVE MULTIPLAYER • Private Database-Backed Rooms</span>
           </div>
         </div>
 
         {/* Section Header */}
         <div className="text-center mb-6">
           <span className="font-game text-xs font-black tracking-widest text-[#B8F34A] uppercase">
-            ARCADE MATCHMAKING
+            MULTIPLAYER MATCHMAKING
           </span>
           <h1 className="font-display text-4xl sm:text-5xl md:text-6xl text-white tracking-wide uppercase leading-none mt-1">
             CRICKET AUCTION ROOMS
           </h1>
           <p className="text-xs sm:text-sm text-white/70 max-w-lg mx-auto mt-2 font-medium">
-            Create your custom auction house or join an active match with friends using a room code.
+            Host a private auction lobby and invite friends from any device with your unique room code.
           </p>
         </div>
 
-        {/* Mode Toggle Tabs (Create Room vs Join Room) */}
+        {/* Mode Toggle Tabs */}
         <div className="max-w-md mx-auto grid grid-cols-2 gap-2 p-1.5 bg-[#071B35]/90 rounded-2xl border-2 border-white/15 mb-8 shadow-xl">
           <button
             type="button"
@@ -243,23 +273,25 @@ function RoomsContent() {
 
         {/* Error Alert Box */}
         {errorMessage && (
-          <div className="max-w-xl mx-auto mb-6 p-3.5 rounded-2xl bg-[#FF5D68]/20 border border-[#FF5D68]/50 text-[#FF5D68] text-xs font-game font-bold flex items-center justify-between gap-3 animate-in fade-in">
+          <div
+            role="alert"
+            className="max-w-xl mx-auto mb-6 p-3.5 rounded-2xl bg-[#FF5D68]/20 border border-[#FF5D68]/50 text-[#FF5D68] text-xs font-game font-bold flex items-center justify-between gap-3 animate-in fade-in"
+          >
             <div className="flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{errorMessage}</span>
             </div>
             <button
+              type="button"
               onClick={() => setErrorMessage(null)}
-              className="text-[10px] uppercase font-mono underline hover:text-white cursor-pointer"
+              className="text-[10px] uppercase font-mono underline hover:text-white cursor-pointer shrink-0"
             >
               Dismiss
             </button>
           </div>
         )}
 
-        {/* ======================================================== */}
-        {/* TAB 1: CREATE ROOM INTERFACE                             */}
-        {/* ======================================================== */}
+        {/* TAB 1: CREATE ROOM INTERFACE */}
         {activeTab === 'create' && (
           <div className="game-card-elevated p-6 sm:p-8 border-2 border-[#B8F34A]/50 shadow-[0_20px_60px_rgba(0,0,0,0.85)] max-w-3xl mx-auto">
             <div className="flex items-center gap-2 mb-2">
@@ -276,7 +308,6 @@ function RoomsContent() {
             </p>
 
             <form onSubmit={handleCreateSubmit} className="space-y-6">
-              {/* Row 1: Player Name & Room Name */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block font-game text-[11px] font-black uppercase text-white/80 mb-1.5 tracking-wider">
@@ -285,6 +316,8 @@ function RoomsContent() {
                   <input
                     type="text"
                     required
+                    minLength={2}
+                    maxLength={30}
                     value={hostName}
                     onChange={(e) => setHostName(e.target.value)}
                     placeholder="e.g. AuctioneerPro"
@@ -299,6 +332,8 @@ function RoomsContent() {
                   <input
                     type="text"
                     required
+                    minLength={2}
+                    maxLength={60}
                     value={roomName}
                     onChange={(e) => setRoomName(e.target.value)}
                     placeholder="e.g. Premier Clash 2026"
@@ -307,7 +342,6 @@ function RoomsContent() {
                 </div>
               </div>
 
-              {/* Row 2: Sliders & Settings Grid */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {/* Virtual Purse */}
                 <div className="bg-[#071B35]/80 border border-white/15 rounded-2xl p-4">
@@ -368,7 +402,7 @@ function RoomsContent() {
                   </div>
                 </div>
 
-                {/* Squad Limits: Min 15, Max 25 */}
+                {/* Squad Limits */}
                 <div className="bg-[#071B35]/80 border border-white/15 rounded-2xl p-4">
                   <div className="flex items-center justify-between mb-2">
                     <span className="font-game text-xs font-black uppercase text-white/80 flex items-center gap-1.5">
@@ -389,7 +423,7 @@ function RoomsContent() {
                           type="button"
                           onClick={() => {
                             playSound('button-click');
-                            setMinSquad(Math.max(12, minSquad - 1));
+                            setMinSquad(Math.max(11, minSquad - 1));
                           }}
                           className="w-7 h-7 rounded-lg bg-[#071B35] border border-white/20 text-white font-bold cursor-pointer"
                         >
@@ -503,7 +537,7 @@ function RoomsContent() {
                       <span>BID INCREMENT</span>
                     </span>
                     <span className="font-numbers font-black text-xs text-[#B8F34A]">
-                      +₹{bidIncrement >= 1 ? `${bidIncrement} Cr` : `${bidIncrement * 100} L`}
+                      +₹{bidIncrement >= 1 ? `${bidIncrement} Cr` : `${Math.round(bidIncrement * 100)} L`}
                     </span>
                   </div>
                   <div className="grid grid-cols-3 gap-2">
@@ -532,7 +566,7 @@ function RoomsContent() {
                 </div>
               </div>
 
-              {/* Franchise Selection (Pick Your Team) */}
+              {/* Host Franchise Selection */}
               <div>
                 <div className="flex items-center justify-between mb-2">
                   <label className="font-game text-xs font-black uppercase text-white/90 tracking-wider">
@@ -544,7 +578,7 @@ function RoomsContent() {
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 max-h-48 overflow-y-auto p-1.5 bg-[#071B35]/80 rounded-2xl border border-white/15">
-                  {INITIAL_FRANCHISES.map((f) => {
+                  {FRANCHISE_CATALOG.map((f) => {
                     const isSelected = f.id === selectedFranchiseId;
                     return (
                       <button
@@ -582,23 +616,30 @@ function RoomsContent() {
                 </div>
               </div>
 
-              {/* Action Submit Button */}
               <button
                 type="submit"
+                disabled={isSubmitting}
                 onMouseEnter={handleHover}
-                className="arcade-btn arcade-btn-green w-full py-4 text-base sm:text-lg flex items-center justify-center gap-3 tracking-wider shadow-[0_6px_0_#5E9911,0_15px_30px_rgba(184,243,74,0.4)] cursor-pointer"
+                className="arcade-btn arcade-btn-green w-full py-4 text-base sm:text-lg flex items-center justify-center gap-3 tracking-wider shadow-[0_6px_0_#5E9911,0_15px_30px_rgba(184,243,74,0.4)] cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
               >
-                <PlusCircle className="w-5 h-5 text-[#071B35]" />
-                <span>CREATE TOURNAMENT ROOM & ENTER LOBBY</span>
-                <ArrowRight className="w-5 h-5 text-[#071B35]" />
+                {isSubmitting ? (
+                  <>
+                    <Loader2 className="w-5 h-5 text-[#071B35] animate-spin" />
+                    <span>CREATING PRIVATE ROOM...</span>
+                  </>
+                ) : (
+                  <>
+                    <PlusCircle className="w-5 h-5 text-[#071B35]" />
+                    <span>CREATE TOURNAMENT ROOM & ENTER LOBBY</span>
+                    <ArrowRight className="w-5 h-5 text-[#071B35]" />
+                  </>
+                )}
               </button>
             </form>
           </div>
         )}
 
-        {/* ======================================================== */}
-        {/* TAB 2: JOIN ROOM INTERFACE                               */}
-        {/* ======================================================== */}
+        {/* TAB 2: JOIN ROOM INTERFACE */}
         {activeTab === 'join' && (
           <div className="game-card-elevated p-6 sm:p-8 border-2 border-[#35C5E8]/50 shadow-[0_20px_60px_rgba(0,0,0,0.85)] max-w-xl mx-auto">
             <div className="flex items-center gap-2 mb-2">
@@ -611,7 +652,7 @@ function RoomsContent() {
               ENTER ROOM CODE
             </h2>
             <p className="text-xs sm:text-sm text-white/70 font-medium mb-6">
-              Type the 6–7 digit code shared by your tournament host or pick an active demo match.
+              Enter the private invitation code shared by your room host to join their live waiting lobby.
             </p>
 
             <form onSubmit={handleJoinSubmit} className="space-y-5">
@@ -622,70 +663,57 @@ function RoomsContent() {
                 <input
                   type="text"
                   required
+                  minLength={2}
+                  maxLength={30}
                   value={joinPlayerName}
                   onChange={(e) => setJoinPlayerName(e.target.value)}
-                  placeholder="Enter manager name"
+                  placeholder="Enter your manager name"
                   className="w-full bg-[#071B35] border-2 border-white/20 rounded-xl px-4 py-2.5 font-game font-bold text-white text-sm focus:border-[#35C5E8] outline-none transition-colors"
                 />
               </div>
 
               <div>
                 <label className="block font-game text-[11px] font-black uppercase text-white/80 mb-1.5 tracking-wider">
-                  ROOM CODE
+                  ROOM INVITATION CODE
                 </label>
                 <input
                   type="text"
                   required
+                  minLength={4}
+                  maxLength={12}
                   value={joinCode}
-                  onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-                  placeholder="e.g. BID2026"
+                  onChange={(e) =>
+                    setJoinCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))
+                  }
+                  placeholder="e.g. K7M9P2X4"
                   className="w-full bg-[#071B35] border-2 border-white/20 rounded-xl px-4 py-3 font-numbers font-black text-2xl text-[#FFC94A] tracking-widest uppercase focus:border-[#FFC94A] outline-none transition-colors text-center"
                 />
               </div>
 
-              {/* Demo Room Support Chips */}
-              <div>
-                <span className="block text-[10px] font-game font-bold uppercase text-white/50 mb-2">
-                  CLICK TO QUICK-LOAD ACTIVE DEMO ROOMS:
-                </span>
-                <div className="flex flex-wrap gap-2">
-                  {DEMO_ROOM_CODES.map((code) => (
-                    <button
-                      key={code}
-                      type="button"
-                      onClick={() => {
-                        playSound('button-click');
-                        setJoinCode(code);
-                      }}
-                      onMouseEnter={handleHover}
-                      className="px-3 py-1.5 rounded-xl bg-[#071B35] border border-white/15 hover:border-[#35C5E8] text-xs font-numbers font-bold text-[#35C5E8] transition-all cursor-pointer flex items-center gap-1.5"
-                    >
-                      <span>#{code}</span>
-                      <span className="text-[10px] text-white/40 font-game">
-                        {code === 'BID2026' ? 'Mega' : code === 'WARS26' ? 'Clash' : 'Blitz'}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Action Button: Join Room */}
               <button
                 type="submit"
+                disabled={isSubmitting}
                 onMouseEnter={handleHover}
-                className="arcade-btn arcade-btn-orange w-full py-4 text-base sm:text-lg flex items-center justify-center gap-3 tracking-wider shadow-[0_6px_0_#A85108,0_15px_30px_rgba(255,129,56,0.4)] cursor-pointer mt-4"
+                className="arcade-btn arcade-btn-orange w-full py-4 text-base sm:text-lg flex items-center justify-center gap-3 tracking-wider shadow-[0_6px_0_#A85108,0_15px_30px_rgba(255,129,56,0.4)] cursor-pointer mt-4 disabled:opacity-60 disabled:cursor-not-allowed"
               >
-                <Users className="w-5 h-5 text-[#071B35]" />
-                <span>JOIN TOURNAMENT LOBBY</span>
-                <ArrowRight className="w-5 h-5 text-[#071B35]" />
+                {isSubmitting ? (
+                  <>
+                    <Loader2 className="w-5 h-5 text-[#071B35] animate-spin" />
+                    <span>JOINING TOURNAMENT LOBBY...</span>
+                  </>
+                ) : (
+                  <>
+                    <Users className="w-5 h-5 text-[#071B35]" />
+                    <span>JOIN TOURNAMENT LOBBY</span>
+                    <ArrowRight className="w-5 h-5 text-[#071B35]" />
+                  </>
+                )}
               </button>
             </form>
           </div>
         )}
 
-        {/* ======================================================== */}
-        {/* ROOM CREATED CONFIRMATION MODAL                          */}
-        {/* ======================================================== */}
+        {/* ROOM CREATED CONFIRMATION MODAL */}
         {createdRoom && (
           <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#071B35]/90 backdrop-blur-md animate-in fade-in duration-200">
             <div className="relative w-full max-w-lg game-card-elevated p-6 sm:p-8 text-center border-4 border-[#B8F34A] shadow-[0_20px_80px_rgba(184,243,74,0.4)] z-10 flex flex-col items-center">
@@ -697,13 +725,12 @@ function RoomsContent() {
                 ROOM CREATED SUCCESSFULLY!
               </span>
               <h3 className="font-display text-3xl sm:text-4xl text-white uppercase tracking-wide mt-1 mb-2">
-                {createdRoom.settings.name}
+                {createdRoom.name}
               </h3>
               <p className="text-xs text-white/70 max-w-sm mb-5">
-                Share this unique room code with your friends so they can join your cricket auction lobby.
+                Share this unique room code with your friends so they can join your live auction lobby.
               </p>
 
-              {/* Big Copyable Code Card */}
               <div className="w-full bg-[#071B35] border-2 border-dashed border-[#FFC94A] rounded-2xl p-4 flex items-center justify-between gap-3 mb-6">
                 <div className="text-left">
                   <span className="text-[10px] font-game text-white/50 uppercase block">
@@ -725,7 +752,6 @@ function RoomsContent() {
                 </button>
               </div>
 
-              {/* Action to proceed to Lobby */}
               <button
                 type="button"
                 onClick={() => handleGoToLobby(createdRoom.code)}
