@@ -8,6 +8,7 @@
     "start": "next start",
     "socket:dev": "tsx watch server/index.ts",
     "socket:start": "tsx server/index.ts",
+    "test": "vitest run",
     "lint": "eslint",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
@@ -26,6 +27,7 @@
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "^0.6.0",
     "@eslint/eslintrc": "^3",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^20",
@@ -35,7 +37,8 @@
     "eslint": "^9",
     "eslint-config-next": "15.5.29",
     "tailwindcss": "^4",
-    "typescript": "^5"
+    "typescript": "^5",
+    "vitest": "^3.2.7"
   },
   "optionalDependencies": {
     "@next/swc-darwin-arm64": "^16.4.6"
