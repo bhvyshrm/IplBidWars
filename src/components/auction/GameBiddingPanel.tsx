@@ -1,209 +1,409 @@
 'use client';
 
-import React, { useState } from 'react';
-import { Franchise, Player } from '@/lib/types';
+import React from 'react';
+import {
+  Gavel,
+  Clock,
+  SkipForward,
+  AlertTriangle,
+  CheckCircle2,
+  PauseCircle,
+  Swords,
+  ArrowRight,
+  WifiOff,
+} from 'lucide-react';
+import type { Player } from '@/lib/types';
+import type {
+  AuctionFranchiseState,
+  LiveAuctionStatus,
+} from '@/lib/realtime/auction-types';
 import { FranchiseBadge } from '@/components/game/FranchiseBadge';
+import { ContextualHint } from '@/components/ui/ContextualHint';
 import { formatCrores } from '@/lib/utils';
-import { Gavel, Swords, XCircle, ArrowRight, Sparkles } from 'lucide-react';
 import { useAudio } from '@/context/AudioContext';
 
 interface GameBiddingPanelProps {
-  player?: Player;
-  currentBid: number;
-  userFranchise: Franchise;
-  leadingFranchise?: Franchise;
-  onPlaceBid: (amount: number) => void;
-  onSimulateRivalBid: () => void;
-  onDropHammer: () => void;
-  onCallUnsold: () => void;
-  onNextPlayer: () => void;
+  player: Player;
+  auctionStatus: LiveAuctionStatus;
+  currentBid: number | null;
+  nextValidBid: number;
+  bidIncrement: number;
+  timerSeconds: number;
+  maxTimerSeconds: number;
+  hammerStage: 0 | 1 | 2 | 3;
+  userFranchise?: AuctionFranchiseState;
+  leadingFranchise?: AuctionFranchiseState;
+  hasPassed: boolean;
+  isConnected: boolean;
+  isDemo: boolean;
+  isSubmitting?: boolean;
+  feedbackBanner?: { type: 'success' | 'error' | 'info'; message: string } | null;
+  onPlaceBid: () => void;
+  onPass: () => void;
+  // Demo-only simulation controls
+  onSimulateRivalBid?: () => void;
+  onDemoDropHammer?: () => void;
+  onDemoNextPlayer?: () => void;
 }
 
 export function GameBiddingPanel({
+  player,
+  auctionStatus,
   currentBid,
+  nextValidBid,
+  bidIncrement,
+  timerSeconds,
+  maxTimerSeconds,
+  hammerStage,
   userFranchise,
   leadingFranchise,
+  hasPassed,
+  isConnected,
+  isDemo,
+  isSubmitting = false,
+  feedbackBanner,
   onPlaceBid,
+  onPass,
   onSimulateRivalBid,
-  onDropHammer,
-  onCallUnsold,
-  onNextPlayer,
+  onDemoDropHammer,
+  onDemoNextPlayer,
 }: GameBiddingPanelProps) {
   const { playSound } = useAudio();
-  const [selectedIncrement, setSelectedIncrement] = useState<number>(0.5);
 
-  // Calculate default next bid
-  const nextBidAmount = Number((currentBid + selectedIncrement).toFixed(2));
-  const canAfford = userFranchise.purse >= nextBidAmount;
-  const isAlreadyLeading = leadingFranchise?.id === userFranchise.id;
+  const isLeading =
+    Boolean(userFranchise) && leadingFranchise?.id === userFranchise?.id;
+  const isLotActive = auctionStatus === 'ACTIVE';
+  const isSquadFull = userFranchise
+    ? userFranchise.slotsFilled >= userFranchise.totalSlots
+    : false;
+  const isOverseasFull = userFranchise
+    ? player.isOverseas && userFranchise.overseasFilled >= userFranchise.maxOverseas
+    : false;
+  const canAfford = userFranchise ? userFranchise.purse >= nextValidBid : false;
 
-  const quickIncrements = [
-    { label: '+25 L', value: 0.25 },
-    { label: '+50 L', value: 0.5 },
-    { label: '+1.0 Cr', value: 1.0 },
-    { label: '+2.0 Cr', value: 2.0 },
-  ];
+  // Determine exact disabled reason if user cannot bid
+  let bidDisabledReason: string | null = null;
+  if (!isDemo && !isConnected) {
+    bidDisabledReason = 'Reconnecting to live auction server...';
+  } else if (!userFranchise) {
+    bidDisabledReason = 'No franchise assigned (Spectator view)';
+  } else if (auctionStatus === 'PAUSED') {
+    bidDisabledReason = 'Auction is paused by host';
+  } else if (auctionStatus === 'SOLD') {
+    bidDisabledReason = 'Player sold — waiting for next lot';
+  } else if (auctionStatus === 'UNSOLD') {
+    bidDisabledReason = 'Player unsold — waiting for host';
+  } else if (auctionStatus === 'COMPLETED') {
+    bidDisabledReason = 'Auction complete';
+  } else if (hasPassed) {
+    bidDisabledReason = 'You passed on this player';
+  } else if (isLeading) {
+    bidDisabledReason = 'You hold the highest bid';
+  } else if (isSquadFull) {
+    bidDisabledReason = 'Your squad is full';
+  } else if (isOverseasFull) {
+    bidDisabledReason = 'Overseas limit reached (max 8)';
+  } else if (!canAfford) {
+    bidDisabledReason = `Insufficient purse (Need ${formatCrores(nextValidBid)}, Have ${formatCrores(userFranchise.purse)})`;
+  }
 
-  const handleBidSubmit = () => {
-    if (!canAfford) {
-      playSound('insufficient-purse');
-      return;
-    }
-    onPlaceBid(nextBidAmount);
-  };
+  const canBid = !bidDisabledReason && !isSubmitting && isLotActive;
+  const canPass =
+    isLotActive &&
+    Boolean(userFranchise) &&
+    !isLeading &&
+    !hasPassed &&
+    (isDemo || isConnected) &&
+    !isSubmitting;
 
-  const handleSelectIncrement = (val: number) => {
-    playSound('selection');
-    setSelectedIncrement(val);
-  };
-
-  const handleHover = () => {
-    playSound('button-hover');
-  };
+  const isUrgent = isLotActive && timerSeconds <= 6 && timerSeconds > 3;
+  const isCritical = isLotActive && timerSeconds <= 3;
+  const timerPct =
+    maxTimerSeconds > 0
+      ? Math.max(0, Math.min(100, (timerSeconds / maxTimerSeconds) * 100))
+      : 0;
 
   return (
-    <div className="w-full game-card p-3 sm:p-4 border-2 border-[#35C5E8]/40 shadow-[0_12px_40px_rgba(0,0,0,0.7)] select-none">
-      {/* 1. User Franchise Status Bar */}
-      <div className="flex items-center justify-between gap-2 pb-2.5 mb-2.5 border-b border-white/15">
-        <div className="flex items-center gap-2.5">
-          <FranchiseBadge
-            shortName={userFranchise.shortName}
-            primaryColor={userFranchise.primaryColor}
-            secondaryColor={userFranchise.secondaryColor}
-            size="sm"
-          />
-          <div>
-            <div className="flex items-center gap-1.5">
-              <span className="font-game font-black text-xs sm:text-sm text-white uppercase">
-                {userFranchise.name}
+    <section
+      aria-label="Live Bidding Area"
+      className={`w-full game-card p-3.5 sm:p-5 border-2 transition-colors select-none ${
+        isCritical
+          ? 'border-[#FF5D68] shadow-[0_0_30px_rgba(255,93,104,0.3)]'
+          : isUrgent
+          ? 'border-[#FF8138] shadow-[0_0_24px_rgba(255,129,56,0.22)]'
+          : 'border-[#35C5E8]/45 shadow-[0_14px_40px_rgba(0,0,0,0.75)]'
+      }`}
+    >
+      {/* 1. Prominent Status Strip: Leading Bid | Countdown Timer | Next Bid */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3 mb-3.5">
+        {/* Current Highest Bid & Leading Franchise */}
+        <div className="bg-[#071B35]/95 border border-white/15 rounded-2xl p-3 flex items-center justify-between gap-2">
+          <div className="min-w-0">
+            <span className="font-game font-bold text-[10px] uppercase tracking-wider text-white/55 block">
+              HIGHEST BID
+            </span>
+            <span className="font-numbers font-black text-xl sm:text-2xl text-[#B8F34A]">
+              {currentBid !== null ? formatCrores(currentBid) : '—'}
+            </span>
+            <span className="font-game text-[11px] text-white/75 block truncate">
+              {leadingFranchise
+                ? leadingFranchise.name
+                : `Opens at ${formatCrores(player.basePrice)}`}
+            </span>
+          </div>
+          {leadingFranchise && (
+            <FranchiseBadge
+              shortName={leadingFranchise.shortName}
+              primaryColor={leadingFranchise.primaryColor}
+              secondaryColor={leadingFranchise.secondaryColor}
+              size="md"
+              isActive={isLotActive}
+            />
+          )}
+        </div>
+
+        {/* Countdown Timer */}
+        <div
+          className={`rounded-2xl p-3 border-2 flex flex-col justify-between ${
+            isCritical
+              ? 'bg-[#FF5D68]/15 border-[#FF5D68]'
+              : isUrgent
+              ? 'bg-[#FF8138]/15 border-[#FF8138]'
+              : 'bg-[#071B35]/95 border-white/15'
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <span className="font-game font-bold text-[10px] uppercase tracking-wider text-white/70 flex items-center gap-1">
+              <Clock className="w-3.5 h-3.5 text-[#35C5E8]" />
+              TIMER
+              <ContextualHint
+                title="Gavel Countdown"
+                text="Every new bid resets the timer. At 0s, the highest bidder wins (SOLD). With no bids, the player goes UNSOLD."
+              />
+            </span>
+            {hammerStage === 1 && (
+              <span className="font-game font-black text-[10px] px-2 py-0.5 rounded-full bg-[#FF8138] text-white">
+                GOING ONCE
               </span>
-              <span className="text-[9px] font-game font-bold uppercase text-[#071B35] bg-[#35C5E8] px-1.5 py-0.2 rounded">
-                YOU
+            )}
+            {hammerStage === 2 && (
+              <span className="font-game font-black text-[10px] px-2 py-0.5 rounded-full bg-[#FF5D68] text-white animate-pulse">
+                GOING TWICE!
               </span>
-            </div>
-            <p className="text-[11px] text-white/60 font-game">
-              Remaining Purse:{' '}
-              <span className="font-numbers font-black text-[#B8F34A]">
-                {formatCrores(userFranchise.purse)}
+            )}
+            {auctionStatus === 'PAUSED' && (
+              <span className="font-game font-black text-[10px] px-2 py-0.5 rounded-full bg-[#FFC94A] text-[#071B35] flex items-center gap-1">
+                <PauseCircle className="w-3 h-3" /> PAUSED
               </span>
-            </p>
+            )}
+          </div>
+
+          <div className="flex items-baseline justify-between my-1">
+            <span
+              className={`font-numbers font-black text-2xl sm:text-3xl leading-none ${
+                isCritical
+                  ? 'text-[#FF5D68] animate-pulse'
+                  : isUrgent
+                  ? 'text-[#FF8138]'
+                  : 'text-[#B8F34A]'
+              }`}
+            >
+              {timerSeconds}s
+            </span>
+            <span className="text-[10px] font-numbers text-white/45">
+              / {maxTimerSeconds}s
+            </span>
+          </div>
+
+          <div className="w-full h-2 rounded-full bg-[#101C32] overflow-hidden border border-white/10">
+            <div
+              className={`h-full transition-all duration-300 rounded-full ${
+                isCritical
+                  ? 'bg-[#FF5D68]'
+                  : isUrgent
+                  ? 'bg-[#FF8138]'
+                  : 'bg-[#B8F34A]'
+              }`}
+              style={{ width: `${timerPct}%` }}
+            />
           </div>
         </div>
 
-        {/* Demo Indicator */}
-        <div className="flex items-center gap-2">
-          {isAlreadyLeading && (
-            <span className="font-game font-black text-[10px] text-[#071B35] bg-[#B8F34A] px-2 py-0.5 rounded-full animate-pulse">
-              YOU HOLD TOP BID!
+        {/* Next Valid Bid & Your Purse */}
+        <div className="bg-[#071B35]/95 border border-white/15 rounded-2xl p-3 flex flex-col justify-between">
+          <div className="flex items-center justify-between">
+            <span className="font-game font-bold text-[10px] uppercase tracking-wider text-white/60 flex items-center gap-1">
+              NEXT BID
+              <ContextualHint
+                title="How Bidding Works"
+                text={`Each bid raises the price by ${formatCrores(bidIncrement)}. The first bid opens at base price.`}
+                align="right"
+              />
+            </span>
+            <span className="font-numbers text-[10px] font-bold text-[#35C5E8]">
+              {currentBid === null ? 'OPENING' : `+${formatCrores(bidIncrement)}`}
+            </span>
+          </div>
+
+          <div className="font-numbers font-black text-xl sm:text-2xl text-[#FFC94A] my-0.5">
+            {formatCrores(nextValidBid)}
+          </div>
+
+          {userFranchise ? (
+            <div className="text-[11px] font-game text-white/70 flex items-center justify-between">
+              <span>Your Purse:</span>
+              <span
+                className={`font-numbers font-black ${
+                  canAfford ? 'text-[#B8F34A]' : 'text-[#FF5D68]'
+                }`}
+              >
+                {formatCrores(userFranchise.purse)}
+              </span>
+            </div>
+          ) : (
+            <span className="text-[11px] font-game text-white/50">
+              Spectator Mode
             </span>
           )}
-          <span className="font-game font-bold text-[10px] text-[#FF8138] bg-[#FF8138]/20 border border-[#FF8138]/40 px-2 py-0.5 rounded-full uppercase">
-            DEMO MODE
-          </span>
         </div>
       </div>
 
-      {/* 2. Quick Increment Selector Buttons */}
-      <div className="flex items-center justify-between gap-1.5 mb-3">
-        <span className="text-[10px] font-game font-bold text-white/60 uppercase tracking-wider hidden sm:inline">
-          INCREMENT:
-        </span>
-        <div className="grid grid-cols-4 gap-1.5 flex-1 max-w-sm">
-          {quickIncrements.map((inc) => (
-            <button
-              key={inc.value}
-              type="button"
-              onClick={() => handleSelectIncrement(inc.value)}
-              onMouseEnter={handleHover}
-              className={`py-1 sm:py-1.5 px-2 rounded-xl font-game font-black text-xs sm:text-sm uppercase transition-all border ${
-                selectedIncrement === inc.value
-                  ? 'bg-gradient-to-r from-[#FFC94A] to-[#FF8138] text-[#071B35] border-white shadow-[0_0_10px_rgba(255,201,74,0.4)]'
-                  : 'bg-[#071B35] text-white/70 border-white/10 hover:border-white/30'
-              }`}
-            >
-              {inc.label}
-            </button>
-          ))}
+      {/* 2. Feedback / Validation Banner */}
+      {feedbackBanner && (
+        <div
+          role="status"
+          className={`mb-3 px-3.5 py-2 rounded-xl border text-xs font-game font-bold flex items-center gap-2 ${
+            feedbackBanner.type === 'error'
+              ? 'bg-[#FF5D68]/15 border-[#FF5D68]/60 text-[#FF9CA3]'
+              : feedbackBanner.type === 'success'
+              ? 'bg-[#B8F34A]/15 border-[#B8F34A]/60 text-[#B8F34A]'
+              : 'bg-[#35C5E8]/15 border-[#35C5E8]/60 text-[#84E2F7]'
+          }`}
+        >
+          {feedbackBanner.type === 'error' ? (
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+          ) : (
+            <CheckCircle2 className="w-4 h-4 shrink-0" />
+          )}
+          <span>{feedbackBanner.message}</span>
         </div>
-      </div>
+      )}
 
-      {/* 3. Main Action Row: Huge Arcade BID Button & Rival Outbid simulator */}
-      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 mb-3">
-        {/* Large Primary BID Button (7 cols) */}
+      {/* 3. Large Primary Controls: PLACE BID + PASS / SKIP */}
+      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
         <div className="sm:col-span-8">
           <button
             type="button"
-            onClick={handleBidSubmit}
-            onMouseEnter={handleHover}
-            className={`arcade-btn w-full py-3 sm:py-4 px-4 text-base sm:text-lg flex items-center justify-center gap-2.5 tracking-wide ${
-              canAfford
+            disabled={!canBid}
+            onClick={() => {
+              if (!canBid) return;
+              onPlaceBid();
+            }}
+            onMouseEnter={() => {
+              if (canBid) playSound('button-hover');
+            }}
+            className={`arcade-btn w-full py-3.5 sm:py-4 px-5 text-base sm:text-xl flex items-center justify-center gap-2.5 tracking-wide transition-all ${
+              canBid
                 ? 'arcade-btn-green'
-                : 'bg-red-950/40 text-red-400 border-red-500/50 hover:bg-red-900/40 shadow-none cursor-pointer'
+                : 'bg-[#101C32] text-white/45 border-white/15 shadow-none cursor-not-allowed active:transform-none'
             }`}
           >
-            <Gavel className="w-5 h-5 text-[#071B35]" />
+            {!isDemo && !isConnected ? (
+              <WifiOff className="w-5 h-5" />
+            ) : (
+              <Gavel className="w-5 h-5" />
+            )}
             <span>
-              {canAfford ? `RAISE PADDLE • ${formatCrores(nextBidAmount)}` : 'INSUFFICIENT PURSE'}
+              {isLeading
+                ? 'YOU HOLD TOP BID'
+                : !canAfford && userFranchise && isLotActive
+                ? `INSUFFICIENT PURSE (${formatCrores(nextValidBid)})`
+                : currentBid === null
+                ? `PLACE BID — ${formatCrores(nextValidBid)}`
+                : `PLACE BID — ${formatCrores(nextValidBid)}`}
             </span>
-            <Sparkles className="w-4 h-4 text-[#071B35]" />
           </button>
+          {bidDisabledReason && (
+            <p className="text-[11px] font-game text-center sm:text-left text-white/60 mt-1.5">
+              {bidDisabledReason}
+            </p>
+          )}
         </div>
 
-        {/* Rival Outbid Simulation Button (4 cols) */}
-        <div className="sm:col-span-4">
-          <button
-            type="button"
-            onClick={onSimulateRivalBid}
-            onMouseEnter={handleHover}
-            className="arcade-btn arcade-btn-orange w-full py-3 sm:py-4 px-3 text-xs sm:text-sm flex items-center justify-center gap-1.5"
-            title="Simulate competing franchise placing a counter-bid"
-          >
-            <Swords className="w-4 h-4" />
-            <span>RIVAL COUNTER-BID</span>
-          </button>
-        </div>
-      </div>
-
-      {/* 4. Host Demo Controls (SOLD, UNSOLD, NEXT) */}
-      <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/10 flex-wrap">
-        <span className="text-[10px] font-game font-bold text-white/50 uppercase">
-          AUCTIONEER TOOLS:
-        </span>
-        <div className="flex items-center gap-2">
-          {/* Drop Hammer (SOLD) */}
-          <button
-            type="button"
-            onClick={onDropHammer}
-            onMouseEnter={handleHover}
-            className="arcade-btn arcade-btn-dark px-3 py-1.5 text-xs text-[#B8F34A] border-[#B8F34A]/40 flex items-center gap-1.5 hover:border-[#B8F34A]"
-          >
-            <Gavel className="w-3.5 h-3.5" />
-            <span>HAMMER DOWN (SOLD)</span>
-          </button>
-
-          {/* Call Unsold */}
-          <button
-            type="button"
-            onClick={onCallUnsold}
-            onMouseEnter={handleHover}
-            className="arcade-btn arcade-btn-dark px-3 py-1.5 text-xs text-[#FF5D68] border-[#FF5D68]/40 flex items-center gap-1.5 hover:border-[#FF5D68]"
-          >
-            <XCircle className="w-3.5 h-3.5" />
-            <span>PASS (UNSOLD)</span>
-          </button>
-
-          {/* Next Player */}
-          <button
-            type="button"
-            onClick={onNextPlayer}
-            onMouseEnter={handleHover}
-            className="arcade-btn arcade-btn-dark px-3 py-1.5 text-xs text-[#35C5E8] border-[#35C5E8]/40 flex items-center gap-1.5 hover:border-[#35C5E8]"
-          >
-            <span>NEXT PLAYER</span>
-            <ArrowRight className="w-3.5 h-3.5" />
-          </button>
+        <div className="sm:col-span-4 flex flex-col">
+          <div className="flex items-center gap-1.5 w-full">
+            <button
+              type="button"
+              disabled={!canPass}
+              onClick={() => {
+                if (!canPass) return;
+                onPass();
+              }}
+              onMouseEnter={() => {
+                if (canPass) playSound('button-hover');
+              }}
+              className={`arcade-btn w-full py-3.5 sm:py-4 px-4 text-sm sm:text-base flex items-center justify-center gap-2 ${
+                canPass
+                  ? 'arcade-btn-dark text-white hover:border-[#FF8138]'
+                  : 'bg-[#0B1628] text-white/35 border-white/10 shadow-none cursor-not-allowed active:transform-none'
+              }`}
+            >
+              <SkipForward className="w-4 h-4" />
+              <span>{hasPassed ? 'PASSED' : 'PASS / SKIP'}</span>
+            </button>
+          </div>
+          <div className="flex items-center justify-center sm:justify-end gap-1 mt-1.5 text-[11px] text-white/55 font-game">
+            <span>{hasPassed ? 'Sitting out this lot' : 'Opt out of this player'}</span>
+            <ContextualHint
+              title="Pass / Skip"
+              text="Passing lets you sit out the current player. If all other teams pass, the current leader wins immediately."
+              align="right"
+            />
+          </div>
         </div>
       </div>
-    </div>
+
+      {/* 4. Demo-Only Simulator Bar (never rendered in live multiplayer) */}
+      {isDemo && (
+        <div className="mt-3.5 pt-3 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
+          <span className="text-[10px] font-game font-black uppercase tracking-wider text-[#FF8138]">
+            DEMO CONTROLS (LOCAL PRACTICE)
+          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            {onSimulateRivalBid && (
+              <button
+                type="button"
+                disabled={!isLotActive}
+                onClick={onSimulateRivalBid}
+                className="arcade-btn arcade-btn-orange px-3 py-1.5 text-xs flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <Swords className="w-3.5 h-3.5" />
+                <span>RIVAL COUNTER-BID</span>
+              </button>
+            )}
+            {onDemoDropHammer && (
+              <button
+                type="button"
+                disabled={!isLotActive}
+                onClick={onDemoDropHammer}
+                className="arcade-btn arcade-btn-dark px-3 py-1.5 text-xs text-[#B8F34A] border-[#B8F34A]/40 disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                END LOT NOW
+              </button>
+            )}
+            {onDemoNextPlayer && (
+              <button
+                type="button"
+                onClick={onDemoNextPlayer}
+                className="arcade-btn arcade-btn-dark px-3 py-1.5 text-xs text-[#35C5E8] border-[#35C5E8]/40 flex items-center gap-1"
+              >
+                <span>NEXT PLAYER</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+    </section>
   );
 }

@@ -5,397 +5,1080 @@ import Link from 'next/link';
 import {
   LogOut,
   Activity,
+  Users,
+  Shield,
+  HelpCircle,
+  Copy,
+  Check,
+  Pause,
+  Play,
+  Trophy,
+  RefreshCw,
+  AlertCircle,
+  Wifi,
+  WifiOff,
+  X,
 } from 'lucide-react';
 import { StadiumIllustration } from '@/components/game/StadiumIllustration';
-import { CartoonHostAvatar } from '@/components/game/CartoonHostAvatar';
 import { GameFranchiseBar } from '@/components/auction/GameFranchiseBar';
 import { GamePlayerStage } from '@/components/auction/GamePlayerStage';
 import { GameBiddingPanel } from '@/components/auction/GameBiddingPanel';
-import { GameBottomQueue } from '@/components/auction/GameBottomQueue';
 import { GameActivitySidebar } from '@/components/auction/GameActivitySidebar';
+import { GameBottomQueue } from '@/components/auction/GameBottomQueue';
 import { GameSoldOverlay } from '@/components/auction/GameSoldOverlay';
 import { GameUnsoldOverlay } from '@/components/auction/GameUnsoldOverlay';
-import { OrientationNotice } from '@/components/common/OrientationNotice';
+import { PlayerProfileModal } from '@/components/auction/PlayerProfileModal';
+import { MyFranchiseDrawer } from '@/components/auction/MyFranchiseDrawer';
+import { ParticipantsDrawer } from '@/components/auction/ParticipantsDrawer';
+import { AuctionHowToPlayModal } from '@/components/auction/AuctionHowToPlayModal';
+import { FranchiseBadge } from '@/components/game/FranchiseBadge';
 import { AudioControlPill } from '@/components/audio/AudioControlPill';
 import { useAudio } from '@/context/AudioContext';
-import {
-  MOCK_PLAYERS,
-  INITIAL_FRANCHISES,
-  MOCK_BID_EVENTS,
-} from '@/lib/mock-data';
-import { Franchise, BidEvent, Player } from '@/lib/types';
+import { FRANCHISE_CATALOG } from '@/lib/franchises';
+import { AUCTION_PLAYER_CATALOG } from '@/lib/realtime/auction-engine';
+import { fetchRoomApi, fetchSocketTokenApi } from '@/lib/api/rooms-client';
+import { useRoomSocket } from '@/lib/realtime/use-room-socket';
+import type { PublicRoomSnapshot } from '@/lib/services/room-service';
+import type {
+  AuctionActivityItem,
+  AuctionFranchiseState,
+  AuctionStateSnapshot,
+  AuctionTimerPayload,
+} from '@/lib/realtime/auction-types';
+import type { Player } from '@/lib/types';
 import { formatCrores } from '@/lib/utils';
 
 interface LiveAuctionControlRoomProps {
   initialRoomCode?: string;
+  mode?: 'live' | 'demo';
+}
+
+function formatTimeNow(): string {
+  const now = new Date();
+  return `${String(now.getHours()).padStart(2, '0')}:${String(
+    now.getMinutes()
+  ).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
+}
+
+function buildInitialDemoAuction(
+  roomCode: string,
+  userFranchiseId: string
+): AuctionStateSnapshot {
+  const firstPlayer = AUCTION_PLAYER_CATALOG[0];
+  const franchises: AuctionFranchiseState[] = FRANCHISE_CATALOG.map((meta) => ({
+    ...meta,
+    purse: 120,
+    spent: 0,
+    totalSlots: 25,
+    minSquad: 15,
+    maxOverseas: 8,
+    slotsFilled: 0,
+    overseasFilled: 0,
+    purchasedPlayers: [],
+    participantId: meta.id === userFranchiseId ? 'demo-user' : null,
+    managerName: meta.id === userFranchiseId ? 'You (Demo)' : null,
+    isOnline: true,
+  }));
+
+  return {
+    roomId: 'demo-room',
+    roomCode,
+    status: 'ACTIVE',
+    currentPlayerIndex: 0,
+    currentPlayerId: firstPlayer.id,
+    currentBid: null,
+    previousBid: null,
+    leadingFranchiseId: null,
+    leadingParticipantId: null,
+    bidIncrement: 0.5,
+    nextValidBid: firstPlayer.basePrice,
+    timerDuration: 15,
+    remainingSeconds: 15,
+    hammerStage: 0,
+    passedFranchiseIds: [],
+    franchises,
+    players: AUCTION_PLAYER_CATALOG.map((p, idx) => ({
+      id: p.id,
+      status: idx === 0 ? 'IN_AUCTION' : 'UPCOMING',
+    })),
+    activity: [
+      {
+        id: `demo-open-${Date.now()}`,
+        timestamp: formatTimeNow(),
+        type: 'LOT_OPEN',
+        playerId: firstPlayer.id,
+        playerName: firstPlayer.name,
+        amount: firstPlayer.basePrice,
+        message: `Demo opened for ${firstPlayer.name} at base price ${formatCrores(
+          firstPlayer.basePrice
+        )}.`,
+      },
+    ],
+    lastOutcome: null,
+    updatedAt: new Date().toISOString(),
+  };
 }
 
 export function LiveAuctionControlRoom({
   initialRoomCode = 'BID2026',
+  mode = 'live',
 }: LiveAuctionControlRoomProps) {
+  const isDemo = mode === 'demo';
+  const normalizedCode = initialRoomCode.toUpperCase().replace(/^#/, '');
+
   const { playSound, stopCountdown, stopMusic } = useAudio();
-  const hasAuctionStartedRef = useRef(false);
-  const hasPlayedVictoryRef = useRef(false);
-  const lastSoldPlayerIdRef = useRef<string | null>(null);
-  const lastUnsoldPlayerIdRef = useRef<string | null>(null);
 
-  // Players State
-  const [players] = useState<Player[]>(MOCK_PLAYERS);
-  const [activePlayerIndex, setActivePlayerIndex] = useState<number>(0);
-  const activePlayer = players[activePlayerIndex] || players[0];
+  // Room & Multiplayer State (Live mode)
+  const [room, setRoom] = useState<PublicRoomSnapshot | null>(null);
+  const [currentParticipantId, setCurrentParticipantId] = useState<string | null>(null);
+  const [socketToken, setSocketToken] = useState<string | null>(null);
+  const [isLoadingRoom, setIsLoadingRoom] = useState<boolean>(!isDemo);
+  const [roomLoadError, setRoomLoadError] = useState<string | null>(null);
 
-  // Franchise & Room State
-  const [franchises, setFranchises] = useState<Franchise[]>(INITIAL_FRANCHISES);
-  const [userFranchiseId, setUserFranchiseId] = useState<string>('blr-titans');
-  const [roomCode, setRoomCode] = useState<string>(initialRoomCode);
-
-  // Active Bid & Timer State
-  const [currentBid, setCurrentBid] = useState<number>(
-    activePlayer.currentBid || activePlayer.basePrice
+  // Authoritative / Demo Auction State
+  const [demoUserFranchiseId, setDemoUserFranchiseId] = useState<string>('blr-titans');
+  const [auction, setAuction] = useState<AuctionStateSnapshot | null>(() =>
+    isDemo ? buildInitialDemoAuction(normalizedCode, 'blr-titans') : null
   );
-  const [leadingFranchiseId, setLeadingFranchiseId] = useState<string>('mum-strikers');
-  const [timerSeconds, setTimerSeconds] = useState<number>(15);
-  const [isTimerRunning, setIsTimerRunning] = useState<boolean>(true);
-  const [hammerStage, setHammerStage] = useState<number>(0); // 0 = none, 1 = once, 2 = twice, 3 = sold
 
-  // Overlays & History
-  const [events, setEvents] = useState<BidEvent[]>(MOCK_BID_EVENTS);
-  const [showSoldOverlay, setShowSoldOverlay] = useState<boolean>(false);
-  const [showUnsoldOverlay, setShowUnsoldOverlay] = useState<boolean>(false);
-  const [soldRoster, setSoldRoster] = useState<
-    { player: Player; price: number; franchise: Franchise }[]
-  >([]);
-
-  // Mobile Activity Panel Toggle
+  // UI Panels & Modals
+  const [profilePlayer, setProfilePlayer] = useState<Player | null>(null);
+  const [inspectedFranchiseId, setInspectedFranchiseId] = useState<string | null>(null);
+  const [showParticipantsDrawer, setShowParticipantsDrawer] = useState<boolean>(false);
   const [showMobileActivity, setShowMobileActivity] = useState<boolean>(false);
+  const [showGuideModal, setShowGuideModal] = useState<boolean>(false);
+  const [overlayDismissedLotId, setOverlayDismissedLotId] = useState<string | null>(null);
 
-  // Stop countdown on component unmount
-  useEffect(() => {
-    return () => {
-      stopCountdown();
-    };
-  }, [stopCountdown]);
+  // Feedback, Copy & Toasts
+  const [copiedCode, setCopiedCode] = useState<boolean>(false);
+  const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [feedbackBanner, setFeedbackBanner] = useState<{
+    type: 'success' | 'error' | 'info';
+    message: string;
+  } | null>(null);
+  const [presenceToast, setPresenceToast] = useState<string | null>(null);
 
-  // Initial Auction Entrance Audio (auction-start followed by player-intro)
-  useEffect(() => {
-    if (!hasAuctionStartedRef.current) {
-      hasAuctionStartedRef.current = true;
-      playSound('auction-start');
-      const introTimer = setTimeout(() => {
-        playSound('player-intro');
-      }, 1600);
-      return () => clearTimeout(introTimer);
-    }
-  }, [playSound]);
+  // Audio refs to avoid duplicate sounds
+  const prevStateRef = useRef<{
+    playerId: string | null;
+    bid: number | null;
+    leadingId: string | null;
+    status: string | null;
+  }>({ playerId: null, bid: null, leadingId: null, status: null });
+  const hasStartedAudioRef = useRef(false);
 
-  // Load user selected franchise and code from sessionStorage if set
+  // Load Demo franchise from sessionStorage if present
   useEffect(() => {
+    if (!isDemo) return;
     try {
       const saved = sessionStorage.getItem('ipl_bidwars_room');
       if (saved) {
         const parsed = JSON.parse(saved);
         if (parsed.selectedFranchiseId) {
-          setUserFranchiseId(parsed.selectedFranchiseId);
-        }
-        if (parsed.code) {
-          setRoomCode(parsed.code);
+          setDemoUserFranchiseId(parsed.selectedFranchiseId);
+          setAuction(
+            buildInitialDemoAuction(
+              parsed.code || normalizedCode,
+              parsed.selectedFranchiseId
+            )
+          );
         }
       }
     } catch {
-      // ignore
+      // ignore storage errors
     }
-  }, []);
+  }, [isDemo, normalizedCode]);
 
-  const userFranchise =
-    franchises.find((f) => f.id === userFranchiseId) || franchises[0];
-  const leadingFranchise = franchises.find((f) => f.id === leadingFranchiseId);
-
-  // Handler: Drop Hammer (SOLD)
-  const handleDropHammer = useCallback(() => {
-    setIsTimerRunning(false);
-    stopCountdown();
-    setHammerStage(3);
-    setShowSoldOverlay(true);
-
-    if (lastSoldPlayerIdRef.current !== activePlayer.id) {
-      lastSoldPlayerIdRef.current = activePlayer.id;
-      playSound('player-sold');
-    }
-
-    const winner = leadingFranchise || userFranchise;
-    const now = new Date();
-    const timeStr = `${now.getHours()}:${String(now.getMinutes()).padStart(2, '0')}:${String(
-      now.getSeconds()
-    ).padStart(2, '0')}`;
-
-    setSoldRoster((prev) => [
-      { player: activePlayer, price: currentBid, franchise: winner },
-      ...prev,
-    ]);
-
-    // Deduct purse and increment squad slot
-    setFranchises((prev) =>
-      prev.map((f) => {
-        if (f.id === winner.id) {
-          return {
-            ...f,
-            purse: Number(Math.max(0, f.purse - currentBid).toFixed(2)),
-            spent: Number((f.spent + currentBid).toFixed(2)),
-            slotsFilled: f.slotsFilled + 1,
-            overseasFilled: activePlayer.isOverseas
-              ? f.overseasFilled + 1
-              : f.overseasFilled,
-          };
-        }
-        return f;
-      })
-    );
-
-    const soldEvent: BidEvent = {
-      id: `sold-${Date.now()}`,
-      timestamp: timeStr,
-      playerId: activePlayer.id,
-      bidderUsername: winner.name,
-      franchiseId: winner.id,
-      amount: currentBid,
-      type: 'SOLD',
-      message: `HAMMER DOWN! ${activePlayer.name} SOLD to ${winner.shortName} for ${formatCrores(currentBid)}!`,
-    };
-    setEvents((prev) => [soldEvent, ...prev]);
-  }, [leadingFranchise, userFranchise, activePlayer, currentBid, playSound, stopCountdown]);
-
-  // Handler: Call Unsold
-  const handleCallUnsold = useCallback(() => {
-    setIsTimerRunning(false);
-    stopCountdown();
-    setShowUnsoldOverlay(true);
-
-    if (lastUnsoldPlayerIdRef.current !== activePlayer.id) {
-      lastUnsoldPlayerIdRef.current = activePlayer.id;
-      playSound('player-unsold');
-    }
-
-    const now = new Date();
-    const timeStr = `${now.getHours()}:${String(now.getMinutes()).padStart(2, '0')}:${String(
-      now.getSeconds()
-    ).padStart(2, '0')}`;
-
-    const unsoldEvent: BidEvent = {
-      id: `unsold-${Date.now()}`,
-      timestamp: timeStr,
-      playerId: activePlayer.id,
-      bidderUsername: 'Auctioneer Hugh',
-      franchiseId: '',
-      amount: 0,
-      type: 'UNSOLD',
-      message: `UNSOLD: ${activePlayer.name} passed to reserve pool at ${formatCrores(activePlayer.basePrice)}.`,
-    };
-    setEvents((prev) => [unsoldEvent, ...prev]);
-  }, [activePlayer, playSound, stopCountdown]);
-
-  // 15-second Countdown Timer Hook
+  // Live mode: Fetch authoritative room snapshot from API
   useEffect(() => {
-    let interval: NodeJS.Timeout | null = null;
-    if (isTimerRunning && timerSeconds > 0) {
-      interval = setInterval(() => {
-        setTimerSeconds((prev) => {
-          const next = prev - 1;
-          if (next === 6) setHammerStage(1); // Going once
-          if (next === 3) setHammerStage(2); // Going twice
+    if (isDemo) return;
+    let cancelled = false;
 
-          // Audio ticking logic
-          if (next > 5) {
-            playSound('countdown-tick');
-          } else if (next > 0) {
-            // Urgent countdown final 5 seconds (5, 4, 3, 2, 1)
-            playSound('countdown-urgent');
-          }
+    async function load() {
+      setIsLoadingRoom(true);
+      setRoomLoadError(null);
+      try {
+        const data = await fetchRoomApi(normalizedCode);
+        if (cancelled) return;
+        setRoom(data.room);
+        setCurrentParticipantId(data.currentParticipantId);
+        setSocketToken(data.socketToken);
+      } catch (err) {
+        if (cancelled) return;
+        setRoomLoadError(
+          err instanceof Error
+            ? err.message
+            : `Room #${normalizedCode} could not be loaded.`
+        );
+      } finally {
+        if (!cancelled) setIsLoadingRoom(false);
+      }
+    }
 
-          if (next === 0) {
-            setIsTimerRunning(false);
-            stopCountdown();
-            if (currentBid > activePlayer.basePrice) {
-              setHammerStage(3);
-              handleDropHammer();
-            } else {
-              handleCallUnsold();
-            }
-          }
-          return next;
-        });
-      }, 1000);
-    } else {
-      stopCountdown();
+    load();
+    return () => {
+      cancelled = true;
+    };
+  }, [isDemo, normalizedCode]);
+
+  const refreshSocketToken = useCallback(async () => {
+    try {
+      const data = await fetchSocketTokenApi(normalizedCode);
+      setSocketToken(data.socketToken);
+      return data.socketToken;
+    } catch {
+      return null;
+    }
+  }, [normalizedCode]);
+
+  // Show transient feedback banner
+  const showBanner = useCallback(
+    (type: 'success' | 'error' | 'info', message: string) => {
+      setFeedbackBanner({ type, message });
+      setTimeout(() => {
+        setFeedbackBanner((prev) => (prev?.message === message ? null : prev));
+      }, 3500);
+    },
+    []
+  );
+
+  // Determine user's franchise ID
+  const currentParticipant = !isDemo
+    ? room?.participants.find((p) => p.id === currentParticipantId)
+    : undefined;
+  const userFranchiseId = isDemo
+    ? demoUserFranchiseId
+    : currentParticipant?.selectedFranchise ?? null;
+  const isHost = isDemo ? true : Boolean(currentParticipant?.isHost);
+
+  // Audio feedback helper when auction state changes
+  const handleAuctionAudioEffects = useCallback(
+    (next: AuctionStateSnapshot, myFranchiseId: string | null) => {
+      const prev = prevStateRef.current;
+
+      if (prev.playerId && prev.playerId !== next.currentPlayerId) {
+        setOverlayDismissedLotId(null);
+        playSound('player-intro');
+      }
+
+      if (next.currentBid !== null && next.currentBid !== prev.bid) {
+        stopCountdown();
+        if (next.leadingFranchiseId === myFranchiseId) {
+          playSound('bid-placed');
+        } else {
+          playSound('higher-bid');
+        }
+      }
+
+      if (prev.status !== next.status) {
+        if (next.status === 'SOLD') {
+          stopCountdown();
+          playSound('player-sold');
+        } else if (next.status === 'UNSOLD') {
+          stopCountdown();
+          playSound('player-unsold');
+        } else if (next.status === 'COMPLETED') {
+          stopCountdown();
+          playSound('victory');
+        }
+      }
+
+      prevStateRef.current = {
+        playerId: next.currentPlayerId,
+        bid: next.currentBid,
+        leadingId: next.leadingFranchiseId,
+        status: next.status,
+      };
+    },
+    [playSound, stopCountdown]
+  );
+
+  const handleServerAuctionState = useCallback(
+    (nextAuction: AuctionStateSnapshot) => {
+      setAuction(nextAuction);
+      handleAuctionAudioEffects(nextAuction, userFranchiseId);
+    },
+    [handleAuctionAudioEffects, userFranchiseId]
+  );
+
+  const handleServerTimerTick = useCallback(
+    (tick: AuctionTimerPayload) => {
+      setAuction((prev) => {
+        if (!prev || prev.roomId !== tick.roomId) return prev;
+        return {
+          ...prev,
+          remainingSeconds: tick.remainingSeconds,
+          hammerStage: tick.hammerStage,
+          status: tick.status,
+        };
+      });
+
+      if (tick.status === 'ACTIVE') {
+        if (tick.remainingSeconds > 5) {
+          playSound('countdown-tick');
+        } else if (tick.remainingSeconds > 0) {
+          playSound('countdown-urgent');
+        }
+      }
+    },
+    [playSound]
+  );
+
+  const handleParticipantEvent = useCallback(
+    (
+      type: 'joined' | 'left' | 'reconnected' | 'disconnected',
+      payload: { room: PublicRoomSnapshot; participantId?: string }
+    ) => {
+      const actor = payload.room.participants.find(
+        (p) => p.id === payload.participantId
+      );
+      if (!actor || actor.id === currentParticipantId) return;
+
+      const label =
+        type === 'joined'
+          ? `${actor.displayName} joined the auction`
+          : type === 'reconnected'
+          ? `${actor.displayName} reconnected`
+          : type === 'disconnected'
+          ? `${actor.displayName} disconnected`
+          : `${actor.displayName} left the room`;
+      setPresenceToast(label);
+      setTimeout(() => {
+        setPresenceToast((prev) => (prev === label ? null : prev));
+      }, 3500);
+    },
+    [currentParticipantId]
+  );
+
+  const {
+    connectionStatus,
+    emitAuctionSync,
+    emitPlaceBid,
+    emitPassLot,
+    emitNextPlayer,
+    emitReauction,
+    emitPauseAuction,
+    emitResumeAuction,
+  } = useRoomSocket({
+    roomCode: normalizedCode,
+    currentParticipantId: isDemo ? null : currentParticipantId,
+    socketToken: isDemo ? null : socketToken,
+    onRoomSnapshot: useCallback((snapshot: PublicRoomSnapshot) => {
+      setRoom(snapshot);
+    }, []),
+    onServerError: useCallback(
+      (msg: string) => {
+        playSound('error');
+        showBanner('error', msg);
+      },
+      [playSound, showBanner]
+    ),
+    onAuctionState: handleServerAuctionState,
+    onAuctionTimer: handleServerTimerTick,
+    onParticipantEvent: handleParticipantEvent,
+    refreshSocketToken,
+  });
+
+  // Trigger initial auction sync when live socket connects
+  useEffect(() => {
+    if (!isDemo && connectionStatus === 'connected') {
+      emitAuctionSync();
+    }
+  }, [isDemo, connectionStatus, emitAuctionSync]);
+
+  // Initial audio intro
+  useEffect(() => {
+    if (!hasStartedAudioRef.current) {
+      hasStartedAudioRef.current = true;
+      playSound('auction-start');
     }
     return () => {
-      if (interval) clearInterval(interval);
+      stopCountdown();
     };
-  }, [isTimerRunning, timerSeconds, currentBid, activePlayer.basePrice, handleDropHammer, handleCallUnsold, playSound, stopCountdown]);
+  }, [playSound, stopCountdown]);
 
-  // Handler: User Places Bid
-  const handlePlaceBid = (newAmount: number) => {
-    if (userFranchise.purse < newAmount) {
+  // =====================================================
+  // DEMO MODE LOCAL TIMER LOOP
+  // =====================================================
+  const isDemoTimerActive = isDemo && auction?.status === 'ACTIVE';
+  useEffect(() => {
+    if (!isDemoTimerActive) return;
+
+    const timer = setInterval(() => {
+      setAuction((prev) => {
+        if (!prev || prev.status !== 'ACTIVE') return prev;
+        const nextSec = Math.max(0, prev.remainingSeconds - 1);
+
+        if (nextSec > 5) {
+          playSound('countdown-tick');
+        } else if (nextSec > 0) {
+          playSound('countdown-urgent');
+        }
+
+        if (nextSec === 0) {
+          stopCountdown();
+          const player = AUCTION_PLAYER_CATALOG[prev.currentPlayerIndex];
+          const updatedPlayers = prev.players.map((ps, idx) =>
+            idx === prev.currentPlayerIndex
+              ? {
+                  ...ps,
+                  status: (prev.leadingFranchiseId ? 'SOLD' : 'UNSOLD') as Player['status'],
+                  soldPrice: prev.leadingFranchiseId ? prev.currentBid ?? undefined : undefined,
+                  soldToFranchiseId: prev.leadingFranchiseId ?? undefined,
+                }
+              : ps
+          );
+
+          if (prev.leadingFranchiseId && prev.currentBid !== null) {
+            playSound('player-sold');
+            const winner = prev.franchises.find(
+              (f) => f.id === prev.leadingFranchiseId
+            );
+            const finalPrice = prev.currentBid;
+            const updatedFranchises = prev.franchises.map((f) =>
+              f.id === prev.leadingFranchiseId
+                ? {
+                    ...f,
+                    purse: Number(Math.max(0, f.purse - finalPrice).toFixed(2)),
+                    spent: Number((f.spent + finalPrice).toFixed(2)),
+                    slotsFilled: f.slotsFilled + 1,
+                    overseasFilled: player.isOverseas
+                      ? f.overseasFilled + 1
+                      : f.overseasFilled,
+                    purchasedPlayers: [
+                      ...f.purchasedPlayers,
+                      { playerId: player.id, price: finalPrice },
+                    ],
+                  }
+                : f
+            );
+            const evt: AuctionActivityItem = {
+              id: `demo-sold-${Date.now()}`,
+              timestamp: formatTimeNow(),
+              type: 'SOLD',
+              playerId: player.id,
+              playerName: player.name,
+              franchiseId: winner?.id,
+              actorName: winner?.shortName,
+              amount: finalPrice,
+              message: `SOLD! ${player.name} acquired by ${winner?.name ?? 'Winner'} for ${formatCrores(
+                finalPrice
+              )}.`,
+            };
+            return {
+              ...prev,
+              status: 'SOLD',
+              remainingSeconds: 0,
+              hammerStage: 3,
+              franchises: updatedFranchises,
+              players: updatedPlayers,
+              activity: [evt, ...prev.activity],
+              lastOutcome: {
+                type: 'SOLD',
+                playerId: player.id,
+                price: finalPrice,
+                franchiseId: winner?.id,
+              },
+            };
+          } else {
+            playSound('player-unsold');
+            const evt: AuctionActivityItem = {
+              id: `demo-unsold-${Date.now()}`,
+              timestamp: formatTimeNow(),
+              type: 'UNSOLD',
+              playerId: player.id,
+              playerName: player.name,
+              amount: 0,
+              message: `UNSOLD: ${player.name} received no bids.`,
+            };
+            return {
+              ...prev,
+              status: 'UNSOLD',
+              remainingSeconds: 0,
+              hammerStage: 0,
+              players: updatedPlayers,
+              activity: [evt, ...prev.activity],
+              lastOutcome: { type: 'UNSOLD', playerId: player.id, price: 0 },
+            };
+          }
+        }
+
+        const hammerStage: 0 | 1 | 2 =
+          nextSec <= 3 ? 2 : nextSec <= 6 ? 1 : 0;
+
+        return {
+          ...prev,
+          remainingSeconds: nextSec,
+          hammerStage,
+        };
+      });
+    }, 1000);
+
+    return () => clearInterval(timer);
+  }, [isDemoTimerActive, playSound, stopCountdown]);
+
+  // =====================================================
+  // ACTION HANDLERS (SERVER-AUTHORITATIVE IN LIVE MODE)
+  // =====================================================
+  const handlePlaceBid = async () => {
+    if (!auction) return;
+
+    if (!isDemo) {
+      setIsSubmitting(true);
+      const res = await emitPlaceBid(auction.nextValidBid);
+      setIsSubmitting(false);
+      if (!res) {
+        playSound('error');
+        showBanner('error', 'Connection lost. Waiting for server...');
+      } else if (!res.ok) {
+        playSound(
+          res.code === 'INSUFFICIENT_PURSE' ? 'insufficient-purse' : 'error'
+        );
+        showBanner('error', res.error);
+      } else {
+        showBanner(
+          'success',
+          `Bid accepted! Leading at ${formatCrores(res.auction.currentBid ?? auction.nextValidBid)}`
+        );
+      }
+      return;
+    }
+
+    // Demo Mode bid handler
+    const myFranchise = auction.franchises.find((f) => f.id === userFranchiseId);
+    if (!myFranchise || auction.status !== 'ACTIVE') return;
+    if (myFranchise.purse < auction.nextValidBid) {
       playSound('insufficient-purse');
+      showBanner('error', `Insufficient purse for ${formatCrores(auction.nextValidBid)}.`);
       return;
     }
 
     stopCountdown();
     playSound('bid-placed');
+    const bidAmt = auction.nextValidBid;
+    const prevBid = auction.currentBid;
+    const player = AUCTION_PLAYER_CATALOG[auction.currentPlayerIndex];
 
-    setCurrentBid(newAmount);
-    setLeadingFranchiseId(userFranchise.id);
-    setTimerSeconds(15);
-    setIsTimerRunning(true);
-    setHammerStage(0);
-
-    const now = new Date();
-    const timeStr = `${now.getHours()}:${String(now.getMinutes()).padStart(2, '0')}:${String(
-      now.getSeconds()
-    ).padStart(2, '0')}`;
-
-    const newEvent: BidEvent = {
-      id: `bid-${Date.now()}`,
-      timestamp: timeStr,
-      playerId: activePlayer.id,
-      bidderUsername: userFranchise.name,
-      franchiseId: userFranchise.id,
-      amount: newAmount,
-      type: 'BID',
-      message: `${userFranchise.shortName} raised paddle to ${formatCrores(newAmount)}!`,
-    };
-
-    setEvents((prev) => [newEvent, ...prev]);
+    setAuction((prev) => {
+      if (!prev) return prev;
+      const evt: AuctionActivityItem = {
+        id: `demo-bid-${Date.now()}`,
+        timestamp: formatTimeNow(),
+        type: 'BID',
+        playerId: player.id,
+        playerName: player.name,
+        franchiseId: myFranchise.id,
+        actorName: myFranchise.shortName,
+        previousAmount: prevBid,
+        amount: bidAmt,
+        message:
+          prevBid === null
+            ? `${myFranchise.shortName} opened bidding at ${formatCrores(bidAmt)}`
+            : `${myFranchise.shortName} bid ${formatCrores(bidAmt)}`,
+      };
+      return {
+        ...prev,
+        previousBid: prevBid,
+        currentBid: bidAmt,
+        leadingFranchiseId: myFranchise.id,
+        nextValidBid: Number((bidAmt + prev.bidIncrement).toFixed(2)),
+        remainingSeconds: prev.timerDuration,
+        hammerStage: 0,
+        activity: [evt, ...prev.activity],
+      };
+    });
+    showBanner('success', `Bid accepted! Leading at ${formatCrores(bidAmt)}`);
   };
 
-  // Handler: Simulate Rival Outbid
-  const handleSimulateRivalBid = () => {
-    const rivalFranchises = franchises.filter((f) => f.id !== leadingFranchiseId);
-    const randomRival =
-      rivalFranchises[Math.floor(Math.random() * rivalFranchises.length)];
-    const rivalBidAmount = Number((currentBid + 0.5).toFixed(2));
+  const handlePass = async () => {
+    if (!auction) return;
+
+    if (!isDemo) {
+      setIsSubmitting(true);
+      const res = await emitPassLot();
+      setIsSubmitting(false);
+      if (res && !res.ok) {
+        playSound('error');
+        showBanner('error', res.error);
+      } else if (res?.ok) {
+        showBanner('info', 'You passed on the current player.');
+      }
+      return;
+    }
+
+    // Demo Mode pass
+    if (!userFranchiseId || auction.leadingFranchiseId === userFranchiseId) return;
+    playSound('selection');
+    const player = AUCTION_PLAYER_CATALOG[auction.currentPlayerIndex];
+    setAuction((prev) => {
+      if (!prev) return prev;
+      if (prev.passedFranchiseIds.includes(userFranchiseId)) return prev;
+      const evt: AuctionActivityItem = {
+        id: `demo-pass-${Date.now()}`,
+        timestamp: formatTimeNow(),
+        type: 'PASS',
+        playerId: player.id,
+        franchiseId: userFranchiseId,
+        message: `You passed on ${player.name}.`,
+      };
+      return {
+        ...prev,
+        passedFranchiseIds: [...prev.passedFranchiseIds, userFranchiseId],
+        activity: [evt, ...prev.activity],
+      };
+    });
+    showBanner('info', 'You passed on this player.');
+  };
+
+  const handleNextPlayer = async () => {
+    if (!auction) return;
+    if (!isDemo) {
+      const res = await emitNextPlayer();
+      if (res && !res.ok) {
+        playSound('error');
+        showBanner('error', res.error);
+      }
+      return;
+    }
+
+    // Demo Mode next player
+    stopCountdown();
+    setOverlayDismissedLotId(null);
+    const nextIdx = (auction.currentPlayerIndex + 1) % AUCTION_PLAYER_CATALOG.length;
+    const nextPlayer = AUCTION_PLAYER_CATALOG[nextIdx];
+    playSound('player-intro');
+
+    setAuction((prev) => {
+      if (!prev) return prev;
+      const updatedPlayers = prev.players.map((ps, idx) =>
+        idx === nextIdx ? { ...ps, status: 'IN_AUCTION' as Player['status'] } : ps
+      );
+      const evt: AuctionActivityItem = {
+        id: `demo-open-${Date.now()}`,
+        timestamp: formatTimeNow(),
+        type: 'LOT_OPEN',
+        playerId: nextPlayer.id,
+        playerName: nextPlayer.name,
+        amount: nextPlayer.basePrice,
+        message: `Auction opened for ${nextPlayer.name} at ${formatCrores(
+          nextPlayer.basePrice
+        )}.`,
+      };
+      return {
+        ...prev,
+        status: 'ACTIVE',
+        currentPlayerIndex: nextIdx,
+        currentPlayerId: nextPlayer.id,
+        currentBid: null,
+        previousBid: null,
+        leadingFranchiseId: null,
+        nextValidBid: nextPlayer.basePrice,
+        remainingSeconds: prev.timerDuration,
+        hammerStage: 0,
+        passedFranchiseIds: [],
+        lastOutcome: null,
+        players: updatedPlayers,
+        activity: [evt, ...prev.activity],
+      };
+    });
+  };
+
+  const handleReauction = async () => {
+    if (!auction) return;
+    if (!isDemo) {
+      const res = await emitReauction();
+      if (res && !res.ok) {
+        playSound('error');
+        showBanner('error', res.error);
+      }
+      return;
+    }
+
+    stopCountdown();
+    setOverlayDismissedLotId(null);
+    const player = AUCTION_PLAYER_CATALOG[auction.currentPlayerIndex];
+    setAuction((prev) =>
+      prev
+        ? {
+            ...prev,
+            status: 'ACTIVE',
+            currentBid: null,
+            previousBid: null,
+            leadingFranchiseId: null,
+            nextValidBid: player.basePrice,
+            remainingSeconds: prev.timerDuration,
+            hammerStage: 0,
+            passedFranchiseIds: [],
+            lastOutcome: null,
+          }
+        : prev
+    );
+  };
+
+  const handleTogglePause = async () => {
+    if (!auction) return;
+    if (!isDemo) {
+      const res =
+        auction.status === 'PAUSED'
+          ? await emitResumeAuction()
+          : await emitPauseAuction();
+      if (res && !res.ok) {
+        playSound('error');
+        showBanner('error', res.error);
+      }
+      return;
+    }
+
+    setAuction((prev) =>
+      prev
+        ? {
+            ...prev,
+            status: prev.status === 'PAUSED' ? 'ACTIVE' : 'PAUSED',
+          }
+        : prev
+    );
+  };
+
+  // Demo-only Rival Counter-Bid & End Lot helpers
+  const handleDemoRivalBid = () => {
+    if (!isDemo || !auction || auction.status !== 'ACTIVE') return;
+    const rivals = auction.franchises.filter(
+      (f) => f.id !== auction.leadingFranchiseId && f.id !== userFranchiseId && f.purse >= auction.nextValidBid
+    );
+    if (rivals.length === 0) return;
+    const rival = rivals[Math.floor(Math.random() * rivals.length)];
+    const bidAmt = auction.nextValidBid;
+    const prevBid = auction.currentBid;
+    const player = AUCTION_PLAYER_CATALOG[auction.currentPlayerIndex];
 
     stopCountdown();
     playSound('higher-bid');
-
-    setCurrentBid(rivalBidAmount);
-    setLeadingFranchiseId(randomRival.id);
-    setTimerSeconds(15);
-    setIsTimerRunning(true);
-    setHammerStage(0);
-
-    const now = new Date();
-    const timeStr = `${now.getHours()}:${String(now.getMinutes()).padStart(2, '0')}:${String(
-      now.getSeconds()
-    ).padStart(2, '0')}`;
-
-    const newEvent: BidEvent = {
-      id: `bid-${Date.now()}`,
-      timestamp: timeStr,
-      playerId: activePlayer.id,
-      bidderUsername: randomRival.name,
-      franchiseId: randomRival.id,
-      amount: rivalBidAmount,
-      type: 'BID',
-      message: `${randomRival.shortName} counter-bid ${formatCrores(rivalBidAmount)}!`,
-    };
-
-    setEvents((prev) => [newEvent, ...prev]);
+    setAuction((prev) => {
+      if (!prev) return prev;
+      const evt: AuctionActivityItem = {
+        id: `demo-rival-${Date.now()}`,
+        timestamp: formatTimeNow(),
+        type: 'BID',
+        playerId: player.id,
+        playerName: player.name,
+        franchiseId: rival.id,
+        actorName: rival.shortName,
+        previousAmount: prevBid,
+        amount: bidAmt,
+        message: `${rival.shortName} counter-bid ${formatCrores(bidAmt)}`,
+      };
+      return {
+        ...prev,
+        previousBid: prevBid,
+        currentBid: bidAmt,
+        leadingFranchiseId: rival.id,
+        nextValidBid: Number((bidAmt + prev.bidIncrement).toFixed(2)),
+        remainingSeconds: prev.timerDuration,
+        hammerStage: 0,
+        activity: [evt, ...prev.activity],
+      };
+    });
   };
 
-  // Handler: Next Player
-  const handleNextPlayer = () => {
-    stopCountdown();
-    setShowSoldOverlay(false);
-    setShowUnsoldOverlay(false);
-
-    const nextIndex = (activePlayerIndex + 1) % players.length;
-    setActivePlayerIndex(nextIndex);
-
-    // Check for victory celebration when all players are done
-    if (soldRoster.length + 1 >= players.length && !hasPlayedVictoryRef.current) {
-      hasPlayedVictoryRef.current = true;
-      playSound('victory');
-    } else {
-      // Sequence player-intro after sold/unsold sequence finishes
-      playSound('player-intro');
-    }
-
-    const nextPlayer = players[nextIndex];
-    setCurrentBid(nextPlayer.currentBid || nextPlayer.basePrice);
-    setLeadingFranchiseId(userFranchise.id);
-    setTimerSeconds(15);
-    setIsTimerRunning(true);
-    setHammerStage(0);
+  const handleDemoEndLotNow = () => {
+    if (!isDemo || !auction || auction.status !== 'ACTIVE') return;
+    setAuction((prev) => (prev ? { ...prev, remainingSeconds: 1 } : prev));
   };
 
-  // Handler: Select Player from Queue Strip
-  const handleSelectPlayerFromQueue = (selectedPlayer: Player) => {
-    stopCountdown();
-    setShowSoldOverlay(false);
-    setShowUnsoldOverlay(false);
-    playSound('player-intro');
-
-    const idx = players.findIndex((p) => p.id === selectedPlayer.id);
-    if (idx !== -1) {
-      setActivePlayerIndex(idx);
-      setCurrentBid(selectedPlayer.currentBid || selectedPlayer.basePrice);
-      setTimerSeconds(15);
-      setIsTimerRunning(true);
-      setHammerStage(0);
+  const handleCopyRoomCode = async () => {
+    try {
+      await navigator.clipboard.writeText(normalizedCode);
+      playSound('selection');
+      setCopiedCode(true);
+      setTimeout(() => setCopiedCode(false), 2000);
+    } catch {
+      // ignore
     }
   };
+
+  // =====================================================
+  // LOADING / ERROR / NOT STARTED GUARDS (LIVE MODE)
+  // =====================================================
+  if (!isDemo && isLoadingRoom) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#071B35] text-white select-none">
+        <div className="flex flex-col items-center gap-3">
+          <RefreshCw className="w-8 h-8 text-[#B8F34A] animate-spin" />
+          <span className="font-game text-sm uppercase tracking-wider text-white/80">
+            ENTERING AUCTION ROOM #{normalizedCode}...
+          </span>
+        </div>
+      </div>
+    );
+  }
+
+  if (!isDemo && (roomLoadError || !room)) {
+    return (
+      <div className="relative min-h-screen flex items-center justify-center bg-[#071B35] text-white p-4">
+        <StadiumIllustration showCrowd={true} showPitch={true} />
+        <div className="relative z-10 game-card-elevated max-w-md w-full p-7 text-center border-2 border-[#FF5D68]/60">
+          <AlertCircle className="w-12 h-12 text-[#FF5D68] mx-auto mb-3" />
+          <h1 className="font-display text-3xl uppercase tracking-wide mb-2">
+            AUCTION ROOM UNAVAILABLE
+          </h1>
+          <p className="text-xs sm:text-sm text-white/75 mb-6">
+            {roomLoadError || `Room #${normalizedCode} could not be found.`}
+          </p>
+          <div className="space-y-2.5">
+            <Link
+              href="/rooms"
+              className="arcade-btn arcade-btn-green w-full py-3 text-sm flex items-center justify-center"
+            >
+              FIND OR CREATE ROOM
+            </Link>
+            <Link
+              href="/auction/demo"
+              className="arcade-btn arcade-btn-dark w-full py-3 text-sm flex items-center justify-center"
+            >
+              TRY INTERACTIVE DEMO
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!isDemo && room && room.status === 'waiting') {
+    return (
+      <div className="relative min-h-screen flex items-center justify-center bg-[#071B35] text-white p-4">
+        <StadiumIllustration showCrowd={true} showPitch={true} />
+        <div className="relative z-10 game-card-elevated max-w-md w-full p-7 text-center border-2 border-[#35C5E8]/60">
+          <h1 className="font-display text-3xl uppercase tracking-wide mb-2">
+            AUCTION NOT STARTED YET
+          </h1>
+          <p className="text-xs sm:text-sm text-white/75 mb-6">
+            Managers are still in the waiting lobby for{' '}
+            <strong className="text-white">{room.name}</strong>. Return to the lobby to ready up and start!
+          </p>
+          <Link
+            href={`/lobby/${room.code}`}
+            className="arcade-btn arcade-btn-green w-full py-3 text-sm flex items-center justify-center"
+          >
+            RETURN TO LOBBY #{room.code}
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  if (!isDemo && !auction) {
+    return (
+      <div className="relative min-h-screen flex items-center justify-center bg-[#071B35] text-white p-4">
+        <StadiumIllustration showCrowd={true} showPitch={true} />
+        <div className="relative z-10 game-card-elevated max-w-md w-full p-7 text-center border-2 border-[#35C5E8]/60">
+          <RefreshCw className="w-9 h-9 text-[#35C5E8] animate-spin mx-auto mb-3" />
+          <h2 className="font-display text-2xl uppercase tracking-wide mb-1">
+            SYNCING LIVE AUCTION...
+          </h2>
+          <p className="text-xs text-white/70 mb-4">
+            {connectionStatus === 'connected'
+              ? 'Loading authoritative room state...'
+              : `Socket status: ${connectionStatus}. Ensure the realtime server is running.`}
+          </p>
+          <Link
+            href={`/lobby/${normalizedCode}`}
+            className="arcade-btn arcade-btn-dark px-5 py-2.5 text-xs inline-flex"
+          >
+            BACK TO LOBBY
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  // TypeScript guard: auction is guaranteed non-null here
+  if (!auction) return null;
+
+  const activePlayer =
+    AUCTION_PLAYER_CATALOG[auction.currentPlayerIndex] ||
+    AUCTION_PLAYER_CATALOG[0];
+  const userFranchise = userFranchiseId
+    ? auction.franchises.find((f) => f.id === userFranchiseId)
+    : undefined;
+  const leadingFranchise = auction.leadingFranchiseId
+    ? auction.franchises.find((f) => f.id === auction.leadingFranchiseId)
+    : undefined;
+  const inspectedFranchise = inspectedFranchiseId
+    ? auction.franchises.find((f) => f.id === inspectedFranchiseId)
+    : undefined;
+
+  const hasPassed = userFranchise
+    ? auction.passedFranchiseIds.includes(userFranchise.id)
+    : false;
+  const onlineCount = room
+    ? room.participants.filter((p) => p.isOnline).length
+    : 1;
+
+  const profileLotState = profilePlayer
+    ? auction.players.find((p) => p.id === profilePlayer.id)
+    : undefined;
+  const profileSoldFranchise = profileLotState?.soldToFranchiseId
+    ? auction.franchises.find((f) => f.id === profileLotState.soldToFranchiseId)
+    : undefined;
+
+  const showSoldOverlay =
+    auction.status === 'SOLD' &&
+    Boolean(leadingFranchise) &&
+    overlayDismissedLotId !== activePlayer.id;
+  const showUnsoldOverlay =
+    auction.status === 'UNSOLD' && overlayDismissedLotId !== activePlayer.id;
 
   return (
-    <div className="relative min-h-screen flex flex-col justify-between bg-[#101C32] text-white select-none overflow-x-hidden">
-      {/* 1. Full Stadium Environment Background */}
+    <div className="relative min-h-screen flex flex-col justify-between bg-[#081529] text-white select-none overflow-x-hidden">
+      {/* 1. Night Cricket Stadium Background */}
       <StadiumIllustration showCrowd={true} showPitch={true} />
 
-      {/* 2. Top Header Bar: Host Panel + Room Code + Purses */}
-      <header className="relative z-30 flex flex-col bg-[#071B35]/90 border-b border-white/15 backdrop-blur-md">
-        <div className="px-3 sm:px-6 py-2 flex items-center justify-between gap-3 max-w-7xl mx-auto w-full">
-          {/* Top-Left: Host / Auctioneer Panel */}
-          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
-            <CartoonHostAvatar size="sm" />
-            <div className="truncate">
-              <div className="flex items-center gap-1.5 sm:gap-2">
-                <span className="font-game font-black text-xs sm:text-sm text-white uppercase tracking-wide truncate">
-                  AUCTIONEER HUGH
-                </span>
-                <span className="font-game font-bold text-[9px] uppercase px-1.5 py-0.2 rounded bg-[#FFC94A] text-[#071B35]">
-                  HOST
-                </span>
-                <span className="font-numbers font-black text-[10px] text-[#35C5E8] bg-[#35C5E8]/15 border border-[#35C5E8]/30 px-1.5 py-0.2 rounded hidden xs:inline">
-                  #{roomCode}
-                </span>
-              </div>
-              <p className="text-[10px] text-[#B8F34A] font-game font-bold uppercase truncate">
-                ROUND 1 • MARQUEE PLAYERS
-              </p>
-            </div>
-          </div>
-
-          {/* Top-Right: Sound toggle + Activity toggle on mobile + Exit */}
-          <div className="flex items-center gap-2 shrink-0">
-            {/* Audio Settings & Quick Mute */}
-            <AudioControlPill compact />
-
-            {/* Mobile Activity Toggle */}
+      {/* 2. Top Utility Header (Room Controls separated from Bidding Controls) + Scoreboard */}
+      <header className="relative z-30 flex flex-col bg-[#06152A]/95 border-b border-white/15 backdrop-blur-md">
+        <div className="px-2.5 sm:px-5 py-2 flex items-center justify-between gap-2 max-w-7xl mx-auto w-full">
+          {/* Left: Room Code, Status & My Franchise Trigger */}
+          <div className="flex items-center gap-2 min-w-0">
             <button
-              onClick={() => setShowMobileActivity(!showMobileActivity)}
-              className="lg:hidden arcade-btn arcade-btn-dark px-2.5 py-1.5 text-xs flex items-center gap-1"
+              type="button"
+              onClick={handleCopyRoomCode}
+              title="Copy room code"
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#0D213D] border border-[#35C5E8]/40 hover:border-[#35C5E8] text-xs cursor-pointer shrink-0"
             >
-              <Activity className="w-3.5 h-3.5 text-[#35C5E8]" />
-              <span className="hidden xs:inline">ACTIVITY</span>
+              <span className="font-numbers font-black text-[#FFC94A] tracking-wider">
+                #{normalizedCode}
+              </span>
+              {copiedCode ? (
+                <Check className="w-3.5 h-3.5 text-[#B8F34A]" />
+              ) : (
+                <Copy className="w-3.5 h-3.5 text-[#35C5E8]" />
+              )}
             </button>
 
+            <span
+              className={`hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-game font-black uppercase ${
+                isDemo
+                  ? 'bg-[#FF8138]/20 text-[#FF8138] border border-[#FF8138]/40'
+                  : connectionStatus === 'connected'
+                  ? 'bg-[#B8F34A]/15 text-[#B8F34A] border border-[#B8F34A]/40'
+                  : 'bg-[#FF5D68]/15 text-[#FF5D68] border border-[#FF5D68]/40'
+              }`}
+            >
+              {isDemo ? (
+                'DEMO MODE'
+              ) : connectionStatus === 'connected' ? (
+                <>
+                  <Wifi className="w-3 h-3" /> LIVE
+                </>
+              ) : (
+                <>
+                  <WifiOff className="w-3 h-3" /> {connectionStatus}
+                </>
+              )}
+            </span>
+
+            {/* My Franchise Dedicated Quick Button */}
+            {userFranchise && (
+              <button
+                type="button"
+                onClick={() => {
+                  playSound('button-click');
+                  setInspectedFranchiseId(userFranchise.id);
+                }}
+                className="flex items-center gap-2 px-2.5 py-1 rounded-xl bg-[#102847] border border-[#B8F34A]/50 hover:border-[#B8F34A] transition-colors cursor-pointer min-w-0"
+              >
+                <FranchiseBadge
+                  shortName={userFranchise.shortName}
+                  primaryColor={userFranchise.primaryColor}
+                  secondaryColor={userFranchise.secondaryColor}
+                  size="xs"
+                />
+                <div className="text-left leading-none min-w-0">
+                  <span className="text-[9px] font-game font-bold text-white/60 uppercase block">
+                    MY TEAM
+                  </span>
+                  <span className="font-numbers font-black text-xs text-[#B8F34A] truncate block">
+                    {formatCrores(userFranchise.purse)} • {userFranchise.slotsFilled}/{userFranchise.totalSlots}
+                  </span>
+                </div>
+              </button>
+            )}
+          </div>
+
+          {/* Right: Room & Utility Controls */}
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+            {/* Host Pause/Resume Control */}
+            {isHost &&
+              (auction.status === 'ACTIVE' || auction.status === 'PAUSED') && (
+                <button
+                  type="button"
+                  onClick={handleTogglePause}
+                  className="arcade-btn arcade-btn-dark px-2.5 py-1.5 text-xs flex items-center gap-1 text-[#FFC94A] border-[#FFC94A]/40"
+                  title={auction.status === 'PAUSED' ? 'Resume Auction' : 'Pause Auction'}
+                >
+                  {auction.status === 'PAUSED' ? (
+                    <Play className="w-3.5 h-3.5" />
+                  ) : (
+                    <Pause className="w-3.5 h-3.5" />
+                  )}
+                  <span className="hidden md:inline">
+                    {auction.status === 'PAUSED' ? 'RESUME' : 'PAUSE'}
+                  </span>
+                </button>
+              )}
+
+            {/* Participants Panel Toggle */}
+            <button
+              type="button"
+              onClick={() => {
+                playSound('button-click');
+                setShowParticipantsDrawer(true);
+              }}
+              className="arcade-btn arcade-btn-dark px-2.5 py-1.5 text-xs flex items-center gap-1.5"
+              title="View participants and room status"
+            >
+              <Users className="w-3.5 h-3.5 text-[#35C5E8]" />
+              <span className="font-numbers">
+                {isDemo ? 'DEMO' : `${onlineCount}/${room?.participants.length ?? 0}`}
+              </span>
+            </button>
+
+            {/* Mobile/Tablet Activity Overlay Toggle */}
+            <button
+              type="button"
+              onClick={() => {
+                playSound('button-click');
+                setShowMobileActivity((prev) => !prev);
+              }}
+              className="lg:hidden arcade-btn arcade-btn-dark px-2.5 py-1.5 text-xs flex items-center gap-1"
+              title="Toggle live activity"
+            >
+              <Activity className="w-3.5 h-3.5 text-[#B8F34A]" />
+            </button>
+
+            {/* How to Play Guide */}
+            <button
+              type="button"
+              onClick={() => {
+                playSound('button-click');
+                setShowGuideModal(true);
+              }}
+              className="arcade-btn arcade-btn-dark px-2.5 py-1.5 text-xs flex items-center gap-1 text-white/85"
+              title="How to Play"
+            >
+              <HelpCircle className="w-3.5 h-3.5 text-[#FFC94A]" />
+              <span className="hidden sm:inline">GUIDE</span>
+            </button>
+
+            <AudioControlPill compact />
+
             <Link
-              href="/"
+              href={isDemo ? '/' : '/rooms'}
               onClick={() => {
                 playSound('button-click');
                 stopCountdown();
                 stopMusic(500);
               }}
-              className="arcade-btn arcade-btn-dark px-3 py-1.5 text-xs flex items-center gap-1.5 text-[#FF5D68] border-[#FF5D68]/30 hover:border-[#FF5D68]"
+              className="arcade-btn arcade-btn-dark px-2.5 py-1.5 text-xs flex items-center gap-1 text-[#FF5D68] border-[#FF5D68]/35 hover:border-[#FF5D68]"
             >
               <LogOut className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">EXIT</span>
@@ -403,100 +1086,201 @@ export function LiveAuctionControlRoom({
           </div>
         </div>
 
-        {/* Top Area: All Franchise Purses Horizontal Scoreboard */}
+        {/* Area A: Horizontal Franchise Scoreboard */}
         <GameFranchiseBar
-          franchises={franchises}
-          leadingFranchiseId={leadingFranchiseId}
+          franchises={auction.franchises}
+          leadingFranchiseId={auction.leadingFranchiseId}
           userFranchiseId={userFranchiseId}
-          onSelectFranchise={(id) => setUserFranchiseId(id)}
+          onInspectFranchise={(id) => {
+            playSound('selection');
+            setInspectedFranchiseId(id);
+          }}
         />
       </header>
 
-      {/* 3. Main Arena Content Grid: Player Stage (Centre) + Activity Feed (Right) */}
-      <main className="relative z-10 flex-1 max-w-7xl mx-auto px-2 sm:px-4 py-3 sm:py-4 w-full flex flex-col justify-between">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-4 items-start">
-          {/* Main Stage & Bidding Controls (8 or 9 cols on Desktop) */}
-          <div className="lg:col-span-8 xl:col-span-9 space-y-3">
-            {/* Player Stage (Reference Image Layout) */}
-            <GamePlayerStage
-              player={activePlayer}
-              currentBid={currentBid}
-              leadingFranchise={leadingFranchise}
-              userFranchise={userFranchise}
-              timerSeconds={timerSeconds}
-              hammerStage={hammerStage}
-            />
-
-            {/* Bidding Controls Console */}
-            <GameBiddingPanel
-              player={activePlayer}
-              currentBid={currentBid}
-              userFranchise={userFranchise}
-              leadingFranchise={leadingFranchise}
-              onPlaceBid={handlePlaceBid}
-              onSimulateRivalBid={handleSimulateRivalBid}
-              onDropHammer={handleDropHammer}
-              onCallUnsold={handleCallUnsold}
-              onNextPlayer={handleNextPlayer}
-            />
-          </div>
-
-          {/* Right Column: Activity Sidebar (Desktop) */}
-          <div className="hidden lg:block lg:col-span-4 xl:col-span-3 h-full">
-            <GameActivitySidebar
-              events={events}
-              soldRoster={soldRoster}
-              franchises={franchises}
-            />
-          </div>
+      {/* Friendly Presence Toast */}
+      {presenceToast && (
+        <div
+          role="status"
+          className="fixed top-24 right-4 z-50 px-4 py-2 rounded-xl bg-[#071B35]/95 border-2 border-[#35C5E8] text-xs font-game font-bold text-white shadow-xl animate-in fade-in slide-in-from-right duration-200"
+        >
+          {presenceToast}
         </div>
+      )}
 
-        {/* Mobile Activity Drawer (when toggled on small screens) */}
+      {/* 3. Main Central Arena: Player Stage + Live Bidding + Right Activity Panel */}
+      <main className="relative z-10 flex-1 max-w-7xl mx-auto px-2.5 sm:px-5 py-3 w-full flex flex-col justify-center">
+        {auction.status === 'COMPLETED' ? (
+          <div className="game-card-elevated max-w-xl mx-auto p-8 text-center border-2 border-[#B8F34A]">
+            <Trophy className="w-14 h-14 text-[#FFC94A] mx-auto mb-3" />
+            <h1 className="font-display text-4xl sm:text-5xl uppercase tracking-wide text-white mb-2">
+              AUCTION COMPLETE!
+            </h1>
+            <p className="text-sm text-white/75 mb-6">
+              All {AUCTION_PLAYER_CATALOG.length} players have been processed. Inspect your squad using the My Team button or review the sold ledger.
+            </p>
+            <div className="flex flex-wrap justify-center gap-3">
+              {userFranchise && (
+                <button
+                  type="button"
+                  onClick={() => setInspectedFranchiseId(userFranchise.id)}
+                  className="arcade-btn arcade-btn-green px-6 py-3 text-sm flex items-center gap-2"
+                >
+                  <Shield className="w-4 h-4 text-[#071B35]" />
+                  <span>VIEW MY SQUAD</span>
+                </button>
+              )}
+              <Link
+                href="/rooms"
+                className="arcade-btn arcade-btn-dark px-6 py-3 text-sm"
+              >
+                BACK TO ROOMS
+              </Link>
+            </div>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-4 items-start">
+            {/* Area B & C: Current Player Presentation + Live Bidding Area */}
+            <div className="lg:col-span-8 xl:col-span-9 space-y-3">
+              <GamePlayerStage
+                player={activePlayer}
+                lotNumber={auction.currentPlayerIndex + 1}
+                totalLots={AUCTION_PLAYER_CATALOG.length}
+                currentBid={auction.currentBid}
+                leadingFranchise={leadingFranchise}
+                auctionStatus={auction.status}
+                onOpenProfile={() => setProfilePlayer(activePlayer)}
+              />
+
+              <GameBiddingPanel
+                player={activePlayer}
+                auctionStatus={auction.status}
+                currentBid={auction.currentBid}
+                nextValidBid={auction.nextValidBid}
+                bidIncrement={auction.bidIncrement}
+                timerSeconds={auction.remainingSeconds}
+                maxTimerSeconds={auction.timerDuration}
+                hammerStage={auction.hammerStage}
+                userFranchise={userFranchise}
+                leadingFranchise={leadingFranchise}
+                hasPassed={hasPassed}
+                isConnected={connectionStatus === 'connected'}
+                isDemo={isDemo}
+                isSubmitting={isSubmitting}
+                feedbackBanner={feedbackBanner}
+                onPlaceBid={handlePlaceBid}
+                onPass={handlePass}
+                onSimulateRivalBid={isDemo ? handleDemoRivalBid : undefined}
+                onDemoDropHammer={isDemo ? handleDemoEndLotNow : undefined}
+                onDemoNextPlayer={isDemo ? handleNextPlayer : undefined}
+              />
+            </div>
+
+            {/* Area D: Compact Live Activity Panel (Desktop) */}
+            <div className="hidden lg:block lg:col-span-4 xl:col-span-3">
+              <GameActivitySidebar
+                activity={auction.activity}
+                franchises={auction.franchises}
+                playersCatalog={AUCTION_PLAYER_CATALOG}
+                isDemo={isDemo}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Mobile/Tablet Activity Overlay */}
         {showMobileActivity && (
-          <div className="lg:hidden fixed inset-x-3 bottom-20 z-40 max-h-[60vh] overflow-hidden rounded-2xl shadow-2xl border-2 border-[#35C5E8]">
-            <GameActivitySidebar
-              events={events}
-              soldRoster={soldRoster}
-              franchises={franchises}
-            />
+          <div className="lg:hidden fixed inset-0 z-40 flex items-end sm:items-center justify-center p-3 bg-black/70 backdrop-blur-sm">
+            <div className="relative w-full max-w-md max-h-[75vh] overflow-hidden rounded-3xl">
+              <button
+                type="button"
+                onClick={() => setShowMobileActivity(false)}
+                className="absolute top-3 right-3 z-20 w-7 h-7 rounded-lg bg-[#071B35] border border-white/20 text-white flex items-center justify-center cursor-pointer"
+                aria-label="Close activity panel"
+              >
+                <X className="w-4 h-4" />
+              </button>
+              <GameActivitySidebar
+                activity={auction.activity}
+                franchises={auction.franchises}
+                playersCatalog={AUCTION_PLAYER_CATALOG}
+                isDemo={isDemo}
+              />
+            </div>
           </div>
         )}
       </main>
 
-      {/* 4. Bottom Player Queue Strip */}
-      <footer className="relative z-20">
-        <GameBottomQueue
-          players={players}
-          activePlayerId={activePlayer.id}
-          onSelectPlayer={handleSelectPlayerFromQueue}
-        />
-      </footer>
+      {/* 4. Area E: Upcoming Players Strip */}
+      <GameBottomQueue
+        playersCatalog={AUCTION_PLAYER_CATALOG}
+        playerStates={auction.players}
+        activePlayerId={activePlayer.id}
+        onInspectPlayer={(p) => setProfilePlayer(p)}
+      />
 
-      {/* 5. Sold & Unsold Animated Stamps */}
+      {/* 5. Sold & Unsold Overlays */}
       {showSoldOverlay && leadingFranchise && (
         <GameSoldOverlay
           player={activePlayer}
-          soldPrice={currentBid}
+          soldPrice={auction.currentBid ?? activePlayer.basePrice}
           winningFranchise={leadingFranchise}
+          isUserWinner={leadingFranchise.id === userFranchiseId}
+          canControlLot={isHost}
           onNextPlayer={handleNextPlayer}
+          onDismiss={() => setOverlayDismissedLotId(activePlayer.id)}
         />
       )}
 
       {showUnsoldOverlay && (
         <GameUnsoldOverlay
           player={activePlayer}
+          canControlLot={isHost}
           onNextPlayer={handleNextPlayer}
-          onReAuction={() => {
-            setShowUnsoldOverlay(false);
-            setTimerSeconds(15);
-            setIsTimerRunning(true);
-            setHammerStage(0);
-          }}
+          onReAuction={handleReauction}
+          onDismiss={() => setOverlayDismissedLotId(activePlayer.id)}
         />
       )}
 
-      {/* 6. Mobile Portrait Orientation Notice */}
-      <OrientationNotice />
+      {/* 6. Modals & Drawers */}
+      <PlayerProfileModal
+        player={profilePlayer}
+        lotStatus={profileLotState?.status}
+        soldPrice={profileLotState?.soldPrice}
+        soldToFranchise={profileSoldFranchise}
+        currentBid={
+          profilePlayer?.id === activePlayer.id ? auction.currentBid : null
+        }
+        isOpen={Boolean(profilePlayer)}
+        onClose={() => setProfilePlayer(null)}
+      />
+
+      <MyFranchiseDrawer
+        isOpen={Boolean(inspectedFranchise)}
+        onClose={() => setInspectedFranchiseId(null)}
+        franchise={inspectedFranchise}
+        isOwnFranchise={inspectedFranchise?.id === userFranchiseId}
+        playersCatalog={AUCTION_PLAYER_CATALOG}
+        onInspectPlayer={(p) => setProfilePlayer(p)}
+      />
+
+      <ParticipantsDrawer
+        isOpen={showParticipantsDrawer}
+        onClose={() => setShowParticipantsDrawer(false)}
+        roomCode={normalizedCode}
+        roomName={room?.name || 'Interactive Auction Demo'}
+        isDemo={isDemo}
+        auctionStatus={auction.status}
+        connectionStatus={connectionStatus}
+        participants={room?.participants || []}
+        currentParticipantId={currentParticipantId}
+        franchises={auction.franchises}
+      />
+
+      <AuctionHowToPlayModal
+        isOpen={showGuideModal}
+        onClose={() => setShowGuideModal(false)}
+      />
     </div>
   );
 }

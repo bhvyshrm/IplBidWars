@@ -1,279 +1,284 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { Player, Franchise } from '@/lib/types';
+import { Globe, Info, Shield } from 'lucide-react';
+import type { Player } from '@/lib/types';
+import type {
+  AuctionFranchiseState,
+  LiveAuctionStatus,
+} from '@/lib/realtime/auction-types';
 import { CartoonPlayerArt } from '@/components/game/CartoonPlayerArt';
+import { FranchiseBadge } from '@/components/game/FranchiseBadge';
+import { ContextualHint } from '@/components/ui/ContextualHint';
 import { formatCrores } from '@/lib/utils';
-import { Clock, Trophy } from 'lucide-react';
 
 interface GamePlayerStageProps {
   player: Player;
-  currentBid: number;
-  leadingFranchise?: Franchise;
-  userFranchise?: Franchise;
-  timerSeconds: number;
-  hammerStage: number; // 0 = none, 1 = going once, 2 = going twice, 3 = sold
+  lotNumber: number;
+  totalLots: number;
+  currentBid: number | null;
+  leadingFranchise?: AuctionFranchiseState;
+  auctionStatus: LiveAuctionStatus;
+  onOpenProfile: () => void;
 }
 
 export function GamePlayerStage({
   player,
+  lotNumber,
+  totalLots,
   currentBid,
   leadingFranchise,
-  timerSeconds,
-  hammerStage,
+  auctionStatus,
+  onOpenProfile,
 }: GamePlayerStageProps) {
   const [flashKey, setFlashKey] = useState(0);
 
-  // Trigger flash animation on bid change
   useEffect(() => {
-    setFlashKey((prev) => prev + 1);
+    if (currentBid !== null) {
+      setFlashKey((prev) => prev + 1);
+    }
   }, [currentBid]);
 
-  const timerColor =
-    timerSeconds <= 3
-      ? 'bg-[#FF5D68] text-[#FF5D68] border-[#FF5D68]'
-      : timerSeconds <= 6
-      ? 'bg-[#FF8138] text-[#FF8138] border-[#FF8138]'
-      : 'bg-[#B8F34A] text-[#B8F34A] border-[#B8F34A]';
+  // Build concise verified stats chips strictly from existing fields
+  const statChips: { label: string; value: string; accent?: string }[] = [
+    { label: 'MATCHES', value: String(player.stats.matches) },
+  ];
+  if (player.stats.runs !== undefined) {
+    statChips.push({
+      label: 'RUNS',
+      value: String(player.stats.runs),
+      accent: 'text-white',
+    });
+  }
+  if (player.stats.strikeRate !== undefined) {
+    statChips.push({
+      label: 'SR',
+      value: String(player.stats.strikeRate),
+      accent: 'text-[#FFC94A]',
+    });
+  }
+  if (player.stats.average !== undefined && player.stats.runs !== undefined) {
+    statChips.push({
+      label: 'AVG',
+      value: String(player.stats.average),
+    });
+  }
+  if (player.stats.wickets !== undefined) {
+    statChips.push({
+      label: 'WKTS',
+      value: String(player.stats.wickets),
+      accent: 'text-[#35C5E8]',
+    });
+  }
+  if (player.stats.economy !== undefined) {
+    statChips.push({
+      label: 'ECON',
+      value: String(player.stats.economy),
+      accent: 'text-[#B8F34A]',
+    });
+  }
+  if (player.stats.bestFigures !== undefined && statChips.length < 5) {
+    statChips.push({
+      label: 'BEST',
+      value: player.stats.bestFigures,
+    });
+  }
+
+  const statusChip =
+    auctionStatus === 'SOLD'
+      ? { label: 'SOLD', cls: 'bg-[#B8F34A] text-[#071B35]' }
+      : auctionStatus === 'UNSOLD'
+      ? { label: 'UNSOLD', cls: 'bg-[#FF5D68] text-white' }
+      : auctionStatus === 'PAUSED'
+      ? { label: 'PAUSED', cls: 'bg-[#FFC94A] text-[#071B35]' }
+      : auctionStatus === 'COMPLETED'
+      ? { label: 'COMPLETED', cls: 'bg-[#35C5E8] text-[#071B35]' }
+      : { label: 'ON THE BLOCK', cls: 'bg-[#B8F34A]/20 text-[#B8F34A] border border-[#B8F34A]/50' };
 
   return (
-    <div className="relative w-full flex flex-col items-center justify-center select-none overflow-hidden rounded-3xl border-2 border-[#35C5E8]/30 bg-gradient-to-b from-[#0B1E38]/90 via-[#07172C]/95 to-[#051020] shadow-[0_15px_50px_rgba(0,0,0,0.8)] p-3 sm:p-5">
-      {/* 1. Stage Lighting & Backstage Ambience */}
-      <div className="absolute top-0 inset-x-0 h-40 bg-radial-gradient from-[#35C5E8]/20 via-transparent to-transparent pointer-events-none" />
-      <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[500px] h-[300px] bg-[#B8F34A]/10 blur-[90px] rounded-full pointer-events-none" />
+    <section
+      aria-label="Current Player on the Block"
+      className="relative w-full overflow-hidden rounded-3xl border-2 border-[#35C5E8]/40 bg-gradient-to-b from-[#0D213D]/95 via-[#08172D]/95 to-[#050F1F] shadow-[0_16px_45px_rgba(0,0,0,0.75)] p-3.5 sm:p-5"
+    >
+      {/* Subtle Stadium Spotlight Glow */}
+      <div className="absolute -top-24 left-1/2 -translate-x-1/2 w-[460px] h-56 bg-[#35C5E8]/12 blur-[80px] rounded-full pointer-events-none" />
 
-      {/* 2. Background Auction Table & Team Bidders (Inspired by Reference Screenshot) */}
-      <div className="relative w-full max-w-2xl h-24 sm:h-28 flex items-end justify-center mb-1 overflow-hidden opacity-90">
-        {/* Table Backdrop with LED wall pattern */}
-        <div className="absolute inset-x-4 top-2 h-16 rounded-t-2xl bg-[#091526]/80 border-t border-x border-white/10 flex items-center justify-around px-4">
-          <div className="w-8 h-8 rounded-full bg-[#35C5E8]/10 border border-[#35C5E8]/30 flex items-center justify-center">
-            <span className="text-[10px] font-game font-black text-[#35C5E8]">STAGE</span>
-          </div>
-          {/* LED Ring Pattern from reference photo */}
-          <div className="flex items-center gap-1.5 opacity-30">
-            {Array.from({ length: 9 }).map((_, i) => (
-              <div key={i} className="w-2 h-2 rounded-full bg-[#B8F34A]" />
-            ))}
-          </div>
-          <div className="w-8 h-8 rounded-full bg-[#FF8138]/10 border border-[#FF8138]/30 flex items-center justify-center">
-            <Trophy className="w-4 h-4 text-[#FFC94A]" />
-          </div>
-        </div>
-
-        {/* Team Table Desk with Representatives */}
-        <div className="relative z-10 w-full flex items-end justify-center gap-4 sm:gap-8 px-4 pb-2 border-b-4 border-white/20">
-          {/* Team Manager 1 */}
-          <div className="flex flex-col items-center opacity-75 hidden sm:flex">
-            <div className="w-7 h-7 rounded-full bg-[#E0AC69] border border-[#071B35] relative">
-              <div className="w-full h-3 bg-[#2563EB] rounded-t-full" />
-            </div>
-            <div className="w-12 h-6 bg-[#2563EB] rounded-t-lg border-t border-white/30" />
-          </div>
-
-          {/* Active Bidding Desk with Winning Franchise Paddle (like orange team table in photo!) */}
-          <div className="flex flex-col items-center">
-            {/* Franchise Paddle Raised */}
-            <div className="flex flex-col items-center -mb-1 animate-bounce">
-              <div
-                className="px-2.5 py-1 rounded-lg text-white font-game font-black text-[10px] tracking-wider border-2 shadow-[0_0_15px_rgba(255,129,56,0.6)] flex items-center gap-1.5"
-                style={{
-                  backgroundColor: leadingFranchise?.primaryColor || '#FF8138',
-                  borderColor: '#FFFFFF',
-                }}
-              >
-                <span>{leadingFranchise?.shortName || 'BIDDER'}</span>
-                <span className="w-1.5 h-1.5 rounded-full bg-white" />
-              </div>
-              <div className="w-1 h-5 bg-[#D4A373] border-x border-[#071B35]" />
-            </div>
-
-            {/* Team Manager Avatars at Table */}
-            <div className="flex items-end gap-2">
-              <div className="w-8 h-8 rounded-full bg-[#E0AC69] border-2 border-[#071B35] relative overflow-hidden">
-                <div
-                  className="absolute inset-x-0 bottom-0 h-4"
-                  style={{ backgroundColor: leadingFranchise?.primaryColor || '#FF8138' }}
-                />
-              </div>
-              <div className="w-9 h-9 rounded-full bg-[#F5CBA7] border-2 border-[#071B35] relative overflow-hidden">
-                <div
-                  className="absolute inset-x-0 bottom-0 h-5"
-                  style={{ backgroundColor: leadingFranchise?.primaryColor || '#FF8138' }}
-                />
-              </div>
-            </div>
-
-            {/* Auction Table Surface */}
-            <div
-              className="w-36 sm:w-48 h-5 rounded-t-md border-t-2 border-white/40 flex items-center justify-center gap-2 px-2 shadow-inner"
-              style={{ backgroundColor: leadingFranchise?.primaryColor || '#FF8138' }}
-            >
-              {/* Laptop icon & Water glass */}
-              <div className="w-6 h-3 bg-white/80 rounded-t-sm" />
-              <div className="w-2 h-3.5 bg-[#35C5E8]/50 rounded-sm" />
-            </div>
-          </div>
-
-          {/* Team Manager 3 */}
-          <div className="flex flex-col items-center opacity-75 hidden sm:flex">
-            <div className="w-7 h-7 rounded-full bg-[#C68642] border border-[#071B35] relative">
-              <div className="w-full h-3 bg-[#DC2626] rounded-t-full" />
-            </div>
-            <div className="w-12 h-6 bg-[#DC2626] rounded-t-lg border-t border-white/30" />
-          </div>
-        </div>
-      </div>
-
-      {/* 3. Timer & Hammer Stage Indicator */}
-      <div className="relative z-10 w-full max-w-xl flex items-center justify-between px-3 py-1.5 rounded-xl bg-[#071B35]/90 border border-white/15 mb-3">
-        <div className="flex items-center gap-2">
-          <Clock className="w-4 h-4 text-[#35C5E8]" />
-          <span className="font-game text-xs font-bold text-white/80 uppercase">
-            GAVEL COUNTDOWN
+      {/* Top Meta Row */}
+      <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-white/10">
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          <span className="font-numbers font-black text-[11px] uppercase px-2 py-0.5 rounded-lg bg-[#071B35] border border-white/15 text-[#35C5E8]">
+            LOT {lotNumber}/{totalLots}
+          </span>
+          <span className="font-game font-bold text-[11px] uppercase px-2 py-0.5 rounded-lg bg-white/8 text-white/80">
+            {player.marqueeTier}
+          </span>
+          <span
+            className={`font-game font-black text-[10px] uppercase px-2 py-0.5 rounded-lg ${statusChip.cls}`}
+          >
+            {statusChip.label}
           </span>
         </div>
 
-        {/* Warning Stage Badge */}
-        <div className="flex items-center gap-2">
-          {hammerStage === 1 && (
-            <span className="font-game font-black text-xs px-2.5 py-0.5 rounded-full bg-[#FF8138] text-white animate-pulse">
-              GOING ONCE! 🔨
-            </span>
-          )}
-          {hammerStage === 2 && (
-            <span className="font-game font-black text-xs px-2.5 py-0.5 rounded-full bg-[#FF5D68] text-white animate-bounce">
-              GOING TWICE!! 🔨🔨
-            </span>
-          )}
-          {hammerStage === 3 && (
-            <span className="font-game font-black text-xs px-2.5 py-0.5 rounded-full bg-[#B8F34A] text-[#071B35]">
-              HAMMER DOWN! 🎯
-            </span>
-          )}
-
-          {/* Large Countdown Number */}
-          <div
-            className={`font-numbers font-black text-sm sm:text-base px-3 py-0.5 rounded-lg border-2 flex items-center gap-1 ${timerColor}`}
-          >
-            <span>{timerSeconds}s</span>
-          </div>
-        </div>
+        <button
+          type="button"
+          onClick={onOpenProfile}
+          className="arcade-btn arcade-btn-dark px-3 py-1.5 text-xs flex items-center gap-1.5 border-[#35C5E8]/50 hover:border-[#35C5E8] text-[#35C5E8]"
+        >
+          <Info className="w-3.5 h-3.5" />
+          <span>PLAYER INFO</span>
+        </button>
       </div>
 
-      {/* 4. BROADCAST PLAYER PRESENTATION OVERLAY (Directly inspired by Reference Screenshot) */}
+      {/* Main Player Hero Content */}
       <div
         key={player.id}
-        className="relative z-10 w-full max-w-2xl animate-player-enter flex flex-col items-center"
+        className="relative z-10 flex flex-col md:flex-row items-center md:items-stretch gap-4 sm:gap-5 animate-player-enter"
       >
-        {/* Arched Crested Frame with Cartoon Player Portrait */}
-        <div className="relative -mb-6 z-20 flex flex-col items-center">
-          {/* Glowing Arched Badge Background */}
-          <div
-            className="w-32 h-36 sm:w-40 sm:h-44 rounded-t-full rounded-b-2xl p-1.5 border-4 border-[#35C5E8] shadow-[0_0_25px_rgba(53,197,232,0.5)] flex items-center justify-center relative overflow-hidden"
-            style={{
-              background: `linear-gradient(180deg, ${player.accentColor || '#35C5E8'}40 0%, #071B35 100%)`,
-            }}
-          >
-            {/* Player Cartoon Illustration */}
-            <CartoonPlayerArt
-              name={player.name}
-              role={player.role}
-              accentColor={player.accentColor}
-              size="lg"
-              isOverseas={player.isOverseas}
-            />
-
-            {/* Role Badge Overlay on Portrait */}
-            <div className="absolute bottom-1.5 inset-x-2 flex justify-center">
-              <span className="font-game font-black text-[9px] uppercase tracking-wider px-2 py-0.5 rounded bg-[#071B35]/90 border border-white/20 text-[#B8F34A] shadow">
-                {player.role.toUpperCase()}
-              </span>
-            </div>
+        {/* Left: Cartoon Portrait Card */}
+        <div
+          className="relative w-32 h-36 sm:w-40 sm:h-44 rounded-2xl border-2 border-[#35C5E8]/60 shadow-[0_0_25px_rgba(53,197,232,0.25)] flex items-center justify-center shrink-0 overflow-hidden"
+          style={{
+            background: `linear-gradient(180deg, ${player.accentColor || '#35C5E8'}35 0%, #071B35 100%)`,
+          }}
+        >
+          <CartoonPlayerArt
+            name={player.name}
+            role={player.role}
+            accentColor={player.accentColor}
+            size="lg"
+            isOverseas={player.isOverseas}
+          />
+          <div className="absolute bottom-1.5 inset-x-1.5 flex justify-center">
+            <span className="font-game font-black text-[9px] sm:text-[10px] uppercase tracking-wider px-2 py-0.5 rounded-md bg-[#071B35]/90 border border-white/20 text-[#B8F34A]">
+              {player.role}
+            </span>
           </div>
         </div>
 
-        {/* Lower-Third Broadcast Scoreboard (3-Box Stadium Layout) */}
-        <div className="w-full grid grid-cols-12 gap-1.5 sm:gap-2.5 pt-7 pb-2 px-2 sm:px-4 rounded-2xl bg-gradient-to-r from-[#071B35] via-[#0E274A] to-[#071B35] border-2 border-[#35C5E8]/60 shadow-[0_10px_35px_rgba(0,0,0,0.8)]">
-          {/* Left Wing Box: BASE PRICE */}
-          <div className="col-span-4 bg-[#051426] border-2 border-white/15 rounded-xl p-2 sm:p-2.5 text-center flex flex-col justify-center">
-            <span className="font-game font-bold text-[9px] sm:text-[10px] text-white/60 uppercase tracking-wider block">
-              BASE PRICE
-            </span>
-            <span className="font-numbers font-black text-base sm:text-2xl text-white drop-shadow">
-              {formatCrores(player.basePrice)}
-            </span>
-            <span className="text-[9px] font-game text-[#35C5E8] mt-0.5 hidden xs:block">
-              {player.marqueeTier}
-            </span>
-          </div>
+        {/* Center: Player Identity, Bio & Verified Stats */}
+        <div className="flex-1 min-w-0 flex flex-col justify-between text-center md:text-left w-full">
+          <div>
+            <div className="flex flex-wrap items-center justify-center md:justify-start gap-2 mb-1">
+              <span className="font-game font-black text-xs uppercase text-[#35C5E8]">
+                {player.nationality}
+              </span>
+              {player.isOverseas && (
+                <span className="inline-flex items-center gap-1 text-[10px] font-game font-bold uppercase px-1.5 py-0.5 rounded bg-[#35C5E8]/15 text-[#35C5E8] border border-[#35C5E8]/35">
+                  <Globe className="w-2.5 h-2.5" /> Overseas
+                </span>
+              )}
+              {player.age && (
+                <span className="text-xs font-game text-white/65">
+                  • Age {player.age}
+                </span>
+              )}
+              {player.previousFranchise && (
+                <span className="inline-flex items-center gap-1 text-xs font-game text-white/75">
+                  • <Shield className="w-3 h-3 text-[#FF8138]" /> Prev: {player.previousFranchise}
+                </span>
+              )}
+            </div>
 
-          {/* Center Box: PLAYER NAME & BIO */}
-          <div className="col-span-4 bg-[#071A33] border-2 border-[#B8F34A]/50 rounded-xl p-2 sm:p-2.5 text-center flex flex-col justify-center">
-            <h2 className="font-display text-2xl sm:text-3xl md:text-4xl text-white font-bold tracking-wide uppercase leading-tight drop-shadow-[0_2px_4px_rgba(0,0,0,0.8)]">
+            <h1 className="font-display text-3xl sm:text-5xl text-white font-bold uppercase tracking-wide leading-none drop-shadow">
               {player.name}
-            </h2>
-            <div className="flex items-center justify-center gap-1.5 mt-0.5 flex-wrap">
-              <span className="font-game font-black text-[9px] sm:text-[10px] text-[#B8F34A] uppercase">
-                {player.role}
+            </h1>
+            <p className="text-xs sm:text-sm text-white/75 font-medium mt-1">
+              {player.subRole}
+            </p>
+
+            {/* Batting / Bowling Styles */}
+            <div className="flex flex-wrap items-center justify-center md:justify-start gap-x-4 gap-y-1 mt-2 text-xs text-white/80">
+              <span>
+                <span className="text-white/50">Bat:</span>{' '}
+                <strong className="font-semibold">{player.battingStyle}</strong>
               </span>
-              <span className="text-white/40 text-[9px]">•</span>
-              <span className="font-game text-[9px] sm:text-[10px] text-white/80">
-                AGE {player.age}
-              </span>
-              <span className="text-white/40 text-[9px]">•</span>
-              <span className="font-game font-bold text-[9px] sm:text-[10px] text-[#35C5E8]">
-                {player.nationality.slice(0, 3).toUpperCase()}
-              </span>
+              {player.bowlingStyle && (
+                <span>
+                  <span className="text-white/50">Bowl:</span>{' '}
+                  <strong className="font-semibold">{player.bowlingStyle}</strong>
+                </span>
+              )}
             </div>
           </div>
 
-          {/* Right Wing Box: CURRENT BID (Flashing & Highlighted) */}
-          <div className="col-span-4 bg-gradient-to-b from-[#0A304E] to-[#051426] border-2 border-[#B8F34A] rounded-xl p-2 sm:p-2.5 text-center flex flex-col justify-center shadow-[0_0_15px_rgba(184,243,74,0.3)]">
-            <span className="font-game font-black text-[9px] sm:text-[10px] text-[#B8F34A] uppercase tracking-wider block">
-              CURRENT BID
+          {/* Verified Career Stats Strip */}
+          <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5 sm:gap-2 mt-3">
+            {statChips.slice(0, 5).map((stat) => (
+              <div
+                key={stat.label}
+                className="bg-[#071B35]/90 border border-white/12 rounded-xl px-2 py-1.5 text-center"
+              >
+                <span className="font-game text-[9px] text-white/50 uppercase block">
+                  {stat.label}
+                </span>
+                <span
+                  className={`font-numbers font-black text-sm sm:text-base ${
+                    stat.accent || 'text-white'
+                  }`}
+                >
+                  {stat.value}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* Right: Base Price & Current Highest Bid Summary */}
+        <div className="w-full md:w-52 shrink-0 flex flex-row md:flex-col gap-2.5">
+          {/* Base Price */}
+          <div className="flex-1 bg-[#071B35]/90 border border-white/15 rounded-2xl p-3 flex flex-col justify-center items-center text-center">
+            <div className="flex items-center gap-1 mb-0.5">
+              <span className="font-game font-bold text-[10px] uppercase tracking-wider text-white/60">
+                BASE PRICE
+              </span>
+              <ContextualHint
+                title="Base Price"
+                text="Minimum opening price for this player. The first bid starts at this exact amount."
+                align="right"
+              />
+            </div>
+            <span className="font-numbers font-black text-xl sm:text-2xl text-[#FFC94A]">
+              {formatCrores(player.basePrice)}
+            </span>
+          </div>
+
+          {/* Current Bid */}
+          <div
+            className={`flex-1 rounded-2xl p-3 border-2 flex flex-col justify-center items-center text-center transition-colors ${
+              currentBid !== null
+                ? 'bg-gradient-to-b from-[#133827] to-[#071B35] border-[#B8F34A] shadow-[0_0_20px_rgba(184,243,74,0.25)]'
+                : 'bg-[#071B35]/90 border-white/15'
+            }`}
+          >
+            <span className="font-game font-black text-[10px] uppercase tracking-wider text-[#B8F34A] mb-0.5">
+              {currentBid !== null ? 'CURRENT BID' : 'AWAITING BID'}
             </span>
             <span
               key={flashKey}
-              className="font-numbers font-black text-base sm:text-2xl md:text-3xl text-[#B8F34A] drop-shadow-[0_0_10px_rgba(184,243,74,0.7)] animate-bid-flash"
+              className={`font-numbers font-black text-xl sm:text-2xl ${
+                currentBid !== null
+                  ? 'text-[#B8F34A] animate-bid-flash'
+                  : 'text-white/45'
+              }`}
             >
-              {formatCrores(currentBid)}
+              {currentBid !== null ? formatCrores(currentBid) : 'No Bids Yet'}
             </span>
-            <div className="flex items-center justify-center gap-1 mt-0.5 truncate">
-              <span className="text-[9px] font-game text-white/60">BY:</span>
-              <span
-                className="font-game font-black text-[9px] sm:text-[10px] truncate max-w-[90px]"
-                style={{ color: leadingFranchise?.accentColor || '#FFFFFF' }}
-              >
-                {leadingFranchise?.shortName || 'NO BIDS'}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        {/* Bottom Metadata Banner Strip (IPL Style info bar as in reference image) */}
-        <div className="w-full mt-1.5 py-1 px-3 rounded-lg bg-[#050E1B] border border-white/10 flex items-center justify-between text-[10px] sm:text-xs text-white/70 font-game">
-          <div className="flex items-center gap-2 truncate">
-            <span className="font-bold text-white uppercase">{player.subRole}</span>
-            <span className="text-white/40 hidden sm:inline">|</span>
-            <span className="hidden sm:inline text-white/60">BAT: {player.battingStyle}</span>
-          </div>
-          <div className="flex items-center gap-3 shrink-0">
-            {player.stats.strikeRate && (
-              <span className="text-[#FFC94A] font-bold">
-                SR: {player.stats.strikeRate}
-              </span>
+            {leadingFranchise && (
+              <div className="mt-1.5 flex items-center gap-1.5 max-w-full">
+                <FranchiseBadge
+                  shortName={leadingFranchise.shortName}
+                  primaryColor={leadingFranchise.primaryColor}
+                  secondaryColor={leadingFranchise.secondaryColor}
+                  size="xs"
+                />
+                <span className="font-game font-black text-[11px] text-white truncate max-w-[110px]">
+                  {leadingFranchise.shortName}
+                </span>
+              </div>
             )}
-            {player.stats.wickets ? (
-              <span className="text-[#35C5E8] font-bold">
-                WKTS: {player.stats.wickets}
-              </span>
-            ) : null}
-            <span className="text-white/40 uppercase font-mono text-[9px]">
-              LOT #{player.id}
-            </span>
           </div>
         </div>
       </div>
-    </div>
+    </section>
   );
 }

@@ -21,10 +21,13 @@ import {
 } from '@/lib/validation/rooms';
 import {
   getRoomChannel,
+  type AuctionSocketAck,
   type ClientToServerEvents,
   type ServerToClientEvents,
   type SocketAck,
 } from '@/lib/realtime/events';
+import { AuctionEngineManager } from '@/lib/realtime/auction-engine';
+import type { PublicRoomSnapshot } from '@/lib/services/room-service';
 
 interface SocketData {
   participantId: string;
@@ -144,6 +147,19 @@ export function createRoomSocketServer(
     transports: ['websocket', 'polling'],
   });
 
+  const auctionEngine = new AuctionEngineManager({
+    onTickBroadcast: (roomId, timerPayload) => {
+      io.to(getRoomChannel(roomId)).emit('auction:timer', timerPayload);
+    },
+    onStateBroadcast: (roomId, auction) => {
+      io.to(getRoomChannel(roomId)).emit('auction:state', { auction });
+    },
+  });
+
+  httpServer.on('close', () => {
+    auctionEngine.disposeAll();
+  });
+
   // Track active sockets per (roomId:participantId) so multi-tab / reconnects don't flicker presence
   const activeSockets = new Map<string, Set<string>>();
 
@@ -200,6 +216,37 @@ export function createRoomSocketServer(
         const { roomId, event, payload } = parsed.data;
         const channel = getRoomChannel(roomId);
         io.to(channel).emit(event, payload as never);
+
+        if (event === 'room:starting' && payload.room) {
+          const auction = auctionEngine.ensureRoomAuction(
+            payload.room as PublicRoomSnapshot
+          );
+          io.to(channel).emit('auction:state', { auction });
+        } else if (
+          (event === 'participant:joined' || event === 'participant:left') &&
+          payload.room
+        ) {
+          const roomSnap = payload.room as PublicRoomSnapshot;
+          auctionEngine.syncRoomMetadata(roomSnap);
+          const actorId =
+            typeof payload.participantId === 'string'
+              ? payload.participantId
+              : null;
+          const actor = actorId
+            ? roomSnap.participants.find((p) => p.id === actorId)
+            : null;
+          const updatedAuction = auctionEngine.recordParticipantEvent(
+            roomId,
+            event === 'participant:joined'
+              ? 'PARTICIPANT_JOINED'
+              : 'PARTICIPANT_LEFT',
+            actor?.displayName ?? 'A manager',
+            actor?.selectedFranchise
+          );
+          if (updatedAuction) {
+            io.to(channel).emit('auction:state', { auction: updatedAuction });
+          }
+        }
 
         if (
           event === 'participant:removed' &&
@@ -270,6 +317,21 @@ export function createRoomSocketServer(
     }
   }
 
+  async function runAuctionAction(
+    socket: TypedSocket,
+    ack: ((res: AuctionSocketAck) => void) | undefined,
+    handler: () => Promise<AuctionSocketAck>
+  ) {
+    try {
+      const result = await handler();
+      ack?.(result);
+    } catch (err) {
+      const formatted = formatSocketError(err);
+      socket.emit('room:error', formatted);
+      ack?.({ ok: false, ...formatted });
+    }
+  }
+
   io.on('connection', async (socket) => {
     const { roomId, participantId, roomCode } = socket.data;
     const channel = getRoomChannel(roomId);
@@ -278,6 +340,7 @@ export function createRoomSocketServer(
     await socket.join(channel);
 
     let socketsForUser = activeSockets.get(key);
+    const wasOffline = !socketsForUser || socketsForUser.size === 0;
     if (!socketsForUser) {
       socketsForUser = new Set<string>();
       activeSockets.set(key, socketsForUser);
@@ -293,6 +356,25 @@ export function createRoomSocketServer(
           isOnline: true,
           room: updatedRoom,
         });
+
+        if (updatedRoom.status === 'starting') {
+          const auction = auctionEngine.ensureRoomAuction(updatedRoom);
+          if (wasOffline) {
+            const p = updatedRoom.participants.find(
+              (item) => item.id === participantId
+            );
+            if (p) {
+              auctionEngine.recordParticipantEvent(
+                roomId,
+                'PARTICIPANT_RECONNECTED',
+                p.displayName,
+                p.selectedFranchise
+              );
+            }
+          }
+          socket.emit('auction:state', { auction });
+          socket.to(channel).emit('auction:state', { auction });
+        }
       }
     } catch (err) {
       console.error('[socket] Presence connect update failed:', err);
@@ -372,12 +454,117 @@ export function createRoomSocketServer(
       await runAction(socket, ack, async () => {
         const room = await startAuction(roomId, participantId);
         const redirectUrl = `/auction/${room.code}`;
+        const auction = auctionEngine.ensureRoomAuction(room);
         io.to(channel).emit('room:starting', {
           roomCode: room.code,
           redirectUrl,
           room,
         });
+        io.to(channel).emit('auction:state', { auction });
         return { ok: true, room, redirectUrl };
+      });
+    });
+
+    socket.on('auction:sync', async (ack) => {
+      await runAuctionAction(socket, ack, async () => {
+        await verifyParticipantMembershipById(roomId, participantId);
+        const { room } = await getRoomByCode(roomCode);
+        if (room.status !== 'starting') {
+          return {
+            ok: false,
+            code: 'AUCTION_NOT_STARTED',
+            error: 'Auction has not started yet.',
+          };
+        }
+        const auction = auctionEngine.ensureRoomAuction(room);
+        socket.emit('auction:state', { auction });
+        return { ok: true, auction };
+      });
+    });
+
+    socket.on('auction:place_bid', async (payload, ack) => {
+      await runAuctionAction(socket, ack, async () => {
+        await verifyParticipantMembershipById(roomId, participantId);
+        const expectedAmount =
+          typeof payload?.expectedAmount === 'number'
+            ? payload.expectedAmount
+            : undefined;
+        const result = auctionEngine.placeBid(
+          roomId,
+          participantId,
+          expectedAmount
+        );
+        if (!result.ok) {
+          socket.emit('room:error', { code: result.code, error: result.error });
+          return result;
+        }
+        io.to(channel).emit('auction:state', { auction: result.auction });
+        return result;
+      });
+    });
+
+    socket.on('auction:pass', async (ack) => {
+      await runAuctionAction(socket, ack, async () => {
+        await verifyParticipantMembershipById(roomId, participantId);
+        const result = auctionEngine.passLot(roomId, participantId);
+        if (!result.ok) {
+          socket.emit('room:error', { code: result.code, error: result.error });
+          return result;
+        }
+        io.to(channel).emit('auction:state', { auction: result.auction });
+        return result;
+      });
+    });
+
+    socket.on('auction:next_player', async (ack) => {
+      await runAuctionAction(socket, ack, async () => {
+        await verifyParticipantMembershipById(roomId, participantId);
+        const result = auctionEngine.nextPlayer(roomId, participantId);
+        if (!result.ok) {
+          socket.emit('room:error', { code: result.code, error: result.error });
+          return result;
+        }
+        io.to(channel).emit('auction:state', { auction: result.auction });
+        return result;
+      });
+    });
+
+    socket.on('auction:reauction', async (ack) => {
+      await runAuctionAction(socket, ack, async () => {
+        await verifyParticipantMembershipById(roomId, participantId);
+        const result = auctionEngine.reauctionLot(roomId, participantId);
+        if (!result.ok) {
+          socket.emit('room:error', { code: result.code, error: result.error });
+          return result;
+        }
+        io.to(channel).emit('auction:state', { auction: result.auction });
+        return result;
+      });
+    });
+
+    socket.on('auction:pause', async (ack) => {
+      await runAuctionAction(socket, ack, async () => {
+        await verifyParticipantMembershipById(roomId, participantId);
+        const result = auctionEngine.setPaused(roomId, participantId, true);
+        if (!result.ok) {
+          socket.emit('room:error', { code: result.code, error: result.error });
+          return result;
+        }
+        io.to(channel).emit('auction:state', { auction: result.auction });
+        return result;
+      });
+    });
+
+    socket.on('auction:resume', async (ack) => {
+      await runAuctionAction(socket, ack, async () => {
+        await verifyParticipantMembershipById(roomId, participantId);
+        const result = auctionEngine.setPaused(roomId, participantId, false);
+        if (!result.ok) {
+          socket.emit('room:error', { code: result.code, error: result.error });
+          return result;
+        }
+        io.to(channel).emit('auction:state', { auction: result.auction });
+        return result;
       });
     });
 
@@ -403,6 +590,21 @@ export function createRoomSocketServer(
             isOnline: false,
             room: updatedRoom,
           });
+          if (updatedRoom.status === 'starting') {
+            auctionEngine.syncRoomMetadata(updatedRoom);
+            const p = updatedRoom.participants.find(
+              (item) => item.id === participantId
+            );
+            const updatedAuction = auctionEngine.recordParticipantEvent(
+              roomId,
+              'PARTICIPANT_DISCONNECTED',
+              p?.displayName ?? 'A manager',
+              p?.selectedFranchise
+            );
+            if (updatedAuction) {
+              io.to(channel).emit('auction:state', { auction: updatedAuction });
+            }
+          }
         }
       } catch (err) {
         console.error('[socket] Presence disconnect update failed:', err);

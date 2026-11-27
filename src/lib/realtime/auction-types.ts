@@ -1,0 +1,108 @@
+import type { Player } from '@/lib/types';
+
+export type LiveAuctionStatus =
+  | 'ACTIVE'
+  | 'PAUSED'
+  | 'SOLD'
+  | 'UNSOLD'
+  | 'COMPLETED';
+
+export type AuctionActivityType =
+  | 'LOT_OPEN'
+  | 'BID'
+  | 'PASS'
+  | 'SOLD'
+  | 'UNSOLD'
+  | 'PAUSED'
+  | 'RESUMED'
+  | 'PARTICIPANT_JOINED'
+  | 'PARTICIPANT_LEFT'
+  | 'PARTICIPANT_RECONNECTED'
+  | 'PARTICIPANT_DISCONNECTED'
+  | 'AUCTION_COMPLETED';
+
+export interface PurchasedPlayerRecord {
+  playerId: string;
+  price: number;
+}
+
+export interface AuctionFranchiseState {
+  id: string;
+  name: string;
+  shortName: string;
+  city: string;
+  motto: string;
+  homeGround: string;
+  primaryColor: string;
+  secondaryColor: string;
+  textColor: string;
+  accentColor: string;
+  purse: number;
+  spent: number;
+  totalSlots: number;
+  minSquad: number;
+  maxOverseas: number;
+  slotsFilled: number;
+  overseasFilled: number;
+  purchasedPlayers: PurchasedPlayerRecord[];
+  participantId: string | null;
+  managerName: string | null;
+  isOnline: boolean;
+}
+
+export interface AuctionPlayerState {
+  id: string;
+  status: Player['status'];
+  soldPrice?: number;
+  soldToFranchiseId?: string;
+}
+
+export interface AuctionActivityItem {
+  id: string;
+  timestamp: string;
+  type: AuctionActivityType;
+  playerId?: string;
+  playerName?: string;
+  franchiseId?: string;
+  actorName?: string;
+  previousAmount?: number | null;
+  amount?: number | null;
+  message: string;
+}
+
+export interface AuctionOutcome {
+  type: 'SOLD' | 'UNSOLD';
+  playerId: string;
+  price: number;
+  franchiseId?: string;
+}
+
+export interface AuctionStateSnapshot {
+  roomId: string;
+  roomCode: string;
+  status: LiveAuctionStatus;
+  currentPlayerIndex: number;
+  currentPlayerId: string;
+  currentBid: number | null;
+  previousBid: number | null;
+  leadingFranchiseId: string | null;
+  leadingParticipantId: string | null;
+  bidIncrement: number;
+  nextValidBid: number;
+  timerDuration: number;
+  remainingSeconds: number;
+  hammerStage: 0 | 1 | 2 | 3;
+  passedFranchiseIds: string[];
+  franchises: AuctionFranchiseState[];
+  players: AuctionPlayerState[];
+  activity: AuctionActivityItem[];
+  lastOutcome: AuctionOutcome | null;
+  updatedAt: string;
+}
+
+export interface AuctionTimerPayload {
+  roomId: string;
+  remainingSeconds: number;
+  hammerStage: 0 | 1 | 2 | 3;
+  status: LiveAuctionStatus;
+}

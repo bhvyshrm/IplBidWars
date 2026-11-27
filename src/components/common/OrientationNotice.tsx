@@ -92,11 +92,11 @@ export function OrientationNotice() {
           <div className="flex items-center gap-1.5">
             <span className="w-2 h-2 rounded-full bg-[#B8F34A] animate-ping" />
             <h4 className="font-game text-xs font-black uppercase tracking-wider text-[#B8F34A]">
-              ROTATE YOUR PHONE
+              ROTATE FOR FULL ARENA
             </h4>
           </div>
           <p className="font-game text-[11px] text-white/90 leading-snug mt-0.5">
-            Turn your phone sideways into landscape mode for the best stadium video game experience!
+            Turn your phone to landscape mode to see the player stage, scoreboard, and bidding controls side-by-side—or dismiss to keep bidding in portrait.
           </p>
         </div>
 

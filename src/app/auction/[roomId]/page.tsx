@@ -8,5 +8,5 @@ export default function RoomAuctionPage() {
   const params = useParams();
   const roomId = (params?.roomId as string) || 'BID2026';
 
-  return <LiveAuctionControlRoom initialRoomCode={roomId} />;
+  return <LiveAuctionControlRoom initialRoomCode={roomId} mode="live" />;
 }

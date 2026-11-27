@@ -1,50 +1,52 @@
 'use client';
 
 import React from 'react';
-import { Franchise } from '@/lib/types';
+import type { AuctionFranchiseState } from '@/lib/realtime/auction-types';
 import { FranchiseBadge } from '@/components/game/FranchiseBadge';
 import { formatCrores } from '@/lib/utils';
 
 interface GameFranchiseBarProps {
-  franchises: Franchise[];
-  leadingFranchiseId?: string;
-  userFranchiseId?: string;
-  onSelectFranchise?: (franchiseId: string) => void;
+  franchises: AuctionFranchiseState[];
+  leadingFranchiseId?: string | null;
+  userFranchiseId?: string | null;
+  onInspectFranchise?: (franchiseId: string) => void;
 }
 
 export function GameFranchiseBar({
   franchises,
   leadingFranchiseId,
   userFranchiseId,
-  onSelectFranchise,
+  onInspectFranchise,
 }: GameFranchiseBarProps) {
   return (
-    <div className="w-full bg-[#071B35]/90 border-y border-white/10 backdrop-blur-md px-2 sm:px-4 py-1.5 overflow-x-auto no-scrollbar">
-      <div className="flex items-center gap-2 sm:gap-3 min-w-max">
-        <div className="flex items-center gap-1.5 pr-2 border-r border-white/15 shrink-0">
+    <div className="w-full bg-[#06152A]/95 border-y border-white/10 backdrop-blur-md px-2 sm:px-4 py-1.5 overflow-x-auto no-scrollbar">
+      <div className="max-w-7xl mx-auto flex items-center gap-2 sm:gap-2.5 min-w-max">
+        <div className="hidden md:flex items-center gap-1.5 pr-2.5 border-r border-white/15 shrink-0">
           <span className="w-2 h-2 rounded-full bg-[#B8F34A] animate-pulse" />
           <span className="font-game text-[10px] font-black text-[#B8F34A] tracking-wider uppercase">
-            FRANCHISE PURSES
+            FRANCHISES ({franchises.length})
           </span>
         </div>
 
         {franchises.map((f) => {
           const isLeading = f.id === leadingFranchiseId;
           const isUser = f.id === userFranchiseId;
+          const remainingSlots = Math.max(0, f.totalSlots - f.slotsFilled);
 
           return (
-            <div
+            <button
               key={f.id}
-              onClick={() => onSelectFranchise && onSelectFranchise(f.id)}
-              className={`flex items-center gap-2 px-2.5 py-1 rounded-xl transition-all select-none border ${
+              type="button"
+              onClick={() => onInspectFranchise?.(f.id)}
+              title={`${f.name} — Click to inspect squad`}
+              className={`flex items-center gap-2 px-2.5 py-1.5 rounded-xl transition-all select-none border text-left cursor-pointer ${
                 isLeading
-                  ? 'bg-[#B8F34A]/20 border-[#B8F34A] shadow-[0_0_15px_rgba(184,243,74,0.4)] scale-105'
+                  ? 'bg-[#B8F34A]/18 border-[#B8F34A] shadow-[0_0_16px_rgba(184,243,74,0.35)]'
                   : isUser
-                  ? 'bg-[#35C5E8]/15 border-[#35C5E8]/60'
-                  : 'bg-[#101C32]/80 border-white/10 hover:border-white/30'
-              } ${onSelectFranchise ? 'cursor-pointer' : ''}`}
+                  ? 'bg-[#35C5E8]/15 border-[#35C5E8]/70 hover:border-[#35C5E8]'
+                  : 'bg-[#101C32]/85 border-white/12 hover:border-white/35'
+              }`}
             >
-              {/* Franchise Badge Icon */}
               <FranchiseBadge
                 shortName={f.shortName}
                 primaryColor={f.primaryColor}
@@ -53,25 +55,36 @@ export function GameFranchiseBar({
                 isActive={isLeading}
               />
 
-              {/* Franchise Info */}
-              <div className="flex flex-col text-left">
+              <div className="flex flex-col min-w-0">
                 <div className="flex items-center gap-1">
-                  <span className="font-game font-black text-[11px] text-white tracking-wide">
+                  <span className="font-game font-black text-[11px] text-white tracking-wide truncate max-w-[90px]">
                     {f.shortName}
                   </span>
                   {isUser && (
-                    <span className="text-[8px] font-game font-bold uppercase text-[#35C5E8] bg-[#35C5E8]/20 px-1 rounded">
+                    <span className="text-[8px] font-game font-black uppercase text-[#071B35] bg-[#35C5E8] px-1 rounded">
                       YOU
                     </span>
                   )}
                   {isLeading && (
-                    <span className="text-[8px] font-game font-black uppercase text-[#071B35] bg-[#B8F34A] px-1 rounded animate-pulse">
-                      TOP BID
+                    <span className="text-[8px] font-game font-black uppercase text-[#071B35] bg-[#B8F34A] px-1 rounded">
+                      LEADING
                     </span>
+                  )}
+                  {f.managerName && (
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                        f.isOnline ? 'bg-[#B8F34A]' : 'bg-white/30'
+                      }`}
+                      title={
+                        f.isOnline
+                          ? `${f.managerName} (Online)`
+                          : `${f.managerName} (Offline)`
+                      }
+                    />
                   )}
                 </div>
 
-                <div className="flex items-center gap-1.5 text-[10px] font-numbers">
+                <div className="flex items-center gap-1.5 text-[10px] font-numbers leading-tight mt-0.5">
                   <span
                     className={`font-black ${
                       isLeading ? 'text-[#B8F34A]' : 'text-[#35C5E8]'
@@ -79,12 +92,12 @@ export function GameFranchiseBar({
                   >
                     {formatCrores(f.purse)}
                   </span>
-                  <span className="text-white/40 text-[9px]">
-                    ({f.slotsFilled}/25)
+                  <span className="text-white/45 text-[9px]">
+                    {f.slotsFilled} bought • {remainingSlots} left
                   </span>
                 </div>
               </div>
-            </div>
+            </button>
           );
         })}
       </div>

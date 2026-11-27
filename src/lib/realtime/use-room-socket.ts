@@ -5,11 +5,16 @@ import { io, type Socket } from 'socket.io-client';
 import type { PublicRoomSnapshot } from '@/lib/services/room-service';
 import type { UpdateRoomSettingsInput } from '@/lib/validation/rooms';
 import type {
+  AuctionSocketAck,
   ClientToServerEvents,
   RoomEventPayload,
   ServerToClientEvents,
   SocketAck,
 } from '@/lib/realtime/events';
+import type {
+  AuctionStateSnapshot,
+  AuctionTimerPayload,
+} from '@/lib/realtime/auction-types';
 
 export type SocketConnectionStatus =
   | 'connecting'
@@ -28,6 +33,12 @@ interface UseRoomSocketOptions {
   onStarting?: (redirectUrl: string, room: PublicRoomSnapshot) => void;
   onServerError?: (message: string) => void;
   onSettingsUpdated?: (room: PublicRoomSnapshot) => void;
+  onAuctionState?: (auction: AuctionStateSnapshot) => void;
+  onAuctionTimer?: (timer: AuctionTimerPayload) => void;
+  onParticipantEvent?: (
+    type: 'joined' | 'left' | 'reconnected' | 'disconnected',
+    payload: RoomEventPayload
+  ) => void;
   refreshSocketToken?: () => Promise<string | null>;
 }
 
@@ -43,10 +54,14 @@ export function useRoomSocket({
   onStarting,
   onServerError,
   onSettingsUpdated,
+  onAuctionState,
+  onAuctionTimer,
+  onParticipantEvent,
   refreshSocketToken,
 }: UseRoomSocketOptions) {
   const socketRef = useRef<TypedClientSocket | null>(null);
   const lastUpdatedAtRef = useRef<number>(0);
+  const lastAuctionUpdatedAtRef = useRef<number>(0);
   const [connectionStatus, setConnectionStatus] =
     useState<SocketConnectionStatus>('disconnected');
 
@@ -57,6 +72,9 @@ export function useRoomSocket({
     onStarting,
     onServerError,
     onSettingsUpdated,
+    onAuctionState,
+    onAuctionTimer,
+    onParticipantEvent,
     refreshSocketToken,
     currentParticipantId,
   });
@@ -68,6 +86,9 @@ export function useRoomSocket({
       onStarting,
       onServerError,
       onSettingsUpdated,
+      onAuctionState,
+      onAuctionTimer,
+      onParticipantEvent,
       refreshSocketToken,
       currentParticipantId,
     };
@@ -83,6 +104,20 @@ export function useRoomSocket({
     }
     callbacksRef.current.onRoomSnapshot(room);
   }, []);
+
+  const applyAuthoritativeAuction = useCallback(
+    (auction: AuctionStateSnapshot) => {
+      const incomingTime = Date.parse(auction.updatedAt);
+      if (!Number.isNaN(incomingTime)) {
+        if (incomingTime < lastAuctionUpdatedAtRef.current) {
+          return;
+        }
+        lastAuctionUpdatedAtRef.current = incomingTime;
+      }
+      callbacksRef.current.onAuctionState?.(auction);
+    },
+    []
+  );
 
   useEffect(() => {
     if (!socketToken || !currentParticipantId) {
@@ -147,11 +182,37 @@ export function useRoomSocket({
       }
     });
 
-    socket.on('participant:joined', handlePayload);
-    socket.on('participant:presence', handlePayload);
-    socket.on('participant:left', handlePayload);
+    socket.on('participant:joined', (payload) => {
+      handlePayload(payload);
+      callbacksRef.current.onParticipantEvent?.('joined', payload);
+    });
+    socket.on('participant:presence', (payload) => {
+      handlePayload(payload);
+      if (typeof payload.isOnline === 'boolean') {
+        callbacksRef.current.onParticipantEvent?.(
+          payload.isOnline ? 'reconnected' : 'disconnected',
+          payload
+        );
+      }
+    });
+    socket.on('participant:left', (payload) => {
+      handlePayload(payload);
+      callbacksRef.current.onParticipantEvent?.('left', payload);
+    });
     socket.on('franchise:updated', handlePayload);
     socket.on('ready:updated', handlePayload);
+
+    socket.on('auction:state', (payload) => {
+      if (payload?.auction) {
+        applyAuthoritativeAuction(payload.auction);
+      }
+    });
+
+    socket.on('auction:timer', (payload) => {
+      if (payload) {
+        callbacksRef.current.onAuctionTimer?.(payload);
+      }
+    });
 
     socket.on('room:settings_updated', (payload) => {
       if (payload?.room) {
@@ -196,7 +257,7 @@ export function useRoomSocket({
       }
       setConnectionStatus('disconnected');
     };
-  }, [roomCode, socketToken, currentParticipantId, applyAuthoritativeRoom]);
+  }, [roomCode, socketToken, currentParticipantId, applyAuthoritativeRoom, applyAuthoritativeAuction]);
 
   const emitWithAck = useCallback(
     <TArgs extends unknown[]>(
@@ -279,6 +340,85 @@ export function useRoomSocket({
     socketRef.current?.emit('room:sync');
   }, []);
 
+  const emitAuctionWithAck = useCallback(
+    <TArgs extends unknown[]>(
+      emitFn: (
+        socket: TypedClientSocket,
+        cb: (res: AuctionSocketAck) => void,
+        ...args: TArgs
+      ) => void,
+      ...args: TArgs
+    ): Promise<AuctionSocketAck | null> => {
+      const socket = socketRef.current;
+      if (!socket || !socket.connected) {
+        return Promise.resolve(null);
+      }
+
+      return new Promise((resolve) => {
+        const timeout = setTimeout(() => {
+          resolve({
+            ok: false,
+            code: 'TIMEOUT',
+            error: 'Server confirmation timed out.',
+          });
+        }, 5000);
+
+        emitFn(
+          socket,
+          (res) => {
+            clearTimeout(timeout);
+            if (res?.ok && res.auction) {
+              applyAuthoritativeAuction(res.auction);
+            }
+            resolve(res);
+          },
+          ...args
+        );
+      });
+    },
+    [applyAuthoritativeAuction]
+  );
+
+  const emitAuctionSync = useCallback(
+    () => emitAuctionWithAck((s, cb) => s.emit('auction:sync', cb)),
+    [emitAuctionWithAck]
+  );
+
+  const emitPlaceBid = useCallback(
+    (expectedAmount?: number) =>
+      emitAuctionWithAck(
+        (s, cb, amt?: number) =>
+          s.emit('auction:place_bid', { expectedAmount: amt }, cb),
+        expectedAmount
+      ),
+    [emitAuctionWithAck]
+  );
+
+  const emitPassLot = useCallback(
+    () => emitAuctionWithAck((s, cb) => s.emit('auction:pass', cb)),
+    [emitAuctionWithAck]
+  );
+
+  const emitNextPlayer = useCallback(
+    () => emitAuctionWithAck((s, cb) => s.emit('auction:next_player', cb)),
+    [emitAuctionWithAck]
+  );
+
+  const emitReauction = useCallback(
+    () => emitAuctionWithAck((s, cb) => s.emit('auction:reauction', cb)),
+    [emitAuctionWithAck]
+  );
+
+  const emitPauseAuction = useCallback(
+    () => emitAuctionWithAck((s, cb) => s.emit('auction:pause', cb)),
+    [emitAuctionWithAck]
+  );
+
+  const emitResumeAuction = useCallback(
+    () => emitAuctionWithAck((s, cb) => s.emit('auction:resume', cb)),
+    [emitAuctionWithAck]
+  );
+
   return {
     connectionStatus,
     emitSelectFranchise,
@@ -287,5 +427,12 @@ export function useRoomSocket({
     emitRemoveParticipant,
     emitStartAuction,
     emitSync,
+    emitAuctionSync,
+    emitPlaceBid,
+    emitPassLot,
+    emitNextPlayer,
+    emitReauction,
+    emitPauseAuction,
+    emitResumeAuction,
   };
 }

@@ -1,5 +1,9 @@
 import type { PublicRoomSnapshot } from '@/lib/services/room-service';
 import type { UpdateRoomSettingsInput } from '@/lib/validation/rooms';
+import type {
+  AuctionStateSnapshot,
+  AuctionTimerPayload,
+} from '@/lib/realtime/auction-types';
 
 export function getRoomChannel(roomId: string): string {
   return `room:${roomId}`;
@@ -20,6 +24,13 @@ export interface SocketAckError {
 export type SocketAck<T = PublicRoomSnapshot> =
   | SocketAckSuccess<T>
   | SocketAckError;
+
+export interface AuctionSocketAckSuccess {
+  ok: true;
+  auction: AuctionStateSnapshot;
+}
+
+export type AuctionSocketAck = AuctionSocketAckSuccess | SocketAckError;
 
 export interface RoomEventPayload {
   room: PublicRoomSnapshot;
@@ -44,6 +55,8 @@ export interface ServerToClientEvents {
   'room:settings_updated': (payload: RoomEventPayload) => void;
   'room:starting': (payload: RoomEventPayload) => void;
   'room:error': (payload: { code: string; error: string }) => void;
+  'auction:state': (payload: { auction: AuctionStateSnapshot }) => void;
+  'auction:timer': (payload: AuctionTimerPayload) => void;
 }
 
 export interface ClientToServerEvents {
@@ -65,4 +78,14 @@ export interface ClientToServerEvents {
     ack?: (res: SocketAck) => void
   ) => void;
   'room:start_auction': (ack?: (res: SocketAck) => void) => void;
+  'auction:sync': (ack?: (res: AuctionSocketAck) => void) => void;
+  'auction:place_bid': (
+    payload: { expectedAmount?: number },
+    ack?: (res: AuctionSocketAck) => void
+  ) => void;
+  'auction:pass': (ack?: (res: AuctionSocketAck) => void) => void;
+  'auction:next_player': (ack?: (res: AuctionSocketAck) => void) => void;
+  'auction:reauction': (ack?: (res: AuctionSocketAck) => void) => void;
+  'auction:pause': (ack?: (res: AuctionSocketAck) => void) => void;
+  'auction:resume': (ack?: (res: AuctionSocketAck) => void) => void;
 }
