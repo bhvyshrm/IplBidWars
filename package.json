@@ -12,7 +12,8 @@
     "lint": "eslint",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
-    "db:push": "drizzle-kit push"
+    "db:push": "drizzle-kit push",
+    "db:seed": "tsx src/db/seed-players.ts"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.2.1",

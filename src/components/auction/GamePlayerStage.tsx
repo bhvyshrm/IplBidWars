@@ -40,47 +40,49 @@ export function GamePlayerStage({
   }, [currentBid]);
 
   // Build concise verified stats chips strictly from existing fields
-  const statChips: { label: string; value: string; accent?: string }[] = [
-    { label: 'MATCHES', value: String(player.stats.matches) },
-  ];
-  if (player.stats.runs !== undefined) {
+  const stats = player.stats;
+  const statChips: { label: string; value: string; accent?: string }[] = [];
+  if (stats?.matches !== undefined) {
+    statChips.push({ label: 'MATCHES', value: String(stats.matches) });
+  }
+  if (stats?.runs !== undefined) {
     statChips.push({
       label: 'RUNS',
-      value: String(player.stats.runs),
+      value: String(stats.runs),
       accent: 'text-white',
     });
   }
-  if (player.stats.strikeRate !== undefined) {
+  if (stats?.strikeRate !== undefined) {
     statChips.push({
       label: 'SR',
-      value: String(player.stats.strikeRate),
+      value: String(stats.strikeRate),
       accent: 'text-[#FFC94A]',
     });
   }
-  if (player.stats.average !== undefined && player.stats.runs !== undefined) {
+  if (stats?.average !== undefined && stats?.runs !== undefined) {
     statChips.push({
       label: 'AVG',
-      value: String(player.stats.average),
+      value: String(stats.average),
     });
   }
-  if (player.stats.wickets !== undefined) {
+  if (stats?.wickets !== undefined) {
     statChips.push({
       label: 'WKTS',
-      value: String(player.stats.wickets),
+      value: String(stats.wickets),
       accent: 'text-[#35C5E8]',
     });
   }
-  if (player.stats.economy !== undefined) {
+  if (stats?.economy !== undefined) {
     statChips.push({
       label: 'ECON',
-      value: String(player.stats.economy),
+      value: String(stats.economy),
       accent: 'text-[#B8F34A]',
     });
   }
-  if (player.stats.bestFigures !== undefined && statChips.length < 5) {
+  if (stats?.bestFigures !== undefined && statChips.length < 5) {
     statChips.push({
       label: 'BEST',
-      value: player.stats.bestFigures,
+      value: stats.bestFigures,
     });
   }
 
@@ -107,11 +109,13 @@ export function GamePlayerStage({
       <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-white/10">
         <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
           <span className="font-numbers font-black text-[11px] uppercase px-2 py-0.5 rounded-lg bg-[#071B35] border border-white/15 text-[#35C5E8]">
-            LOT {lotNumber}/{totalLots}
+            PLAYER {lotNumber} OF {totalLots}
           </span>
-          <span className="font-game font-bold text-[11px] uppercase px-2 py-0.5 rounded-lg bg-white/8 text-white/80">
-            {player.marqueeTier}
-          </span>
+          {player.marqueeTier && (
+            <span className="font-game font-bold text-[11px] uppercase px-2 py-0.5 rounded-lg bg-white/8 text-white/80">
+              {player.marqueeTier}
+            </span>
+          )}
           <span
             className={`font-game font-black text-[10px] uppercase px-2 py-0.5 rounded-lg ${statusChip.cls}`}
           >
@@ -202,25 +206,31 @@ export function GamePlayerStage({
           </div>
 
           {/* Verified Career Stats Strip */}
-          <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5 sm:gap-2 mt-3">
-            {statChips.slice(0, 5).map((stat) => (
-              <div
-                key={stat.label}
-                className="bg-[#071B35]/90 border border-white/12 rounded-xl px-2 py-1.5 text-center"
-              >
-                <span className="font-game text-[9px] text-white/50 uppercase block">
-                  {stat.label}
-                </span>
-                <span
-                  className={`font-numbers font-black text-sm sm:text-base ${
-                    stat.accent || 'text-white'
-                  }`}
+          {statChips.length > 0 ? (
+            <div className="grid grid-cols-3 sm:grid-cols-5 gap-1.5 sm:gap-2 mt-3">
+              {statChips.slice(0, 5).map((stat) => (
+                <div
+                  key={stat.label}
+                  className="bg-[#071B35]/90 border border-white/12 rounded-xl px-2 py-1.5 text-center"
                 >
-                  {stat.value}
-                </span>
-              </div>
-            ))}
-          </div>
+                  <span className="font-game text-[9px] text-white/50 uppercase block">
+                    {stat.label}
+                  </span>
+                  <span
+                    className={`font-numbers font-black text-sm sm:text-base ${
+                      stat.accent || 'text-white'
+                    }`}
+                  >
+                    {stat.value}
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="mt-3 px-3 py-2 rounded-xl bg-[#071B35]/70 border border-white/10 text-[11px] font-game text-white/55">
+              Verified career statistics not yet recorded for this player.
+            </div>
+          )}
         </div>
 
         {/* Right: Base Price & Current Highest Bid Summary */}

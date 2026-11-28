@@ -1,7 +1,7 @@
 export type PlayerRole = 'Batter' | 'Bowler' | 'All-Rounder' | 'Wicketkeeper';
 
 export interface PlayerStats {
-  matches: number;
+  matches?: number;
   runs?: number;
   strikeRate?: number;
   average?: number;
@@ -12,26 +12,29 @@ export interface PlayerStats {
   bestFigures?: string;
   catches?: number;
   stumpings?: number;
+  source?: string;
+  verifiedAt?: string;
 }
 
 export interface Player {
   id: string;
   name: string;
   role: PlayerRole;
-  subRole: string; // e.g. 'Top-Order Aggressor', 'Express Pacer', 'Pinch-Hitter / Finisher', 'Wrist Spinner'
+  subRole?: string;
   nationality: string;
   isOverseas: boolean;
-  age: number;
+  age?: number | null;
   battingStyle: string;
-  bowlingStyle: string;
+  bowlingStyle?: string | null;
   basePrice: number; // In Crores (e.g., 2.0)
   currentBid?: number;
   status: 'UPCOMING' | 'IN_AUCTION' | 'SOLD' | 'UNSOLD';
   soldPrice?: number;
   soldToFranchiseId?: string;
-  stats: PlayerStats;
-  previousFranchise?: string;
-  marqueeTier: 'Marquee Set 1' | 'Marquee Set 2' | 'Set 3 Batters' | 'Set 4 All-Rounders' | 'Set 5 Fast Bowlers' | 'Set 6 Spinners' | 'Accelerated Round';
+  stats?: PlayerStats | null;
+  previousFranchise?: string | null;
+  profileImageUrl?: string | null;
+  marqueeTier?: string;
   accentColor?: string;
 }
 

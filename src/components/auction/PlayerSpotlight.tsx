@@ -161,59 +161,67 @@ export function PlayerSpotlight({
           </span>
         </div>
 
-        <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
-          <div className="bg-[#090B10] border border-[#242D3D] rounded-xl p-2 text-center">
-            <span className="text-[10px] uppercase font-mono text-[#929BAA] block mb-0.5">Matches</span>
-            <span className="font-mono font-extrabold text-sm sm:text-base text-[#F8FAFC]">
-              {player.stats.matches}
-            </span>
+        {player.stats ? (
+          <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+            {player.stats.matches !== undefined && (
+              <div className="bg-[#090B10] border border-[#242D3D] rounded-xl p-2 text-center">
+                <span className="text-[10px] uppercase font-mono text-[#929BAA] block mb-0.5">Matches</span>
+                <span className="font-mono font-extrabold text-sm sm:text-base text-[#F8FAFC]">
+                  {player.stats.matches}
+                </span>
+              </div>
+            )}
+
+            {player.stats.runs !== undefined && (
+              <div className="bg-[#090B10] border border-[#242D3D] rounded-xl p-2 text-center">
+                <span className="text-[10px] uppercase font-mono text-[#929BAA] block mb-0.5">Runs</span>
+                <span className="font-mono font-extrabold text-sm sm:text-base text-[#F8FAFC]">
+                  {player.stats.runs}
+                </span>
+              </div>
+            )}
+
+            {player.stats.strikeRate !== undefined && (
+              <div className="bg-[#090B10] border border-[#242D3D] rounded-xl p-2 text-center">
+                <span className="text-[10px] uppercase font-mono text-[#929BAA] block mb-0.5">Strike Rate</span>
+                <span className="font-mono font-extrabold text-sm sm:text-base text-[#C7F36B]">
+                  {player.stats.strikeRate}
+                </span>
+              </div>
+            )}
+
+            {player.stats.average !== undefined && (
+              <div className="bg-[#090B10] border border-[#242D3D] rounded-xl p-2 text-center">
+                <span className="text-[10px] uppercase font-mono text-[#929BAA] block mb-0.5">Average</span>
+                <span className="font-mono font-extrabold text-sm sm:text-base text-[#F8FAFC]">
+                  {player.stats.average}
+                </span>
+              </div>
+            )}
+
+            {player.stats.wickets !== undefined && (
+              <div className="bg-[#090B10] border border-[#242D3D] rounded-xl p-2 text-center">
+                <span className="text-[10px] uppercase font-mono text-[#929BAA] block mb-0.5">Wickets</span>
+                <span className="font-mono font-extrabold text-sm sm:text-base text-[#FF9F43]">
+                  {player.stats.wickets}
+                </span>
+              </div>
+            )}
+
+            {player.stats.economy !== undefined && (
+              <div className="bg-[#090B10] border border-[#242D3D] rounded-xl p-2 text-center">
+                <span className="text-[10px] uppercase font-mono text-[#929BAA] block mb-0.5">Economy</span>
+                <span className="font-mono font-extrabold text-sm sm:text-base text-[#F5C451]">
+                  {player.stats.economy}
+                </span>
+              </div>
+            )}
           </div>
-
-          {player.stats.runs !== undefined && (
-            <div className="bg-[#090B10] border border-[#242D3D] rounded-xl p-2 text-center">
-              <span className="text-[10px] uppercase font-mono text-[#929BAA] block mb-0.5">Runs</span>
-              <span className="font-mono font-extrabold text-sm sm:text-base text-[#F8FAFC]">
-                {player.stats.runs}
-              </span>
-            </div>
-          )}
-
-          {player.stats.strikeRate !== undefined && (
-            <div className="bg-[#090B10] border border-[#242D3D] rounded-xl p-2 text-center">
-              <span className="text-[10px] uppercase font-mono text-[#929BAA] block mb-0.5">Strike Rate</span>
-              <span className="font-mono font-extrabold text-sm sm:text-base text-[#C7F36B]">
-                {player.stats.strikeRate}
-              </span>
-            </div>
-          )}
-
-          {player.stats.average !== undefined && (
-            <div className="bg-[#090B10] border border-[#242D3D] rounded-xl p-2 text-center">
-              <span className="text-[10px] uppercase font-mono text-[#929BAA] block mb-0.5">Average</span>
-              <span className="font-mono font-extrabold text-sm sm:text-base text-[#F8FAFC]">
-                {player.stats.average}
-              </span>
-            </div>
-          )}
-
-          {player.stats.wickets !== undefined && (
-            <div className="bg-[#090B10] border border-[#242D3D] rounded-xl p-2 text-center">
-              <span className="text-[10px] uppercase font-mono text-[#929BAA] block mb-0.5">Wickets</span>
-              <span className="font-mono font-extrabold text-sm sm:text-base text-[#FF9F43]">
-                {player.stats.wickets}
-              </span>
-            </div>
-          )}
-
-          {player.stats.economy !== undefined && (
-            <div className="bg-[#090B10] border border-[#242D3D] rounded-xl p-2 text-center">
-              <span className="text-[10px] uppercase font-mono text-[#929BAA] block mb-0.5">Economy</span>
-              <span className="font-mono font-extrabold text-sm sm:text-base text-[#F5C451]">
-                {player.stats.economy}
-              </span>
-            </div>
-          )}
-        </div>
+        ) : (
+          <p className="text-xs text-[#929BAA] italic">
+            Verified career statistics not yet recorded.
+          </p>
+        )}
       </div>
     </div>
   );

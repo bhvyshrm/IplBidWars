@@ -6,6 +6,7 @@ import {
   integer,
   boolean,
   numeric,
+  jsonb,
   timestamp,
   uniqueIndex,
   index,
@@ -13,10 +14,47 @@ import {
 } from 'drizzle-orm/pg-core';
 import { relations, sql } from 'drizzle-orm';
 
+export interface VerifiedPlayerStats {
+  matches?: number;
+  runs?: number;
+  strikeRate?: number;
+  average?: number;
+  hundreds?: number;
+  fifties?: number;
+  wickets?: number;
+  economy?: number;
+  bestFigures?: string;
+  catches?: number;
+  stumpings?: number;
+  source?: string;
+  verifiedAt?: string;
+}
+
 export const roomStatusEnum = pgEnum('room_status', [
   'waiting',
   'starting',
   'completed',
+]);
+
+export const playerRoleEnum = pgEnum('player_role', [
+  'Batter',
+  'Bowler',
+  'All-rounder',
+  'Wicketkeeper',
+]);
+
+export const auctionSessionStatusEnum = pgEnum('auction_session_status', [
+  'initializing',
+  'active',
+  'paused',
+  'completed',
+]);
+
+export const auctionPlayerStatusEnum = pgEnum('auction_player_status', [
+  'upcoming',
+  'active',
+  'sold',
+  'unsold',
 ]);
 
 export const rooms = pgTable(
@@ -100,8 +138,195 @@ export const participants = pgTable(
   ]
 );
 
-export const roomsRelations = relations(rooms, ({ many }) => ({
+export const players = pgTable(
+  'players',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    fullName: varchar('full_name', { length: 120 }).notNull(),
+    normalizedName: varchar('normalized_name', { length: 120 }).notNull(),
+    nationality: varchar('nationality', { length: 80 }).notNull(),
+    isOverseas: boolean('is_overseas').default(false).notNull(),
+    age: integer('age'),
+    primaryRole: playerRoleEnum('primary_role').notNull(),
+    battingStyle: varchar('batting_style', { length: 80 }).notNull(),
+    bowlingStyle: varchar('bowling_style', { length: 80 }),
+    basePrice: numeric('base_price', { precision: 6, scale: 2 }).notNull(),
+    previousFranchise: varchar('previous_franchise', { length: 80 }),
+    profileImageUrl: varchar('profile_image_url', { length: 500 }),
+    stats: jsonb('stats').$type<VerifiedPlayerStats | null>(),
+    isAvailable: boolean('is_available').default(true).notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex('players_normalized_name_unique_idx').on(table.normalizedName),
+    index('players_primary_role_idx').on(table.primaryRole),
+    index('players_nationality_idx').on(table.nationality),
+    index('players_is_available_idx').on(table.isAvailable),
+    index('players_base_price_idx').on(table.basePrice),
+    check('players_base_price_positive_check', sql`${table.basePrice} > 0`),
+    check(
+      'players_age_range_check',
+      sql`${table.age} IS NULL OR (${table.age} >= 14 AND ${table.age} <= 55)`
+    ),
+  ]
+);
+
+export const auctionSessions = pgTable(
+  'auction_sessions',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    roomId: uuid('room_id')
+      .notNull()
+      .references(() => rooms.id, { onDelete: 'cascade' }),
+    status: auctionSessionStatusEnum('status')
+      .default('initializing')
+      .notNull(),
+    currentLotSequence: integer('current_lot_sequence').default(1).notNull(),
+    totalPlayers: integer('total_players').notNull(),
+    initialPurse: integer('initial_purse').notNull(),
+    minSquadSize: integer('min_squad_size').notNull(),
+    maxSquadSize: integer('max_squad_size').notNull(),
+    auctionTimerDuration: integer('auction_timer_duration').notNull(),
+    bidIncrement: numeric('bid_increment', { precision: 6, scale: 2 }).notNull(),
+    startedByParticipantId: uuid('started_by_participant_id').references(
+      () => participants.id,
+      { onDelete: 'set null' }
+    ),
+    startedAt: timestamp('started_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex('auction_sessions_room_id_unique_idx').on(table.roomId),
+    index('auction_sessions_status_idx').on(table.status),
+    check(
+      'auction_sessions_total_players_check',
+      sql`${table.totalPlayers} > 0`
+    ),
+    check(
+      'auction_sessions_lot_seq_check',
+      sql`${table.currentLotSequence} >= 1`
+    ),
+  ]
+);
+
+export const auctionPlayers = pgTable(
+  'auction_players',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    auctionSessionId: uuid('auction_session_id')
+      .notNull()
+      .references(() => auctionSessions.id, { onDelete: 'cascade' }),
+    playerId: uuid('player_id')
+      .notNull()
+      .references(() => players.id, { onDelete: 'restrict' }),
+    sequenceNumber: integer('sequence_number').notNull(),
+    basePrice: numeric('base_price', { precision: 6, scale: 2 }).notNull(),
+    status: auctionPlayerStatusEnum('status').default('upcoming').notNull(),
+    finalSellingPrice: numeric('final_selling_price', {
+      precision: 6,
+      scale: 2,
+    }),
+    winningFranchiseId: varchar('winning_franchise_id', { length: 32 }),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex('auction_players_session_player_unique_idx').on(
+      table.auctionSessionId,
+      table.playerId
+    ),
+    uniqueIndex('auction_players_session_seq_unique_idx').on(
+      table.auctionSessionId,
+      table.sequenceNumber
+    ),
+    index('auction_players_session_status_idx').on(
+      table.auctionSessionId,
+      table.status
+    ),
+    check(
+      'auction_players_seq_positive_check',
+      sql`${table.sequenceNumber} >= 1`
+    ),
+    check(
+      'auction_players_base_price_positive_check',
+      sql`${table.basePrice} > 0`
+    ),
+    check(
+      'auction_players_selling_price_check',
+      sql`${table.finalSellingPrice} IS NULL OR ${table.finalSellingPrice} >= ${table.basePrice}`
+    ),
+  ]
+);
+
+export const auctionFranchiseStates = pgTable(
+  'auction_franchise_states',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    auctionSessionId: uuid('auction_session_id')
+      .notNull()
+      .references(() => auctionSessions.id, { onDelete: 'cascade' }),
+    franchiseId: varchar('franchise_id', { length: 32 }).notNull(),
+    participantId: uuid('participant_id')
+      .notNull()
+      .references(() => participants.id, { onDelete: 'cascade' }),
+    initialPurse: numeric('initial_purse', { precision: 8, scale: 2 }).notNull(),
+    remainingPurse: numeric('remaining_purse', {
+      precision: 8,
+      scale: 2,
+    }).notNull(),
+    playersPurchased: integer('players_purchased').default(0).notNull(),
+    remainingSquadSlots: integer('remaining_squad_slots').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    uniqueIndex('auction_franchise_states_session_franchise_unique_idx').on(
+      table.auctionSessionId,
+      table.franchiseId
+    ),
+    uniqueIndex('auction_franchise_states_session_participant_unique_idx').on(
+      table.auctionSessionId,
+      table.participantId
+    ),
+    index('auction_franchise_states_session_idx').on(table.auctionSessionId),
+    check(
+      'auction_franchise_purse_check',
+      sql`${table.initialPurse} > 0 AND ${table.remainingPurse} >= 0 AND ${table.remainingPurse} <= ${table.initialPurse}`
+    ),
+    check(
+      'auction_franchise_slots_check',
+      sql`${table.playersPurchased} >= 0 AND ${table.remainingSquadSlots} >= 0`
+    ),
+  ]
+);
+
+export const roomsRelations = relations(rooms, ({ many, one }) => ({
   participants: many(participants),
+  auctionSession: one(auctionSessions, {
+    fields: [rooms.id],
+    references: [auctionSessions.roomId],
+  }),
 }));
 
 export const participantsRelations = relations(participants, ({ one }) => ({
@@ -111,8 +336,73 @@ export const participantsRelations = relations(participants, ({ one }) => ({
   }),
 }));
 
+export const playersRelations = relations(players, ({ many }) => ({
+  auctionEntries: many(auctionPlayers),
+}));
+
+export const auctionSessionsRelations = relations(
+  auctionSessions,
+  ({ one, many }) => ({
+    room: one(rooms, {
+      fields: [auctionSessions.roomId],
+      references: [rooms.id],
+    }),
+    startedByParticipant: one(participants, {
+      fields: [auctionSessions.startedByParticipantId],
+      references: [participants.id],
+    }),
+    auctionPlayers: many(auctionPlayers),
+    franchiseStates: many(auctionFranchiseStates),
+  })
+);
+
+export const auctionPlayersRelations = relations(auctionPlayers, ({ one }) => ({
+  auctionSession: one(auctionSessions, {
+    fields: [auctionPlayers.auctionSessionId],
+    references: [auctionSessions.id],
+  }),
+  player: one(players, {
+    fields: [auctionPlayers.playerId],
+    references: [players.id],
+  }),
+}));
+
+export const auctionFranchiseStatesRelations = relations(
+  auctionFranchiseStates,
+  ({ one }) => ({
+    auctionSession: one(auctionSessions, {
+      fields: [auctionFranchiseStates.auctionSessionId],
+      references: [auctionSessions.id],
+    }),
+    participant: one(participants, {
+      fields: [auctionFranchiseStates.participantId],
+      references: [participants.id],
+    }),
+  })
+);
+
 export type RoomRow = typeof rooms.$inferSelect;
 export type NewRoomRow = typeof rooms.$inferInsert;
 export type ParticipantRow = typeof participants.$inferSelect;
 export type NewParticipantRow = typeof participants.$inferInsert;
+export type PlayerRow = typeof players.$inferSelect;
+export type NewPlayerRow = typeof players.$inferInsert;
+export type AuctionSessionRow = typeof auctionSessions.$inferSelect;
+export type NewAuctionSessionRow = typeof auctionSessions.$inferInsert;
+export type AuctionPlayerRow = typeof auctionPlayers.$inferSelect;
+export type NewAuctionPlayerRow = typeof auctionPlayers.$inferInsert;
+export type AuctionFranchiseStateRow = typeof auctionFranchiseStates.$inferSelect;
+export type NewAuctionFranchiseStateRow = typeof auctionFranchiseStates.$inferInsert;
+
 export type RoomStatus = 'waiting' | 'starting' | 'completed';
+export type PlayerCategoryRole =
+  | 'Batter'
+  | 'Bowler'
+  | 'All-rounder'
+  | 'Wicketkeeper';
+export type AuctionSessionStatus =
+  | 'initializing'
+  | 'active'
+  | 'paused'
+  | 'completed';
+export type AuctionPlayerStatus = 'upcoming' | 'active' | 'sold' | 'unsold';

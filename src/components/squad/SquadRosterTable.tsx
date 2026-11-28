@@ -22,7 +22,7 @@ export function SquadRosterTable({ players }: SquadRosterTableProps) {
       const matchesSearch =
         p.name.toLowerCase().includes(search.toLowerCase()) ||
         p.nationality.toLowerCase().includes(search.toLowerCase()) ||
-        p.subRole.toLowerCase().includes(search.toLowerCase());
+        (p.subRole ?? '').toLowerCase().includes(search.toLowerCase());
       const matchesRole = selectedRole === 'ALL' || p.role === selectedRole;
       const matchesOverseas = !onlyOverseas || p.isOverseas;
       return matchesSearch && matchesRole && matchesOverseas;
@@ -150,21 +150,23 @@ export function SquadRosterTable({ players }: SquadRosterTableProps) {
                     </td>
 
                     <td className="py-3 px-4 text-center font-mono text-slate-300">
-                      {p.stats.matches}
+                      {p.stats?.matches ?? '—'}
                     </td>
 
                     <td className="py-3 px-4 text-center font-mono">
-                      {p.role === 'Batter' || p.role === 'Wicketkeeper' ? (
+                      {!p.stats ? (
+                        <span className="text-slate-500">—</span>
+                      ) : p.role === 'Batter' || p.role === 'Wicketkeeper' ? (
                         <span className="text-[#CCFF00] font-bold">
-                          {p.stats.runs} runs @ {p.stats.strikeRate} SR
+                          {p.stats.runs ?? 0} runs @ {p.stats.strikeRate ?? 0} SR
                         </span>
                       ) : p.role === 'Bowler' ? (
                         <span className="text-sky-400 font-bold">
-                          {p.stats.wickets} wkts @ {p.stats.economy} ER
+                          {p.stats.wickets ?? 0} wkts @ {p.stats.economy ?? 0} ER
                         </span>
                       ) : (
                         <span className="text-amber-400 font-bold">
-                          {p.stats.runs} R / {p.stats.wickets} W
+                          {p.stats.runs ?? 0} R / {p.stats.wickets ?? 0} W
                         </span>
                       )}
                     </td>

@@ -1,4 +1,5 @@
 import type { PublicRoomSnapshot } from '@/lib/services/room-service';
+import type { PublicAuctionSessionSnapshot } from '@/lib/services/auction-service';
 import type {
   CreateRoomInput,
   JoinRoomInput,
@@ -10,6 +11,12 @@ export interface RoomApiResponse {
   currentParticipantId: string | null;
   socketToken: string | null;
   rejoined?: boolean;
+  eligiblePlayerCount?: number;
+}
+
+export interface AuctionSessionApiResponse {
+  initialized: boolean;
+  session: PublicAuctionSessionSnapshot | null;
 }
 
 export class RoomApiError extends Error {
@@ -143,5 +150,14 @@ export function startAuctionApi(code: string): Promise<{
   return requestJson(
     `/api/rooms/${encodeURIComponent(code.toUpperCase())}/start`,
     { method: 'POST', body: '{}' }
+  );
+}
+
+export function fetchAuctionSessionApi(
+  code: string
+): Promise<AuctionSessionApiResponse> {
+  return requestJson<AuctionSessionApiResponse>(
+    `/api/rooms/${encodeURIComponent(code.toUpperCase())}/auction`,
+    { method: 'GET', cache: 'no-store' }
   );
 }

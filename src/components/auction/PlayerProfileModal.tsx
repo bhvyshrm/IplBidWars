@@ -55,46 +55,46 @@ export function PlayerProfileModal({
   if (!isOpen || !player) return null;
 
   const status = lotStatus || player.status;
-  const stats = player.stats;
+  const stats = player.stats ?? null;
 
   const battingItems = [
-    stats.runs !== undefined
+    stats?.runs !== undefined
       ? { label: 'Runs', value: String(stats.runs) }
       : null,
-    stats.strikeRate !== undefined
+    stats?.strikeRate !== undefined
       ? { label: 'Strike Rate', value: String(stats.strikeRate) }
       : null,
-    stats.average !== undefined
+    stats?.average !== undefined
       ? { label: 'Batting Avg', value: String(stats.average) }
       : null,
-    stats.hundreds !== undefined
+    stats?.hundreds !== undefined
       ? { label: '100s', value: String(stats.hundreds) }
       : null,
-    stats.fifties !== undefined
+    stats?.fifties !== undefined
       ? { label: '50s', value: String(stats.fifties) }
       : null,
   ].filter(Boolean) as { label: string; value: string }[];
 
   const bowlingItems = [
-    stats.wickets !== undefined
+    stats?.wickets !== undefined
       ? { label: 'Wickets', value: String(stats.wickets) }
       : null,
-    stats.economy !== undefined
+    stats?.economy !== undefined
       ? { label: 'Economy', value: String(stats.economy) }
       : null,
-    stats.bestFigures !== undefined
+    stats?.bestFigures !== undefined
       ? { label: 'Best Figures', value: stats.bestFigures }
       : null,
-    stats.average !== undefined && stats.wickets !== undefined && stats.runs === undefined
+    stats?.average !== undefined && stats?.wickets !== undefined && stats?.runs === undefined
       ? { label: 'Bowling Avg', value: String(stats.average) }
       : null,
   ].filter(Boolean) as { label: string; value: string }[];
 
   const fieldingItems = [
-    stats.catches !== undefined
+    stats?.catches !== undefined
       ? { label: 'Catches', value: String(stats.catches) }
       : null,
-    stats.stumpings !== undefined
+    stats?.stumpings !== undefined
       ? { label: 'Stumpings', value: String(stats.stumpings) }
       : null,
   ].filter(Boolean) as { label: string; value: string }[];
@@ -299,7 +299,7 @@ export function PlayerProfileModal({
                 Career Summary & Verified Stats
               </h3>
               <span className="font-numbers text-xs text-white/70">
-                {stats.matches} Matches
+                {stats?.matches !== undefined ? `${stats.matches} Matches` : 'Stats Pending'}
               </span>
             </div>
 

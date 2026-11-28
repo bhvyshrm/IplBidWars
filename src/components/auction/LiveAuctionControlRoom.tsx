@@ -36,7 +36,15 @@ import { AudioControlPill } from '@/components/audio/AudioControlPill';
 import { useAudio } from '@/context/AudioContext';
 import { FRANCHISE_CATALOG } from '@/lib/franchises';
 import { AUCTION_PLAYER_CATALOG } from '@/lib/realtime/auction-engine';
-import { fetchRoomApi, fetchSocketTokenApi } from '@/lib/api/rooms-client';
+import {
+  mapSessionPlayerToUiPlayer,
+  mapSessionToAuctionStateSnapshot,
+} from '@/lib/auction-mappers';
+import {
+  fetchAuctionSessionApi,
+  fetchRoomApi,
+  fetchSocketTokenApi,
+} from '@/lib/api/rooms-client';
 import { useRoomSocket } from '@/lib/realtime/use-room-socket';
 import type { PublicRoomSnapshot } from '@/lib/services/room-service';
 import type {
@@ -137,6 +145,10 @@ export function LiveAuctionControlRoom({
 
   // Authoritative / Demo Auction State
   const [demoUserFranchiseId, setDemoUserFranchiseId] = useState<string>('blr-titans');
+  const [sessionPlayers, setSessionPlayers] = useState<Player[]>(() =>
+    isDemo ? AUCTION_PLAYER_CATALOG : []
+  );
+  const [sessionInitialized, setSessionInitialized] = useState<boolean>(isDemo);
   const [auction, setAuction] = useState<AuctionStateSnapshot | null>(() =>
     isDemo ? buildInitialDemoAuction(normalizedCode, 'blr-titans') : null
   );
@@ -203,6 +215,22 @@ export function LiveAuctionControlRoom({
         setRoom(data.room);
         setCurrentParticipantId(data.currentParticipantId);
         setSocketToken(data.socketToken);
+
+        if (data.room.status !== 'waiting') {
+          const auctionRes = await fetchAuctionSessionApi(normalizedCode);
+          if (cancelled) return;
+          if (auctionRes.initialized && auctionRes.session) {
+            setSessionInitialized(true);
+            setSessionPlayers(
+              auctionRes.session.players.map(mapSessionPlayerToUiPlayer)
+            );
+            setAuction((prev) =>
+              prev ?? mapSessionToAuctionStateSnapshot(auctionRes.session!)
+            );
+          } else {
+            setSessionInitialized(false);
+          }
+        }
       } catch (err) {
         if (cancelled) return;
         setRoomLoadError(
@@ -866,19 +894,21 @@ export function LiveAuctionControlRoom({
     );
   }
 
-  if (!isDemo && !auction) {
+  if (!isDemo && (!auction || !sessionInitialized || sessionPlayers.length === 0)) {
     return (
       <div className="relative min-h-screen flex items-center justify-center bg-[#071B35] text-white p-4">
         <StadiumIllustration showCrowd={true} showPitch={true} />
         <div className="relative z-10 game-card-elevated max-w-md w-full p-7 text-center border-2 border-[#35C5E8]/60">
           <RefreshCw className="w-9 h-9 text-[#35C5E8] animate-spin mx-auto mb-3" />
           <h2 className="font-display text-2xl uppercase tracking-wide mb-1">
-            SYNCING LIVE AUCTION...
+            {sessionInitialized ? 'SYNCING LIVE AUCTION...' : 'SESSION NOT INITIALIZED'}
           </h2>
           <p className="text-xs text-white/70 mb-4">
-            {connectionStatus === 'connected'
+            {!sessionInitialized
+              ? 'No initialized auction session or player pool was found for this room.'
+              : connectionStatus === 'connected'
               ? 'Loading authoritative room state...'
-              : `Socket status: ${connectionStatus}. Ensure the realtime server is running.`}
+              : `Socket status: ${connectionStatus}. Showing database session once ready.`}
           </p>
           <Link
             href={`/lobby/${normalizedCode}`}
@@ -894,9 +924,12 @@ export function LiveAuctionControlRoom({
   // TypeScript guard: auction is guaranteed non-null here
   if (!auction) return null;
 
+  const catalogPlayers = isDemo ? AUCTION_PLAYER_CATALOG : sessionPlayers;
   const activePlayer =
-    AUCTION_PLAYER_CATALOG[auction.currentPlayerIndex] ||
-    AUCTION_PLAYER_CATALOG[0];
+    catalogPlayers.find((p) => p.id === auction.currentPlayerId) ||
+    catalogPlayers[auction.currentPlayerIndex] ||
+    catalogPlayers[0];
+  if (!activePlayer) return null;
   const userFranchise = userFranchiseId
     ? auction.franchises.find((f) => f.id === userFranchiseId)
     : undefined;
@@ -1117,7 +1150,7 @@ export function LiveAuctionControlRoom({
               AUCTION COMPLETE!
             </h1>
             <p className="text-sm text-white/75 mb-6">
-              All {AUCTION_PLAYER_CATALOG.length} players have been processed. Inspect your squad using the My Team button or review the sold ledger.
+              All {catalogPlayers.length} players have been processed. Inspect your squad using the My Team button or review the sold ledger.
             </p>
             <div className="flex flex-wrap justify-center gap-3">
               {userFranchise && (
@@ -1145,7 +1178,7 @@ export function LiveAuctionControlRoom({
               <GamePlayerStage
                 player={activePlayer}
                 lotNumber={auction.currentPlayerIndex + 1}
-                totalLots={AUCTION_PLAYER_CATALOG.length}
+                totalLots={catalogPlayers.length}
                 currentBid={auction.currentBid}
                 leadingFranchise={leadingFranchise}
                 auctionStatus={auction.status}
@@ -1181,7 +1214,7 @@ export function LiveAuctionControlRoom({
               <GameActivitySidebar
                 activity={auction.activity}
                 franchises={auction.franchises}
-                playersCatalog={AUCTION_PLAYER_CATALOG}
+                playersCatalog={catalogPlayers}
                 isDemo={isDemo}
               />
             </div>
@@ -1203,7 +1236,7 @@ export function LiveAuctionControlRoom({
               <GameActivitySidebar
                 activity={auction.activity}
                 franchises={auction.franchises}
-                playersCatalog={AUCTION_PLAYER_CATALOG}
+                playersCatalog={catalogPlayers}
                 isDemo={isDemo}
               />
             </div>
@@ -1213,7 +1246,7 @@ export function LiveAuctionControlRoom({
 
       {/* 4. Area E: Upcoming Players Strip */}
       <GameBottomQueue
-        playersCatalog={AUCTION_PLAYER_CATALOG}
+        playersCatalog={catalogPlayers}
         playerStates={auction.players}
         activePlayerId={activePlayer.id}
         onInspectPlayer={(p) => setProfilePlayer(p)}
@@ -1260,7 +1293,7 @@ export function LiveAuctionControlRoom({
         onClose={() => setInspectedFranchiseId(null)}
         franchise={inspectedFranchise}
         isOwnFranchise={inspectedFranchise?.id === userFranchiseId}
-        playersCatalog={AUCTION_PLAYER_CATALOG}
+        playersCatalog={catalogPlayers}
         onInspectPlayer={(p) => setProfilePlayer(p)}
       />
 

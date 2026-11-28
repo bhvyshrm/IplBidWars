@@ -3,6 +3,7 @@ import {
   authenticateRoomParticipant,
   startAuction,
 } from '@/lib/services/room-service';
+import { getAuctionSessionByRoomId } from '@/lib/services/auction-service';
 import { emitInternalRoomEvent } from '@/lib/realtime/internal-emit';
 import {
   getSessionTokenFromRequest,
@@ -22,6 +23,7 @@ export async function POST(
     );
 
     const updatedRoom = await startAuction(room.id, participant.id);
+    const auctionSession = await getAuctionSessionByRoomId(room.id);
 
     await emitInternalRoomEvent(room.id, 'room:starting', {
       roomCode: updatedRoom.code,
@@ -31,6 +33,7 @@ export async function POST(
 
     return NextResponse.json({
       room: updatedRoom,
+      auctionSession,
       redirectUrl: `/auction/${updatedRoom.code}`,
     });
   } catch (err) {

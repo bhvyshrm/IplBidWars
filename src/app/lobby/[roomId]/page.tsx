@@ -61,6 +61,7 @@ function WaitingLobbyContent() {
   const [room, setRoom] = useState<PublicRoomSnapshot | null>(null);
   const [currentParticipantId, setCurrentParticipantId] = useState<string | null>(null);
   const [socketToken, setSocketToken] = useState<string | null>(null);
+  const [eligiblePlayerCount, setEligiblePlayerCount] = useState<number | null>(null);
 
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -105,6 +106,9 @@ function WaitingLobbyContent() {
       setRoom(data.room);
       setCurrentParticipantId(data.currentParticipantId);
       setSocketToken(data.socketToken);
+      if (typeof data.eligiblePlayerCount === 'number') {
+        setEligiblePlayerCount(data.eligiblePlayerCount);
+      }
 
       if (data.room.status === 'starting' && data.currentParticipantId) {
         saveAuctionLaunchContext(data.room, data.currentParticipantId);
@@ -379,16 +383,22 @@ function WaitingLobbyContent() {
     new Set(room.participants.map((p) => p.selectedFranchise).filter(Boolean))
       .size === totalCount;
   const allReady = totalCount > 0 && readyCount === totalCount;
+  const hasEligiblePlayers =
+    eligiblePlayerCount === null || eligiblePlayerCount > 0;
   const canStartAuction =
     isHost &&
     room.status === 'waiting' &&
     totalCount >= 2 &&
     allHaveFranchise &&
     uniqueFranchises &&
-    allReady;
+    allReady &&
+    hasEligiblePlayers;
 
   let startDisabledReason: string | null = null;
-  if (totalCount < 2) {
+  if (eligiblePlayerCount === 0) {
+    startDisabledReason =
+      'Cannot start: no eligible players are available in the player pool.';
+  } else if (totalCount < 2) {
     startDisabledReason = 'Requires at least 2 managers in the lobby';
   } else if (!allHaveFranchise) {
     startDisabledReason = 'Every manager must select a franchise first';
@@ -584,6 +594,13 @@ function WaitingLobbyContent() {
       const ack = await emitStartAuction();
       if (ack) {
         if (!ack.ok) {
+          if (ack.code === 'ROOM_ALREADY_STARTED') {
+            const latest = await fetchRoomApi(room.code);
+            if (latest.room.status === 'starting') {
+              handleRoomStarting(`/auction/${latest.room.code}`, latest.room);
+              return;
+            }
+          }
           playSound('error');
           setActionError(ack.error);
           setIsStartingAuction(false);
@@ -595,6 +612,18 @@ function WaitingLobbyContent() {
         handleRoomStarting(res.redirectUrl, res.room);
       }
     } catch (err) {
+      const errCode = (err as { code?: string })?.code;
+      if (errCode === 'ROOM_ALREADY_STARTED') {
+        try {
+          const latest = await fetchRoomApi(room.code);
+          if (latest.room.status === 'starting') {
+            handleRoomStarting(`/auction/${latest.room.code}`, latest.room);
+            return;
+          }
+        } catch {
+          // fall through to show error
+        }
+      }
       playSound('error');
       setActionError(
         err instanceof Error ? err.message : 'Failed to start auction.'

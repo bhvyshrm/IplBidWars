@@ -14,6 +14,7 @@ import {
   updateRoomSettings,
   verifyParticipantMembershipById,
 } from '@/lib/services/room-service';
+import { getAuctionSessionByRoomId } from '@/lib/services/auction-service';
 import {
   selectFranchiseSchema,
   toggleReadySchema,
@@ -218,8 +219,10 @@ export function createRoomSocketServer(
         io.to(channel).emit(event, payload as never);
 
         if (event === 'room:starting' && payload.room) {
+          const session = await getAuctionSessionByRoomId(roomId);
           const auction = auctionEngine.ensureRoomAuction(
-            payload.room as PublicRoomSnapshot
+            payload.room as PublicRoomSnapshot,
+            session
           );
           io.to(channel).emit('auction:state', { auction });
         } else if (
@@ -358,7 +361,8 @@ export function createRoomSocketServer(
         });
 
         if (updatedRoom.status === 'starting') {
-          const auction = auctionEngine.ensureRoomAuction(updatedRoom);
+          const session = await getAuctionSessionByRoomId(roomId);
+          const auction = auctionEngine.ensureRoomAuction(updatedRoom, session);
           if (wasOffline) {
             const p = updatedRoom.participants.find(
               (item) => item.id === participantId
@@ -454,7 +458,8 @@ export function createRoomSocketServer(
       await runAction(socket, ack, async () => {
         const room = await startAuction(roomId, participantId);
         const redirectUrl = `/auction/${room.code}`;
-        const auction = auctionEngine.ensureRoomAuction(room);
+        const session = await getAuctionSessionByRoomId(room.id);
+        const auction = auctionEngine.ensureRoomAuction(room, session);
         io.to(channel).emit('room:starting', {
           roomCode: room.code,
           redirectUrl,
@@ -476,7 +481,8 @@ export function createRoomSocketServer(
             error: 'Auction has not started yet.',
           };
         }
-        const auction = auctionEngine.ensureRoomAuction(room);
+        const session = await getAuctionSessionByRoomId(room.id);
+        const auction = auctionEngine.ensureRoomAuction(room, session);
         socket.emit('auction:state', { auction });
         return { ok: true, auction };
       });

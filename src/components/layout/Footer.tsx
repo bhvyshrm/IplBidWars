@@ -44,6 +44,9 @@ export function Footer() {
             <Link href="/auction/demo" className="text-[#FF9F43] hover:text-[#C7F36B] transition-colors">
               Demo Auction
             </Link>
+            <Link href="/admin/players" className="hover:text-[#C7F36B] transition-colors">
+              Player Pool
+            </Link>
           </nav>
         </div>
 

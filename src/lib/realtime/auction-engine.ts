@@ -1,7 +1,12 @@
 import { MOCK_PLAYERS } from '@/lib/mock-data';
 import { getFranchiseById } from '@/lib/franchises';
+import {
+  mapSessionPlayerToUiPlayer,
+  mapSessionToAuctionStateSnapshot,
+} from '@/lib/auction-mappers';
 import type { Player } from '@/lib/types';
 import type { PublicRoomSnapshot } from '@/lib/services/room-service';
+import type { PublicAuctionSessionSnapshot } from '@/lib/services/auction-service';
 import type {
   AuctionActivityItem,
   AuctionActivityType,
@@ -12,7 +17,8 @@ import type {
 } from '@/lib/realtime/auction-types';
 
 /**
- * Clean canonical player catalog without pre-baked simulated bids.
+ * Clean canonical demo player catalog without pre-baked simulated bids.
+ * Used only in Demo Mode (/auction/demo) or when no DB session snapshot is supplied.
  */
 export const AUCTION_PLAYER_CATALOG: Player[] = MOCK_PLAYERS.map((player) => ({
   ...player,
@@ -21,10 +27,6 @@ export const AUCTION_PLAYER_CATALOG: Player[] = MOCK_PLAYERS.map((player) => ({
   soldToFranchiseId: undefined,
   status: 'UPCOMING',
 }));
-
-const PLAYER_BY_ID = new Map<string, Player>(
-  AUCTION_PLAYER_CATALOG.map((p) => [p.id, p])
-);
 
 function formatTimeNow(): string {
   const now = new Date();
@@ -61,6 +63,8 @@ export type AuctionActionResult = AuctionActionSuccess | AuctionActionError;
 interface InternalRoomAuction {
   room: PublicRoomSnapshot;
   state: AuctionStateSnapshot;
+  catalog: Player[];
+  catalogById: Map<string, Player>;
   interval: ReturnType<typeof setInterval> | null;
 }
 
@@ -160,17 +164,30 @@ export class AuctionEngineManager {
     return this.rooms.get(roomId)?.state ?? null;
   }
 
-  public ensureRoomAuction(room: PublicRoomSnapshot): AuctionStateSnapshot {
+  public ensureRoomAuction(
+    room: PublicRoomSnapshot,
+    session?: PublicAuctionSessionSnapshot | null
+  ): AuctionStateSnapshot {
     const existing = this.rooms.get(room.id);
     if (existing) {
       this.syncRoomMetadata(room);
       return existing.state;
     }
 
-    const state = createInitialAuctionState(room);
+    const catalog =
+      session && session.players.length > 0
+        ? session.players.map(mapSessionPlayerToUiPlayer)
+        : AUCTION_PLAYER_CATALOG;
+    const catalogById = new Map<string, Player>(catalog.map((p) => [p.id, p]));
+    const state = session
+      ? mapSessionToAuctionStateSnapshot(session)
+      : createInitialAuctionState(room);
+
     const entry: InternalRoomAuction = {
       room,
       state,
+      catalog,
+      catalogById,
       interval: null,
     };
     this.rooms.set(room.id, entry);
@@ -336,7 +353,7 @@ export class AuctionEngineManager {
       };
     }
 
-    const player = PLAYER_BY_ID.get(state.currentPlayerId);
+    const player = entry.catalogById.get(state.currentPlayerId);
     if (!player) {
       return {
         ok: false,
@@ -460,7 +477,7 @@ export class AuctionEngineManager {
       };
     }
 
-    const player = PLAYER_BY_ID.get(state.currentPlayerId);
+    const player = entry.catalogById.get(state.currentPlayerId);
     state.passedFranchiseIds.push(franchise.id);
 
     this.pushActivity(state, {
@@ -539,7 +556,7 @@ export class AuctionEngineManager {
     }
 
     const nextPlayerState = state.players[nextIdx];
-    const nextCatalogPlayer = PLAYER_BY_ID.get(nextPlayerState.id)!;
+    const nextCatalogPlayer = entry.catalogById.get(nextPlayerState.id)!;
 
     nextPlayerState.status = 'IN_AUCTION';
     state.status = 'ACTIVE';
@@ -600,7 +617,7 @@ export class AuctionEngineManager {
     }
 
     const playerState = state.players[state.currentPlayerIndex];
-    const catalogPlayer = PLAYER_BY_ID.get(state.currentPlayerId)!;
+    const catalogPlayer = entry.catalogById.get(state.currentPlayerId)!;
 
     playerState.status = 'IN_AUCTION';
     state.status = 'ACTIVE';
@@ -728,7 +745,7 @@ export class AuctionEngineManager {
   private resolveCurrentLot(entry: InternalRoomAuction): void {
     const { state } = entry;
     const playerState = state.players[state.currentPlayerIndex];
-    const catalogPlayer = PLAYER_BY_ID.get(state.currentPlayerId)!;
+    const catalogPlayer = entry.catalogById.get(state.currentPlayerId)!;
 
     state.remainingSeconds = 0;
 

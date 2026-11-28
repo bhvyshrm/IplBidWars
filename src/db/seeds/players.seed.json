@@ -1,0 +1,386 @@
+[
+  {
+    "fullName": "Virat Kohli",
+    "nationality": "India",
+    "primaryRole": "Batter",
+    "battingStyle": "Right-hand bat",
+    "bowlingStyle": "Right-arm medium",
+    "basePrice": 2.0
+  },
+  {
+    "fullName": "Rohit Sharma",
+    "nationality": "India",
+    "primaryRole": "Batter",
+    "battingStyle": "Right-hand bat",
+    "bowlingStyle": "Right-arm off-break",
+    "basePrice": 2.0
+  },
+  {
+    "fullName": "Jasprit Bumrah",
+    "nationality": "India",
+    "primaryRole": "Bowler",
+    "battingStyle": "Right-hand bat",
+    "bowlingStyle": "Right-arm fast",
+    "basePrice": 2.0
+  },
+  {
+    "fullName": "Rishabh Pant",
+    "nationality": "India",
+    "primaryRole": "Wicketkeeper",
+    "battingStyle": "Left-hand bat",
+    "bowlingStyle": null,
+    "basePrice": 2.0
+  },
+  {
+    "fullName": "Hardik Pandya",
+    "nationality": "India",
+    "primaryRole": "All-rounder",
+    "battingStyle": "Right-hand bat",
+    "bowlingStyle": "Right-arm fast-medium",
+    "basePrice": 2.0
+  },
+  {
+    "fullName": "Ravindra Jadeja",
+    "nationality": "India",
+    "primaryRole": "All-rounder",
+    "battingStyle": "Left-hand bat",
+    "bowlingStyle": "Slow left-arm orthodox",
+    "basePrice": 2.0
+  },
+  {
+    "fullName": "Suryakumar Yadav",
+    "nationality": "India",
+    "primaryRole": "Batter",
+    "battingStyle": "Right-hand bat",
+    "bowlingStyle": "Right-arm off-break",
+    "basePrice": 2.0
+  },
+  {
+    "fullName": "KL Rahul",
+    "nationality": "India",
+    "primaryRole": "Wicketkeeper",
+    "battingStyle": "Right-hand bat",
+    "bowlingStyle": null,
+    "basePrice": 2.0
+  },
+  {
+    "fullName": "Pat Cummins",
+    "nationality": "Australia",
+    "primaryRole": "Bowler",
+    "battingStyle": "Right-hand bat",
+    "bowlingStyle": "Right-arm fast",
+    "basePrice": 2.0
+  },
+  {
+    "fullName": "Mitchell Starc",
+    "nationality": "Australia",
+    "primaryRole": "Bowler",
+    "battingStyle": "Left-hand bat",
+    "bowlingStyle": "Left-arm fast",
+    "basePrice": 2.0
+  },
+  {
+    "fullName": "Rashid Khan",
+    "nationality": "Afghanistan",
+    "primaryRole": "Bowler",
+    "battingStyle": "Right-hand bat",
+    "bowlingStyle": "Right-arm leg-break",
+    "basePrice": 2.0
+  },
+  {
+    "fullName": "Jos Buttler",
+    "nationality": "England",
+    "primaryRole": "Wicketkeeper",
+    "battingStyle": "Right-hand bat",
+    "bowlingStyle": null,
+    "basePrice": 2.0
+  },
+  {
+    "fullName": "Heinrich Klaasen",
+    "nationality": "South Africa",
+    "primaryRole": "Wicketkeeper",
+    "battingStyle": "Right-hand bat",
+    "bowlingStyle": "Right-arm off-break",
+    "basePrice": 2.0
+  },
+  {
+    "fullName": "Nicholas Pooran",
+    "nationality": "West Indies",
+    "primaryRole": "Wicketkeeper",
+    "battingStyle": "Left-hand bat",
+    "bowlingStyle": null,
+    "basePrice": 2.0
+  },
+  {
+    "fullName": "Travis Head",
+    "nationality": "Australia",
+    "primaryRole": "Batter",
+    "battingStyle": "Left-hand bat",
+    "bowlingStyle": "Right-arm off-break",
+    "basePrice": 2.0
+  },
+  {
+    "fullName": "Shubman Gill",
+    "nationality": "India",
+    "primaryRole": "Batter",
+    "battingStyle": "Right-hand bat",
+    "bowlingStyle": "Right-arm off-break",
+    "basePrice": 1.5
+  },
+  {
+    "fullName": "Yashasvi Jaiswal",
+    "nationality": "India",
+    "primaryRole": "Batter",
+    "battingStyle": "Left-hand bat",
+    "bowlingStyle": "Right-arm leg-break",
+    "basePrice": 1.5
+  },
+  {
+    "fullName": "Sanju Samson",
+    "nationality": "India",
+    "primaryRole": "Wicketkeeper",
+    "battingStyle": "Right-hand bat",
+    "bowlingStyle": null,
+    "basePrice": 1.5
+  },
+  {
+    "fullName": "Arshdeep Singh",
+    "nationality": "India",
+    "primaryRole": "Bowler",
+    "battingStyle": "Left-hand bat",
+    "bowlingStyle": "Left-arm fast-medium",
+    "basePrice": 1.5
+  },
+  {
+    "fullName": "Mohammed Siraj",
+    "nationality": "India",
+    "primaryRole": "Bowler",
+    "battingStyle": "Right-hand bat",
+    "bowlingStyle": "Right-arm fast",
+    "basePrice": 1.5
+  },
+  {
+    "fullName": "Axar Patel",
+    "nationality": "India",
+    "primaryRole": "All-rounder",
+    "battingStyle": "Left-hand bat",
+    "bowlingStyle": "Slow left-arm orthodox",
+    "basePrice": 1.5
+  },
+  {
+    "fullName": "Kuldeep Yadav",
+    "nationality": "India",
+    "primaryRole": "Bowler",
+    "battingStyle": "Left-hand bat",
+    "bowlingStyle": "Left-arm wrist-spin",
+    "basePrice": 1.5
+  },
+  {
+    "fullName": "Andre Russell",
+    "nationality": "West Indies",
+    "primaryRole": "All-rounder",
+    "battingStyle": "Right-hand bat",
+    "bowlingStyle": "Right-arm fast",
+    "basePrice": 1.5
+  },
+  {
+    "fullName": "Sunil Narine",
+    "nationality": "West Indies",
+    "primaryRole": "All-rounder",
+    "battingStyle": "Left-hand bat",
+    "bowlingStyle": "Right-arm off-break",
+    "basePrice": 1.5
+  },
+  {
+    "fullName": "Kagiso Rabada",
+    "nationality": "South Africa",
+    "primaryRole": "Bowler",
+    "battingStyle": "Left-hand bat",
+    "bowlingStyle": "Right-arm fast",
+    "basePrice": 1.5
+  },
+  {
+    "fullName": "Trent Boult",
+    "nationality": "New Zealand",
+    "primaryRole": "Bowler",
+    "battingStyle": "Right-hand bat",
+    "bowlingStyle": "Left-arm fast-medium",
+    "basePrice": 1.5
+  },
+  {
+    "fullName": "Glenn Maxwell",
+    "nationality": "Australia",
+    "primaryRole": "All-rounder",
+    "battingStyle": "Right-hand bat",
+    "bowlingStyle": "Right-arm off-break",
+    "basePrice": 1.5
+  },
+  {
+    "fullName": "Ruturaj Gaikwad",
+    "nationality": "India",
+    "primaryRole": "Batter",
+    "battingStyle": "Right-hand bat",
+    "bowlingStyle": "Right-arm off-break",
+    "basePrice": 1.0
+  },
+  {
+    "fullName": "Shreyas Iyer",
+    "nationality": "India",
+    "primaryRole": "Batter",
+    "battingStyle": "Right-hand bat",
+    "bowlingStyle": "Right-arm off-break",
+    "basePrice": 1.0
+  },
+  {
+    "fullName": "Rinku Singh",
+    "nationality": "India",
+    "primaryRole": "Batter",
+    "battingStyle": "Left-hand bat",
+    "bowlingStyle": "Right-arm off-break",
+    "basePrice": 1.0
+  },
+  {
+    "fullName": "Ishan Kishan",
+    "nationality": "India",
+    "primaryRole": "Wicketkeeper",
+    "battingStyle": "Left-hand bat",
+    "bowlingStyle": null,
+    "basePrice": 1.0
+  },
+  {
+    "fullName": "Yuzvendra Chahal",
+    "nationality": "India",
+    "primaryRole": "Bowler",
+    "battingStyle": "Right-hand bat",
+    "bowlingStyle": "Right-arm leg-break",
+    "basePrice": 1.0
+  },
+  {
+    "fullName": "Sam Curran",
+    "nationality": "England",
+    "primaryRole": "All-rounder",
+    "battingStyle": "Left-hand bat",
+    "bowlingStyle": "Left-arm medium-fast",
+    "basePrice": 1.0
+  },
+  {
+    "fullName": "Liam Livingstone",
+    "nationality": "England",
+    "primaryRole": "All-rounder",
+    "battingStyle": "Right-hand bat",
+    "bowlingStyle": "Right-arm leg-break",
+    "basePrice": 1.0
+  },
+  {
+    "fullName": "Rachin Ravindra",
+    "nationality": "New Zealand",
+    "primaryRole": "All-rounder",
+    "battingStyle": "Left-hand bat",
+    "bowlingStyle": "Slow left-arm orthodox",
+    "basePrice": 1.0
+  },
+  {
+    "fullName": "Wanindu Hasaranga",
+    "nationality": "Sri Lanka",
+    "primaryRole": "All-rounder",
+    "battingStyle": "Right-hand bat",
+    "bowlingStyle": "Right-arm leg-break",
+    "basePrice": 1.0
+  },
+  {
+    "fullName": "Tilak Varma",
+    "nationality": "India",
+    "primaryRole": "Batter",
+    "battingStyle": "Left-hand bat",
+    "bowlingStyle": "Right-arm off-break",
+    "basePrice": 0.75
+  },
+  {
+    "fullName": "Abhishek Sharma",
+    "nationality": "India",
+    "primaryRole": "All-rounder",
+    "battingStyle": "Left-hand bat",
+    "bowlingStyle": "Slow left-arm orthodox",
+    "basePrice": 0.75
+  },
+  {
+    "fullName": "Jitesh Sharma",
+    "nationality": "India",
+    "primaryRole": "Wicketkeeper",
+    "battingStyle": "Right-hand bat",
+    "bowlingStyle": null,
+    "basePrice": 0.75
+  },
+  {
+    "fullName": "Matheesha Pathirana",
+    "nationality": "Sri Lanka",
+    "primaryRole": "Bowler",
+    "battingStyle": "Right-hand bat",
+    "bowlingStyle": "Right-arm fast",
+    "basePrice": 0.75
+  },
+  {
+    "fullName": "Noor Ahmad",
+    "nationality": "Afghanistan",
+    "primaryRole": "Bowler",
+    "battingStyle": "Right-hand bat",
+    "bowlingStyle": "Left-arm wrist-spin",
+    "basePrice": 0.75
+  },
+  {
+    "fullName": "Sai Sudharsan",
+    "nationality": "India",
+    "primaryRole": "Batter",
+    "battingStyle": "Left-hand bat",
+    "bowlingStyle": "Right-arm leg-break",
+    "basePrice": 0.5
+  },
+  {
+    "fullName": "Dhruv Jurel",
+    "nationality": "India",
+    "primaryRole": "Wicketkeeper",
+    "battingStyle": "Right-hand bat",
+    "bowlingStyle": null,
+    "basePrice": 0.5
+  },
+  {
+    "fullName": "Harshit Rana",
+    "nationality": "India",
+    "primaryRole": "Bowler",
+    "battingStyle": "Right-hand bat",
+    "bowlingStyle": "Right-arm fast-medium",
+    "basePrice": 0.5
+  },
+  {
+    "fullName": "Nitish Kumar Reddy",
+    "nationality": "India",
+    "primaryRole": "All-rounder",
+    "battingStyle": "Right-hand bat",
+    "bowlingStyle": "Right-arm medium-fast",
+    "basePrice": 0.5
+  },
+  {
+    "fullName": "Mayank Yadav",
+    "nationality": "India",
+    "primaryRole": "Bowler",
+    "battingStyle": "Right-hand bat",
+    "bowlingStyle": "Right-arm fast",
+    "basePrice": 0.3
+  },
+  {
+    "fullName": "Ashutosh Sharma",
+    "nationality": "India",
+    "primaryRole": "Batter",
+    "battingStyle": "Right-hand bat",
+    "bowlingStyle": null,
+    "basePrice": 0.3
+  },
+  {
+    "fullName": "Shashank Singh",
+    "nationality": "India",
+    "primaryRole": "All-rounder",
+    "battingStyle": "Right-hand bat",
+    "bowlingStyle": "Right-arm medium",
+    "basePrice": 0.3
+  }
+]

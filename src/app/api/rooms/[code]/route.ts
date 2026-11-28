@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getRoomByCode } from '@/lib/services/room-service';
+import { countAvailablePlayers } from '@/lib/services/player-service';
 import { signSocketToken } from '@/lib/auth/guest-session';
 import {
   getSessionTokenFromRequest,
@@ -13,7 +14,10 @@ export async function GET(
   try {
     const { code } = await context.params;
     const sessionToken = getSessionTokenFromRequest(request, code);
-    const result = await getRoomByCode(code, sessionToken);
+    const [result, eligiblePlayerCount] = await Promise.all([
+      getRoomByCode(code, sessionToken),
+      countAvailablePlayers(),
+    ]);
 
     const socketToken = result.currentParticipantId
       ? signSocketToken(result.currentParticipantId, result.room.id)
@@ -23,6 +27,7 @@ export async function GET(
       room: result.room,
       currentParticipantId: result.currentParticipantId,
       socketToken,
+      eligiblePlayerCount,
     });
   } catch (err) {
     return handleApiError(err);

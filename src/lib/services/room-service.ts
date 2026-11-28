@@ -15,6 +15,10 @@ import {
   verifySessionTokenHash,
 } from '@/lib/auth/guest-session';
 import {
+  initializeAuctionSessionInTx,
+  type InitializeAuctionOptions,
+} from '@/lib/services/auction-service';
+import {
   normalizeRoomCode,
   normalizeDisplayName,
   cleanDisplayName,
@@ -833,7 +837,8 @@ export async function leaveRoom(
 
 export async function startAuction(
   roomId: string,
-  hostParticipantId: string
+  hostParticipantId: string,
+  options?: InitializeAuctionOptions
 ): Promise<PublicRoomSnapshot> {
   const db = getDb();
 
@@ -915,6 +920,14 @@ export async function startAuction(
         400
       );
     }
+
+    await initializeAuctionSessionInTx(
+      tx,
+      room,
+      roomParticipants,
+      actor.id,
+      options
+    );
 
     await tx
       .update(rooms)
