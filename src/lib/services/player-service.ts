@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, ilike, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, ilike, or, sql, type SQL } from 'drizzle-orm';
 import { getDb } from '@/db';
 import {
   players,
@@ -6,6 +6,15 @@ import {
   type PlayerRow,
   type VerifiedPlayerStats,
 } from '@/db/schema';
+import {
+  getBasePriceInr,
+  getPriceTierFromBasePrice,
+  getSetMeta,
+} from '@/lib/auction-rules';
+import {
+  generateDeterministicAvatarConfig,
+  type CartoonAvatarConfig,
+} from '@/lib/avatar-system';
 import { RoomServiceError } from '@/lib/services/room-service';
 import {
   cleanPlayerText,
@@ -18,14 +27,26 @@ import {
 
 export interface PublicPlayerRecord {
   id: string;
+  playerCode: string | null;
   fullName: string;
+  setCode: string;
+  setCategory: string;
+  playerTier: string;
   nationality: string;
   isOverseas: boolean;
   age: number | null;
   primaryRole: PlayerCategoryRole;
   battingStyle: string;
   bowlingStyle: string | null;
+  cappedStatus: string;
+  isCapped: boolean;
   basePrice: number;
+  basePriceInr: number;
+  priceTier: string;
+  pricingReason: string;
+  auctionStatus: string;
+  avatarId: string;
+  avatarConfig: CartoonAvatarConfig | null;
   previousFranchise: string | null;
   profileImageUrl: string | null;
   stats: VerifiedPlayerStats | null;
@@ -35,16 +56,39 @@ export interface PublicPlayerRecord {
 }
 
 export function serializePlayerRecord(row: PlayerRow): PublicPlayerRecord {
+  const avatarConfig =
+    row.avatarConfig ??
+    generateDeterministicAvatarConfig({
+      playerCode: row.playerCode,
+      fullName: row.fullName,
+      primaryRole: row.primaryRole,
+      playerTier: row.playerTier,
+      isOverseas: row.isOverseas,
+      cappedStatus: row.cappedStatus,
+    });
+
   return {
     id: row.id,
+    playerCode: row.playerCode ?? null,
     fullName: row.fullName,
+    setCode: row.setCode,
+    setCategory: row.setCategory,
+    playerTier: row.playerTier,
     nationality: row.nationality,
     isOverseas: row.isOverseas,
     age: row.age ?? null,
     primaryRole: row.primaryRole,
     battingStyle: row.battingStyle,
     bowlingStyle: row.bowlingStyle ?? null,
+    cappedStatus: row.cappedStatus,
+    isCapped: row.isCapped,
     basePrice: Number(row.basePrice),
+    basePriceInr: row.basePriceInr,
+    priceTier: row.priceTier,
+    pricingReason: row.pricingReason,
+    auctionStatus: row.auctionStatus,
+    avatarId: row.avatarId || avatarConfig.avatarId,
+    avatarConfig,
     previousFranchise: row.previousFranchise ?? null,
     profileImageUrl: row.profileImageUrl ?? null,
     stats: row.stats ?? null,
@@ -60,6 +104,17 @@ function isPgUniqueViolation(err: unknown): boolean {
   return record.code === '23505' || record.cause?.code === '23505';
 }
 
+function inferDefaultSetCode(
+  isOverseas: boolean,
+  role: PlayerCategoryRole
+): string {
+  if (role === 'Wicketkeeper') return isOverseas ? 'H' : 'G';
+  if (role === 'Spinner') return isOverseas ? 'J' : 'I';
+  if (role === 'Bowler') return isOverseas ? 'D' : 'C';
+  if (role === 'All-rounder') return isOverseas ? 'F' : 'E';
+  return isOverseas ? 'B' : 'A';
+}
+
 export async function createPlayer(
   input: CreatePlayerInput
 ): Promise<PublicPlayerRecord> {
@@ -67,6 +122,7 @@ export async function createPlayer(
   const fullName = cleanPlayerText(input.fullName);
   const normalizedName = normalizePlayerName(fullName);
   const nationality = cleanPlayerText(input.nationality);
+  const isOverseas = isOverseasNationality(nationality);
 
   const [existing] = await db
     .select({ id: players.id })
@@ -81,19 +137,50 @@ export async function createPlayer(
     );
   }
 
+  const setCode = input.setCode ?? inferDefaultSetCode(isOverseas, input.primaryRole);
+  const setMeta = getSetMeta(setCode);
+  const playerTier =
+    input.playerTier ??
+    (setMeta && setMeta.playerTier !== 'Dynamic'
+      ? setMeta.playerTier
+      : isOverseas
+      ? 'Overseas'
+      : 'Indian');
+  const cappedStatus = input.cappedStatus ?? 'Capped';
+  const avatarConfig = generateDeterministicAvatarConfig({
+    playerCode: input.playerCode ?? null,
+    fullName,
+    primaryRole: input.primaryRole,
+    playerTier,
+    isOverseas,
+    cappedStatus,
+  });
+
   try {
     const [created] = await db
       .insert(players)
       .values({
+        playerCode: input.playerCode ?? null,
         fullName,
         normalizedName,
+        setCode,
+        setCategory: input.setCategory ?? setMeta?.category ?? 'Indian Batters',
+        playerTier,
         nationality,
-        isOverseas: isOverseasNationality(nationality),
+        isOverseas,
         age: input.age ?? null,
         primaryRole: input.primaryRole,
         battingStyle: cleanPlayerText(input.battingStyle),
         bowlingStyle: input.bowlingStyle ? cleanPlayerText(input.bowlingStyle) : null,
+        cappedStatus,
+        isCapped: cappedStatus === 'Capped',
         basePrice: input.basePrice.toFixed(2),
+        basePriceInr: getBasePriceInr(input.basePrice),
+        priceTier: input.priceTier ?? getPriceTierFromBasePrice(input.basePrice),
+        pricingReason: input.pricingReason ?? '',
+        auctionStatus: 'upcoming',
+        avatarId: input.avatarId || avatarConfig.avatarId,
+        avatarConfig,
         previousFranchise: input.previousFranchise
           ? cleanPlayerText(input.previousFranchise)
           : null,
@@ -108,7 +195,7 @@ export async function createPlayer(
     if (isPgUniqueViolation(err)) {
       throw new RoomServiceError(
         'DUPLICATE_PLAYER',
-        `A player named "${fullName}" already exists in the database.`,
+        `A player named "${fullName}" or code already exists in the database.`,
         409
       );
     }
@@ -131,22 +218,21 @@ export async function getPlayerById(
   return serializePlayerRecord(row);
 }
 
-export async function listPlayers(
-  filters: PlayerFilterInput = {}
-): Promise<PublicPlayerRecord[]> {
-  const db = getDb();
+function buildFilterWhere(filters: PlayerFilterInput): SQL | undefined {
   const conditions: SQL[] = [];
 
   if (filters.search && filters.search.trim().length > 0) {
     const pattern = `%${cleanPlayerText(filters.search)}%`;
-    conditions.push(ilike(players.fullName, pattern));
+    conditions.push(
+      or(ilike(players.fullName, pattern), ilike(players.playerCode, pattern))!
+    );
   }
 
   if (filters.nationality && filters.nationality.trim().length > 0) {
     const nat = cleanPlayerText(filters.nationality);
     if (nat.toLowerCase() === 'overseas') {
       conditions.push(eq(players.isOverseas, true));
-    } else if (nat.toLowerCase() === 'indian') {
+    } else if (nat.toLowerCase() === 'indian' || nat.toLowerCase() === 'india') {
       conditions.push(eq(players.isOverseas, false));
     } else {
       conditions.push(ilike(players.nationality, nat));
@@ -157,19 +243,59 @@ export async function listPlayers(
     conditions.push(eq(players.primaryRole, filters.role));
   }
 
+  if (filters.setCode && filters.setCode.trim().length > 0) {
+    conditions.push(eq(players.setCode, filters.setCode.trim().toUpperCase()));
+  }
+
+  if (filters.cappedStatus) {
+    conditions.push(eq(players.cappedStatus, filters.cappedStatus));
+  }
+
+  if (filters.priceTier) {
+    conditions.push(eq(players.priceTier, filters.priceTier));
+  }
+
   if (filters.availableOnly) {
     conditions.push(eq(players.isAvailable, true));
   }
 
-  const whereClause = conditions.length > 0 ? and(...conditions) : undefined;
+  return conditions.length > 0 ? and(...conditions) : undefined;
+}
 
-  const rows = await db
+export async function listPlayers(
+  filters: PlayerFilterInput = {}
+): Promise<PublicPlayerRecord[]> {
+  const db = getDb();
+  const whereClause = buildFilterWhere(filters);
+
+  const baseQuery = db
     .select()
     .from(players)
     .where(whereClause)
-    .orderBy(desc(players.basePrice), asc(players.fullName));
+    .orderBy(asc(players.setCode), desc(players.basePrice), asc(players.playerCode), asc(players.fullName));
 
+  if (filters.limit !== undefined) {
+    const page = filters.page ?? 1;
+    const offset = (page - 1) * filters.limit;
+    const rows = await baseQuery.limit(filters.limit).offset(offset);
+    return rows.map(serializePlayerRecord);
+  }
+
+  const rows = await baseQuery;
   return rows.map(serializePlayerRecord);
+}
+
+export async function countFilteredPlayers(
+  filters: PlayerFilterInput = {}
+): Promise<number> {
+  const db = getDb();
+  const whereClause = buildFilterWhere(filters);
+  const [row] = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(players)
+    .where(whereClause);
+
+  return Number(row?.count ?? 0);
 }
 
 export async function countAvailablePlayers(): Promise<number> {
@@ -203,6 +329,12 @@ export async function updatePlayer(
   const nextNationality = updates.nationality
     ? cleanPlayerText(updates.nationality)
     : existing.nationality;
+  const nextIsOverseas = isOverseasNationality(nextNationality);
+  const nextBasePrice =
+    updates.basePrice !== undefined ? updates.basePrice : Number(existing.basePrice);
+  const nextRole = updates.primaryRole ?? existing.primaryRole;
+  const nextCappedStatus = updates.cappedStatus ?? existing.cappedStatus;
+  const nextTier = updates.playerTier ?? existing.playerTier;
 
   if (nextNormalizedName !== existing.normalizedName) {
     const [conflict] = await db
@@ -218,16 +350,28 @@ export async function updatePlayer(
     }
   }
 
+  const avatarConfig = generateDeterministicAvatarConfig({
+    playerCode: existing.playerCode,
+    fullName: nextFullName,
+    primaryRole: nextRole,
+    playerTier: nextTier,
+    isOverseas: nextIsOverseas,
+    cappedStatus: nextCappedStatus,
+  });
+
   try {
     const [updated] = await db
       .update(players)
       .set({
         fullName: nextFullName,
         normalizedName: nextNormalizedName,
+        setCode: updates.setCode ?? existing.setCode,
+        setCategory: updates.setCategory ?? existing.setCategory,
+        playerTier: nextTier,
         nationality: nextNationality,
-        isOverseas: isOverseasNationality(nextNationality),
+        isOverseas: nextIsOverseas,
         age: updates.age !== undefined ? updates.age : existing.age,
-        primaryRole: updates.primaryRole ?? existing.primaryRole,
+        primaryRole: nextRole,
         battingStyle: updates.battingStyle
           ? cleanPlayerText(updates.battingStyle)
           : existing.battingStyle,
@@ -235,10 +379,17 @@ export async function updatePlayer(
           updates.bowlingStyle !== undefined
             ? updates.bowlingStyle
             : existing.bowlingStyle,
-        basePrice:
-          updates.basePrice !== undefined
-            ? updates.basePrice.toFixed(2)
-            : existing.basePrice,
+        cappedStatus: nextCappedStatus,
+        isCapped: nextCappedStatus === 'Capped',
+        basePrice: nextBasePrice.toFixed(2),
+        basePriceInr: getBasePriceInr(nextBasePrice),
+        priceTier: updates.priceTier ?? getPriceTierFromBasePrice(nextBasePrice),
+        pricingReason:
+          updates.pricingReason !== undefined
+            ? updates.pricingReason
+            : existing.pricingReason,
+        avatarId: existing.avatarId || avatarConfig.avatarId,
+        avatarConfig,
         previousFranchise:
           updates.previousFranchise !== undefined
             ? updates.previousFranchise

@@ -26,6 +26,20 @@ export interface PurchasedPlayerRecord {
   price: number;
 }
 
+export interface SetOUnsoldEntry {
+  playerId: string;
+  playerCode: string;
+  playerName: string;
+  originalSet: string;
+  nationality: string;
+  primaryRole: string;
+  playerStatus: string;
+  basePrice: number;
+  basePriceInr: number;
+  auctionRemarks: string;
+  createdAt: string;
+}
+
 export interface AuctionFranchiseState {
   id: string;
   name: string;
@@ -95,6 +109,7 @@ export interface AuctionStateSnapshot {
   passedFranchiseIds: string[];
   franchises: AuctionFranchiseState[];
   players: AuctionPlayerState[];
+  setOUnSoldLog: SetOUnsoldEntry[];
   activity: AuctionActivityItem[];
   lastOutcome: AuctionOutcome | null;
   updatedAt: string;

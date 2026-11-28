@@ -17,6 +17,7 @@ import type {
   AuctionFranchiseState,
   LiveAuctionStatus,
 } from '@/lib/realtime/auction-types';
+import { getNextBidIncrement } from '@/lib/auction-rules';
 import { FranchiseBadge } from '@/components/game/FranchiseBadge';
 import { ContextualHint } from '@/components/ui/ContextualHint';
 import { formatCrores } from '@/lib/utils';
@@ -27,7 +28,6 @@ interface GameBiddingPanelProps {
   auctionStatus: LiveAuctionStatus;
   currentBid: number | null;
   nextValidBid: number;
-  bidIncrement: number;
   timerSeconds: number;
   maxTimerSeconds: number;
   hammerStage: 0 | 1 | 2 | 3;
@@ -51,7 +51,6 @@ export function GameBiddingPanel({
   auctionStatus,
   currentBid,
   nextValidBid,
-  bidIncrement,
   timerSeconds,
   maxTimerSeconds,
   hammerStage,
@@ -70,6 +69,9 @@ export function GameBiddingPanel({
 }: GameBiddingPanelProps) {
   const { playSound } = useAudio();
 
+  const activeIncrement =
+    currentBid !== null ? getNextBidIncrement(currentBid) : 0;
+
   const isLeading =
     Boolean(userFranchise) && leadingFranchise?.id === userFranchise?.id;
   const isLotActive = auctionStatus === 'ACTIVE';
@@ -81,7 +83,6 @@ export function GameBiddingPanel({
     : false;
   const canAfford = userFranchise ? userFranchise.purse >= nextValidBid : false;
 
-  // Determine exact disabled reason if user cannot bid
   let bidDisabledReason: string | null = null;
   if (!isDemo && !isConnected) {
     bidDisabledReason = 'Reconnecting to live auction server...';
@@ -134,7 +135,7 @@ export function GameBiddingPanel({
           : 'border-[#35C5E8]/45 shadow-[0_14px_40px_rgba(0,0,0,0.75)]'
       }`}
     >
-      {/* 1. Prominent Status Strip: Leading Bid | Countdown Timer | Next Bid */}
+      {/* 1. Prominent Status Strip: Highest Bid | Countdown Timer | Next Bid */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3 mb-3.5">
         {/* Current Highest Bid & Leading Franchise */}
         <div className="bg-[#071B35]/95 border border-white/15 rounded-2xl p-3 flex items-center justify-between gap-2">
@@ -178,7 +179,7 @@ export function GameBiddingPanel({
               TIMER
               <ContextualHint
                 title="Gavel Countdown"
-                text="Every new bid resets the timer. At 0s, the highest bidder wins (SOLD). With no bids, the player goes UNSOLD."
+                text="Every valid bid resets the countdown. At 0s, the highest bidder wins (SOLD). With no bids, the player goes UNSOLD."
               />
             </span>
             {hammerStage === 1 && (
@@ -229,19 +230,19 @@ export function GameBiddingPanel({
           </div>
         </div>
 
-        {/* Next Valid Bid & Your Purse */}
+        {/* Next Valid Bid & Official Increment Rule */}
         <div className="bg-[#071B35]/95 border border-white/15 rounded-2xl p-3 flex flex-col justify-between">
           <div className="flex items-center justify-between">
             <span className="font-game font-bold text-[10px] uppercase tracking-wider text-white/60 flex items-center gap-1">
               NEXT BID
               <ContextualHint
-                title="How Bidding Works"
-                text={`Each bid raises the price by ${formatCrores(bidIncrement)}. The first bid opens at base price.`}
+                title="Official Bid Increments"
+                text="Bids increase by ₹10 Lakh when current bid is below ₹1 Crore, and by ₹25 Lakh at or above ₹1 Crore."
                 align="right"
               />
             </span>
             <span className="font-numbers text-[10px] font-bold text-[#35C5E8]">
-              {currentBid === null ? 'OPENING' : `+${formatCrores(bidIncrement)}`}
+              {currentBid === null ? 'OPENING' : `+${formatCrores(activeIncrement)}`}
             </span>
           </div>
 
@@ -289,7 +290,7 @@ export function GameBiddingPanel({
         </div>
       )}
 
-      {/* 3. Large Primary Controls: PLACE BID + PASS / SKIP */}
+      {/* 3. Large Primary Controls: BID AMOUNT + PASS / SKIP */}
       <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
         <div className="sm:col-span-8">
           <button
@@ -313,14 +314,12 @@ export function GameBiddingPanel({
             ) : (
               <Gavel className="w-5 h-5" />
             )}
-            <span>
+            <span className="uppercase">
               {isLeading
                 ? 'YOU HOLD TOP BID'
                 : !canAfford && userFranchise && isLotActive
                 ? `INSUFFICIENT PURSE (${formatCrores(nextValidBid)})`
-                : currentBid === null
-                ? `PLACE BID — ${formatCrores(nextValidBid)}`
-                : `PLACE BID — ${formatCrores(nextValidBid)}`}
+                : `BID ${formatCrores(nextValidBid)}`}
             </span>
           </button>
           {bidDisabledReason && (
@@ -363,7 +362,7 @@ export function GameBiddingPanel({
         </div>
       </div>
 
-      {/* 4. Demo-Only Simulator Bar (never rendered in live multiplayer) */}
+      {/* 4. Demo-Only Simulator Bar */}
       {isDemo && (
         <div className="mt-3.5 pt-3 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
           <span className="text-[10px] font-game font-black uppercase tracking-wider text-[#FF8138]">

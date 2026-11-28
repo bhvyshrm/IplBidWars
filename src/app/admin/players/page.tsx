@@ -4,6 +4,8 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { TopNavigation } from '@/components/layout/TopNavigation';
 import { Footer } from '@/components/layout/Footer';
 import { StadiumIllustration } from '@/components/game/StadiumIllustration';
+import { CartoonPlayerArt } from '@/components/game/CartoonPlayerArt';
+import { MAIN_SET_CODES } from '@/lib/auction-rules';
 import {
   checkAdminSessionApi,
   createPlayerApi,
@@ -29,7 +31,6 @@ import {
   Plus,
   RefreshCw,
   Search,
-  Shield,
   ShieldCheck,
   Unlock,
   UserCheck,
@@ -80,7 +81,10 @@ function playerToFormState(p: PublicPlayerRecord): PlayerFormState {
 
 export default function AdminPlayersPage() {
   const [players, setPlayers] = useState<PublicPlayerRecord[]>([]);
+  const [totalPlayers, setTotalPlayers] = useState<number>(0);
   const [availableCount, setAvailableCount] = useState<number>(0);
+  const [page, setPage] = useState<number>(1);
+  const pageSize = 25;
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -93,6 +97,9 @@ export default function AdminPlayersPage() {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [nationalityFilter, setNationalityFilter] = useState<string>('');
   const [roleFilter, setRoleFilter] = useState<PlayerCategoryRole | ''>('');
+  const [setFilter, setSetFilter] = useState<string>('');
+  const [cappedFilter, setCappedFilter] = useState<'Capped' | 'Uncapped' | ''>('');
+  const [priceTierFilter, setPriceTierFilter] = useState<'Premium' | 'Established' | 'Emerging' | ''>('');
   const [showAvailableOnly, setShowAvailableOnly] = useState<boolean>(false);
 
   // Modal & form state
@@ -124,9 +131,15 @@ export default function AdminPlayersPage() {
         search: searchQuery || undefined,
         nationality: nationalityFilter || undefined,
         role: roleFilter || undefined,
+        setCode: setFilter || undefined,
+        cappedStatus: cappedFilter || undefined,
+        priceTier: priceTierFilter || undefined,
         availableOnly: showAvailableOnly || undefined,
+        page,
+        limit: pageSize,
       });
       setPlayers(res.players);
+      setTotalPlayers(res.total);
       setAvailableCount(res.availableCount);
     } catch (err) {
       setLoadError(
@@ -135,7 +148,16 @@ export default function AdminPlayersPage() {
     } finally {
       setIsLoading(false);
     }
-  }, [searchQuery, nationalityFilter, roleFilter, showAvailableOnly]);
+  }, [
+    searchQuery,
+    nationalityFilter,
+    roleFilter,
+    setFilter,
+    cappedFilter,
+    priceTierFilter,
+    showAvailableOnly,
+    page,
+  ]);
 
   useEffect(() => {
     checkAdminSessionApi()
@@ -352,22 +374,47 @@ export default function AdminPlayersPage() {
 
         {/* Search & Filter Controls */}
         <div className="game-card p-4 border border-white/15 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3 items-center">
-          <div className="lg:col-span-4 relative">
+          <div className="lg:col-span-3 relative">
             <Search className="w-4 h-4 text-white/45 absolute left-3.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search by player name..."
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setPage(1);
+              }}
+              placeholder="Search name or ID..."
               aria-label="Search by player name"
               className="w-full bg-[#071B35] border border-white/15 rounded-xl pl-10 pr-3 py-2 text-xs font-game text-white placeholder:text-white/40 focus:border-[#35C5E8] outline-none"
             />
           </div>
 
-          <div className="lg:col-span-3">
+          <div className="lg:col-span-2">
+            <select
+              value={setFilter}
+              onChange={(e) => {
+                setSetFilter(e.target.value);
+                setPage(1);
+              }}
+              aria-label="Filter by auction set"
+              className="w-full bg-[#071B35] border border-white/15 rounded-xl px-3 py-2 text-xs font-game text-white focus:border-[#35C5E8] outline-none"
+            >
+              <option value="">All Sets (A–P)</option>
+              {MAIN_SET_CODES.map((code) => (
+                <option key={code} value={code}>
+                  Set {code}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="lg:col-span-2">
             <select
               value={nationalityFilter}
-              onChange={(e) => setNationalityFilter(e.target.value)}
+              onChange={(e) => {
+                setNationalityFilter(e.target.value);
+                setPage(1);
+              }}
               aria-label="Filter by nationality"
               className="w-full bg-[#071B35] border border-white/15 rounded-xl px-3 py-2 text-xs font-game text-white focus:border-[#35C5E8] outline-none"
             >
@@ -382,16 +429,17 @@ export default function AdminPlayersPage() {
             </select>
           </div>
 
-          <div className="lg:col-span-3">
+          <div className="lg:col-span-2">
             <select
               value={roleFilter}
-              onChange={(e) =>
-                setRoleFilter(e.target.value as PlayerCategoryRole | '')
-              }
+              onChange={(e) => {
+                setRoleFilter(e.target.value as PlayerCategoryRole | '');
+                setPage(1);
+              }}
               aria-label="Filter by player category"
               className="w-full bg-[#071B35] border border-white/15 rounded-xl px-3 py-2 text-xs font-game text-white focus:border-[#35C5E8] outline-none"
             >
-              <option value="">All Categories</option>
+              <option value="">All Roles</option>
               {PLAYER_ROLES.map((role) => (
                 <option key={role} value={role}>
                   {role}
@@ -400,16 +448,38 @@ export default function AdminPlayersPage() {
             </select>
           </div>
 
-          <div className="lg:col-span-2 flex items-center justify-between gap-2">
-            <label className="inline-flex items-center gap-2 text-xs font-game text-white/80 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={showAvailableOnly}
-                onChange={(e) => setShowAvailableOnly(e.target.checked)}
-                className="accent-[#B8F34A] w-4 h-4"
-              />
-              <span>Available Only</span>
-            </label>
+          <div className="lg:col-span-2">
+            <select
+              value={priceTierFilter}
+              onChange={(e) => {
+                setPriceTierFilter(
+                  e.target.value as 'Premium' | 'Established' | 'Emerging' | ''
+                );
+                setPage(1);
+              }}
+              aria-label="Filter by base price tier"
+              className="w-full bg-[#071B35] border border-white/15 rounded-xl px-3 py-2 text-xs font-game text-white focus:border-[#35C5E8] outline-none"
+            >
+              <option value="">All Price Tiers</option>
+              <option value="Premium">₹2 Cr (Premium)</option>
+              <option value="Established">₹1 Cr (Established)</option>
+              <option value="Emerging">₹50 L (Emerging)</option>
+            </select>
+          </div>
+
+          <div className="lg:col-span-1 flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                setCappedFilter((prev) =>
+                  prev === '' ? 'Capped' : prev === 'Capped' ? 'Uncapped' : ''
+                )
+              }
+              title="Cycle Capped / Uncapped filter"
+              className="px-2 py-2 rounded-xl bg-[#071B35] border border-white/15 text-[10px] font-game font-bold text-white/80 hover:text-white cursor-pointer"
+            >
+              {cappedFilter || 'All'}
+            </button>
 
             <button
               type="button"
@@ -421,6 +491,24 @@ export default function AdminPlayersPage() {
                 className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`}
               />
             </button>
+          </div>
+          <div className="lg:col-span-12 flex items-center justify-between text-[11px] font-game text-white/60 pt-1 border-t border-white/10">
+            <label className="inline-flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={showAvailableOnly}
+                onChange={(e) => {
+                  setShowAvailableOnly(e.target.checked);
+                  setPage(1);
+                }}
+                className="accent-[#B8F34A] w-3.5 h-3.5"
+              />
+              <span>Available Only</span>
+            </label>
+            <span>
+              Showing {players.length} of {totalPlayers} matching players (Page {page} of{' '}
+              {Math.max(1, Math.ceil(totalPlayers / pageSize))})
+            </span>
           </div>
         </div>
 
@@ -462,15 +550,32 @@ export default function AdminPlayersPage() {
                       }`}
                     >
                       <td className="py-3 px-4">
-                        <div className="font-game font-black text-sm text-white">
-                          {p.fullName}
-                        </div>
-                        {p.previousFranchise && (
-                          <div className="text-[11px] text-white/55 flex items-center gap-1 mt-0.5">
-                            <Shield className="w-3 h-3 text-[#FF8138]" />
-                            <span>{p.previousFranchise}</span>
+                        <div className="flex items-center gap-2.5">
+                          <div className="w-9 h-10 rounded-lg bg-[#071B35] border border-white/15 overflow-hidden shrink-0 flex items-center justify-center">
+                            <CartoonPlayerArt
+                              name={p.fullName}
+                              role={p.primaryRole}
+                              playerCode={p.playerCode}
+                              playerTier={p.playerTier}
+                              cappedStatus={p.cappedStatus}
+                              avatarConfig={p.avatarConfig}
+                              size="xs"
+                              isOverseas={p.isOverseas}
+                            />
                           </div>
-                        )}
+                          <div>
+                            <div className="font-game font-black text-sm text-white">
+                              {p.fullName}
+                            </div>
+                            <div className="text-[10px] font-numbers text-white/60 flex items-center gap-1.5 mt-0.5">
+                              {p.playerCode && (
+                                <span className="text-[#FFC94A] font-bold">{p.playerCode}</span>
+                              )}
+                              <span>• Set {p.setCode}</span>
+                              <span>• {p.cappedStatus}</span>
+                            </div>
+                          </div>
+                        </div>
                       </td>
                       <td className="py-3 px-3">
                         <div className="flex items-center gap-1.5 font-game">
@@ -555,6 +660,31 @@ export default function AdminPlayersPage() {
                   ))}
                 </tbody>
               </table>
+            </div>
+          )}
+          {totalPlayers > pageSize && (
+            <div className="px-4 py-3 bg-[#071B35] border-t border-white/15 flex items-center justify-between text-xs font-game">
+              <span className="text-white/65">
+                Page {page} of {Math.max(1, Math.ceil(totalPlayers / pageSize))} ({totalPlayers} total)
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={page <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  className="px-3 py-1.5 rounded-lg bg-[#101C32] border border-white/15 disabled:opacity-40 cursor-pointer"
+                >
+                  Previous
+                </button>
+                <button
+                  type="button"
+                  disabled={page >= Math.ceil(totalPlayers / pageSize)}
+                  onClick={() => setPage((p) => p + 1)}
+                  className="px-3 py-1.5 rounded-lg bg-[#101C32] border border-white/15 disabled:opacity-40 cursor-pointer"
+                >
+                  Next
+                </button>
+              </div>
             </div>
           )}
         </div>

@@ -1,9 +1,16 @@
 import type { AuctionPlayerStatus, PlayerCategoryRole } from '@/db/schema';
+import {
+  calculateNextValidBid,
+  getNextBidIncrement,
+  getPriceTierFromBasePrice,
+} from '@/lib/auction-rules';
+import { generateDeterministicAvatarConfig } from '@/lib/avatar-system';
 import type {
   PublicAuctionSessionSnapshot,
   SerializedAuctionPlayer,
 } from '@/lib/services/auction-service';
 import type {
+  AuctionActivityItem,
   AuctionFranchiseState,
   AuctionPlayerState,
   AuctionStateSnapshot,
@@ -32,12 +39,10 @@ export function mapAuctionPlayerStatusToUi(
 }
 
 export function getTierLabelFromBasePrice(basePrice: number): string {
-  if (basePrice >= 2.0) return 'Marquee Tier (₹2.00 Cr)';
-  if (basePrice >= 1.5) return 'Tier 1 (₹1.50 Cr)';
-  if (basePrice >= 1.0) return 'Tier 2 (₹1.00 Cr)';
-  if (basePrice >= 0.75) return 'Tier 3 (₹75 L)';
-  if (basePrice >= 0.5) return 'Tier 4 (₹50 L)';
-  return `Base Tier`;
+  const lakhs = Math.round(basePrice * 100);
+  if (lakhs >= 200) return 'Premium Tier (₹2 Cr)';
+  if (lakhs >= 100) return 'Established Tier (₹1 Cr)';
+  return 'Emerging Tier (₹50 L)';
 }
 
 function getAccentColorForRole(role: PlayerCategoryRole): string {
@@ -48,6 +53,8 @@ function getAccentColorForRole(role: PlayerCategoryRole): string {
       return '#B8F34A';
     case 'All-rounder':
       return '#FFC94A';
+    case 'Spinner':
+      return '#A855F7';
     case 'Bowler':
       return '#FF8138';
   }
@@ -56,9 +63,24 @@ function getAccentColorForRole(role: PlayerCategoryRole): string {
 export function mapSessionPlayerToUiPlayer(
   sp: SerializedAuctionPlayer
 ): Player {
+  const avatarConfig =
+    sp.avatarConfig ??
+    generateDeterministicAvatarConfig({
+      playerCode: sp.playerCode,
+      fullName: sp.fullName,
+      primaryRole: sp.primaryRole,
+      playerTier: sp.playerTier,
+      isOverseas: sp.isOverseas,
+      cappedStatus: sp.cappedStatus,
+    });
+
   return {
     id: sp.playerId,
+    playerCode: sp.playerCode,
     name: sp.fullName,
+    setCode: sp.setCode,
+    setCategory: sp.setCategory,
+    playerTier: sp.playerTier,
     role: mapDbRoleToUiRole(sp.primaryRole),
     subRole: sp.bowlingStyle
       ? `${sp.battingStyle} • ${sp.bowlingStyle}`
@@ -68,7 +90,14 @@ export function mapSessionPlayerToUiPlayer(
     age: sp.age,
     battingStyle: sp.battingStyle,
     bowlingStyle: sp.bowlingStyle,
+    cappedStatus: sp.cappedStatus,
+    isCapped: sp.isCapped,
     basePrice: sp.basePrice,
+    basePriceInr: sp.basePriceInr,
+    priceTier: sp.priceTier || getPriceTierFromBasePrice(sp.basePrice),
+    pricingReason: sp.pricingReason,
+    avatarId: sp.avatarId || avatarConfig.avatarId,
+    avatarConfig,
     status: mapAuctionPlayerStatusToUi(sp.status),
     soldPrice: sp.finalSellingPrice ?? undefined,
     soldToFranchiseId: sp.winningFranchiseId ?? undefined,
@@ -81,56 +110,82 @@ export function mapSessionPlayerToUiPlayer(
 }
 
 function mapSessionStatusToLiveStatus(
-  status: PublicAuctionSessionSnapshot['status']
+  sessionStatus: PublicAuctionSessionSnapshot['status'],
+  currentPlayerStatus?: AuctionPlayerStatus
 ): LiveAuctionStatus {
-  switch (status) {
-    case 'paused':
-      return 'PAUSED';
-    case 'completed':
-      return 'COMPLETED';
-    case 'initializing':
-    case 'active':
-    default:
-      return 'ACTIVE';
-  }
+  if (sessionStatus === 'completed') return 'COMPLETED';
+  if (sessionStatus === 'paused') return 'PAUSED';
+  if (currentPlayerStatus === 'sold') return 'SOLD';
+  if (currentPlayerStatus === 'unsold') return 'UNSOLD';
+  return 'ACTIVE';
+}
+
+function formatCroresShort(val: number): string {
+  const lakhs = Math.round(val * 100);
+  if (lakhs < 100 && lakhs > 0) return `₹${lakhs} L`;
+  return `₹${(lakhs / 100).toFixed(2)} Cr`;
 }
 
 export function mapSessionToAuctionStateSnapshot(
   session: PublicAuctionSessionSnapshot
 ): AuctionStateSnapshot {
-  const currentIdx = Math.max(
-    0,
-    session.players.findIndex(
-      (p) =>
-        p.status === 'active' ||
-        p.sequenceNumber === session.currentLotSequence
-    )
+  const activeIdx = session.players.findIndex((p) => p.status === 'active');
+  const seqIdx = session.players.findIndex(
+    (p) => p.sequenceNumber === session.currentLotSequence
   );
+  const currentIdx = Math.max(0, activeIdx !== -1 ? activeIdx : seqIdx);
   const currentPlayer = session.players[currentIdx] ?? session.players[0];
 
-  const franchises: AuctionFranchiseState[] = session.franchises.map((f) => ({
-    id: f.franchiseId,
-    name: f.name,
-    shortName: f.shortName,
-    city: f.city,
-    motto: f.motto,
-    homeGround: f.homeGround,
-    primaryColor: f.primaryColor,
-    secondaryColor: f.secondaryColor,
-    textColor: f.textColor,
-    accentColor: f.accentColor,
-    purse: f.remainingPurse,
-    spent: Number((f.initialPurse - f.remainingPurse).toFixed(2)),
-    totalSlots: session.maxSquadSize,
-    minSquad: session.minSquadSize,
-    maxOverseas: 8,
-    slotsFilled: f.playersPurchased,
-    overseasFilled: 0,
-    purchasedPlayers: [],
-    participantId: f.participantId,
-    managerName: f.managerName,
-    isOnline: f.isOnline,
-  }));
+  const playerById = new Map(session.players.map((p) => [p.playerId, p]));
+
+  const purchasedByFranchise = new Map<
+    string,
+    { playerId: string; price: number; isOverseas: boolean }[]
+  >();
+  for (const p of session.players) {
+    if (p.status === 'sold' && p.winningFranchiseId && p.finalSellingPrice !== null) {
+      const list = purchasedByFranchise.get(p.winningFranchiseId) ?? [];
+      list.push({
+        playerId: p.playerId,
+        price: p.finalSellingPrice,
+        isOverseas: p.isOverseas,
+      });
+      purchasedByFranchise.set(p.winningFranchiseId, list);
+    }
+  }
+
+  const franchises: AuctionFranchiseState[] = session.franchises.map((f) => {
+    const purchases = purchasedByFranchise.get(f.franchiseId) ?? [];
+    const overseasFilled = purchases.filter((item) => item.isOverseas).length;
+    return {
+      id: f.franchiseId,
+      name: f.name,
+      shortName: f.shortName,
+      city: f.city,
+      motto: f.motto,
+      homeGround: f.homeGround,
+      primaryColor: f.primaryColor,
+      secondaryColor: f.secondaryColor,
+      textColor: f.textColor,
+      accentColor: f.accentColor,
+      purse: f.remainingPurse,
+      spent: Number((f.initialPurse - f.remainingPurse).toFixed(2)),
+      totalSlots: session.maxSquadSize,
+      minSquad: session.minSquadSize,
+      maxOverseas: 8,
+      slotsFilled: f.playersPurchased,
+      overseasFilled,
+      purchasedPlayers: purchases.map(({ playerId, price }) => ({
+        playerId,
+        price,
+      })),
+      participantId: f.participantId,
+      managerName: f.managerName,
+      isOnline: f.isOnline,
+    };
+  });
+
+  const franchiseById = new Map(franchises.map((f) => [f.id, f]));
 
   const players: AuctionPlayerState[] = session.players.map((p) => ({
     id: p.playerId,
@@ -139,38 +194,108 @@ export function mapSessionToAuctionStateSnapshot(
     soldToFranchiseId: p.winningFranchiseId ?? undefined,
   }));
 
+  const currentBid =
+    currentPlayer?.status === 'sold'
+      ? currentPlayer.finalSellingPrice
+      : session.currentBid;
+  const leadingFranchiseId =
+    currentPlayer?.status === 'sold'
+      ? currentPlayer.winningFranchiseId
+      : session.leadingFranchiseId;
+  const leadingParticipantId =
+    currentPlayer?.status === 'sold'
+      ? null
+      : session.leadingParticipantId;
+
+  const nextValidBid = currentPlayer
+    ? calculateNextValidBid(currentBid, currentPlayer.basePrice)
+    : 0;
+  const bidIncrement =
+    currentBid !== null
+      ? getNextBidIncrement(currentBid)
+      : currentPlayer
+      ? getNextBidIncrement(currentPlayer.basePrice)
+      : 0.1;
+
+  const bidActivities: AuctionActivityItem[] = session.recentBids.map((b) => {
+    const f = franchiseById.get(b.franchiseId);
+    const p = playerById.get(b.playerId);
+    return {
+      id: b.id,
+      timestamp: new Date(b.createdAt).toTimeString().slice(0, 8),
+      type: 'BID',
+      playerId: b.playerId,
+      playerName: p?.fullName ?? 'Player',
+      franchiseId: b.franchiseId,
+      actorName: f?.managerName ?? f?.shortName ?? b.franchiseId,
+      previousAmount: b.previousBidAmount,
+      amount: b.bidAmount,
+      message:
+        b.previousBidAmount === null
+          ? `${f?.shortName ?? b.franchiseId} opened bidding on ${p?.fullName ?? 'player'} at ${formatCroresShort(b.bidAmount)}`
+          : `${f?.shortName ?? b.franchiseId} bid ${formatCroresShort(b.bidAmount)} on ${p?.fullName ?? 'player'} (from ${formatCroresShort(b.previousBidAmount)})`,
+    };
+  });
+
+  const openingActivity: AuctionActivityItem[] = currentPlayer
+    ? [
+        {
+          id: `init-${session.id}-${currentPlayer.sequenceNumber}`,
+          timestamp: new Date(session.startedAt).toTimeString().slice(0, 8),
+          type: 'LOT_OPEN',
+          playerId: currentPlayer.playerId,
+          playerName: currentPlayer.fullName,
+          amount: currentPlayer.basePrice,
+          message: `Lot #${currentPlayer.sequenceNumber}: ${currentPlayer.fullName} (${currentPlayer.playerCode ?? `Set ${currentPlayer.setCode}`}) at base price ${formatCroresShort(currentPlayer.basePrice)}.`,
+        },
+      ]
+    : [];
+
+  const liveStatus = mapSessionStatusToLiveStatus(
+    session.status,
+    currentPlayer?.status
+  );
+
+  const lastOutcome =
+    liveStatus === 'SOLD' && currentPlayer && currentPlayer.winningFranchiseId
+      ? {
+          type: 'SOLD' as const,
+          playerId: currentPlayer.playerId,
+          price: currentPlayer.finalSellingPrice ?? currentPlayer.basePrice,
+          franchiseId: currentPlayer.winningFranchiseId,
+        }
+      : liveStatus === 'UNSOLD' && currentPlayer
+      ? {
+          type: 'UNSOLD' as const,
+          playerId: currentPlayer.playerId,
+          price: 0,
+        }
+      : null;
+
   return {
     roomId: session.roomId,
     roomCode: session.roomCode,
-    status: mapSessionStatusToLiveStatus(session.status),
+    status: liveStatus,
     currentPlayerIndex: currentIdx,
     currentPlayerId: currentPlayer?.playerId ?? '',
-    currentBid: null,
-    previousBid: null,
-    leadingFranchiseId: null,
-    leadingParticipantId: null,
-    bidIncrement: session.bidIncrement,
-    nextValidBid: currentPlayer?.basePrice ?? 0,
+    currentBid: currentBid ?? null,
+    previousBid: session.previousBid ?? null,
+    leadingFranchiseId: leadingFranchiseId ?? null,
+    leadingParticipantId: leadingParticipantId ?? null,
+    bidIncrement,
+    nextValidBid,
     timerDuration: session.auctionTimerDuration,
-    remainingSeconds: session.auctionTimerDuration,
-    hammerStage: 0,
-    passedFranchiseIds: [],
+    remainingSeconds:
+      liveStatus === 'SOLD' || liveStatus === 'UNSOLD' || liveStatus === 'COMPLETED'
+        ? 0
+        : session.auctionTimerDuration,
+    hammerStage: liveStatus === 'SOLD' ? 3 : 0,
+    passedFranchiseIds: session.passedFranchiseIds ?? [],
     franchises,
     players,
-    activity: currentPlayer
-      ? [
-          {
-            id: `init-${session.id}`,
-            timestamp: new Date(session.startedAt).toTimeString().slice(0, 8),
-            type: 'LOT_OPEN',
-            playerId: currentPlayer.playerId,
-            playerName: currentPlayer.fullName,
-            amount: currentPlayer.basePrice,
-            message: `Auction initialized for ${currentPlayer.fullName} (Player ${currentIdx + 1} of ${session.totalPlayers}).`,
-          },
-        ]
-      : [],
-    lastOutcome: null,
-    updatedAt: session.startedAt,
+    setOUnSoldLog: session.setOUnSoldLog ?? [],
+    activity: [...bidActivities, ...openingActivity].slice(0, 60),
+    lastOutcome,
+    updatedAt: session.updatedAt,
   };
 }

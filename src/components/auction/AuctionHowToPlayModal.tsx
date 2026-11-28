@@ -1,7 +1,16 @@
 'use client';
 
 import React, { useEffect } from 'react';
-import { X, Gavel, Clock, SkipForward, Wallet, HelpCircle, Tag } from 'lucide-react';
+import {
+  X,
+  Gavel,
+  Clock,
+  SkipForward,
+  Wallet,
+  HelpCircle,
+  Tag,
+  Archive,
+} from 'lucide-react';
 import { useAudio } from '@/context/AudioContext';
 
 interface AuctionHowToPlayModalProps {
@@ -33,33 +42,39 @@ export function AuctionHowToPlayModal({
   const tips = [
     {
       icon: <Tag className="w-4 h-4 text-[#FFC94A]" />,
-      title: 'What is Base Price?',
-      desc: 'The starting price set for a player. The very first bid opens the auction at the player’s base price.',
+      title: 'Three Official Base Prices',
+      desc: 'Every player in the 300-player pool has a predefined base price of ₹50 Lakh, ₹1 Crore, or ₹2 Crore. The first valid bid opens at that exact base price.',
       color: '#FFC94A',
     },
     {
       icon: <Gavel className="w-4 h-4 text-[#B8F34A]" />,
-      title: 'How Does Bidding Work?',
-      desc: 'Click PLACE BID to raise the price by the room’s bid increment. The button always shows the exact next bid amount before you click.',
+      title: 'Mandatory Bid Increment Rules',
+      desc: 'Bids increase by +₹10 Lakh while the current bid is below ₹1 Crore (e.g., ₹90 L → ₹1 Cr). Once the current bid reaches ₹1 Crore or above, every raise increases by +₹25 Lakh (e.g., ₹1 Cr → ₹1.25 Cr).',
       color: '#B8F34A',
     },
     {
       icon: <Clock className="w-4 h-4 text-[#FF8138]" />,
-      title: 'When the Timer Reaches Zero',
-      desc: 'Every valid bid resets the countdown. When the clock hits 0s, the leading franchise wins the player (SOLD). If no one bids, the player goes UNSOLD.',
+      title: 'Winning & Timer Rules',
+      desc: 'Each valid bid resets the countdown clock. When the timer reaches 0s, the highest valid bidder wins the player (SOLD). Consecutive self-bidding by the leading franchise is disabled.',
       color: '#FF8138',
     },
     {
-      icon: <SkipForward className="w-4 h-4 text-[#35C5E8]" />,
-      title: 'What Does Passing Mean?',
-      desc: 'Clicking PASS / SKIP opts your franchise out of the current player lot. If all rival teams pass, the leading bidder wins immediately.',
+      icon: <Wallet className="w-4 h-4 text-[#35C5E8]" />,
+      title: 'Purse & Squad Discipline',
+      desc: 'Winning a player deducts the final price from your franchise purse. Franchises cannot exceed their available remaining purse, total squad slots, or the 8-player overseas cap.',
       color: '#35C5E8',
     },
     {
-      icon: <Wallet className="w-4 h-4 text-[#B8F34A]" />,
-      title: 'How Remaining Purse Works',
-      desc: 'Winning a player deducts the hammer price from your franchise’s remaining purse. You cannot bid more than your remaining purse or exceed squad/overseas limits.',
-      color: '#B8F34A',
+      icon: <SkipForward className="w-4 h-4 text-[#35C5E8]" />,
+      title: 'Passing a Lot',
+      desc: 'Clicking PASS / SKIP opts your franchise out of the current player. If all rival eligible franchises pass, the leading bidder wins immediately.',
+      color: '#35C5E8',
+    },
+    {
+      icon: <Archive className="w-4 h-4 text-[#FF5D68]" />,
+      title: 'Dynamic Set O (Unsold Players)',
+      desc: 'If a player receives no bids, they are marked UNSOLD. Capped main-pool unsold players are logged into Set O with their original Player ID and Set code; uncapped players are excluded from Set O.',
+      color: '#FF5D68',
     },
   ];
 
@@ -68,7 +83,7 @@ export function AuctionHowToPlayModal({
       className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-150"
       role="dialog"
       aria-modal="true"
-      aria-label="How to Play Auction Guide"
+      aria-label="Official Auction Rules and Guide"
     >
       <div
         className="fixed inset-0 bg-[#050E1D]/85 backdrop-blur-md"
@@ -83,7 +98,7 @@ export function AuctionHowToPlayModal({
           <div className="flex items-center gap-2">
             <HelpCircle className="w-4 h-4 text-[#B8F34A]" />
             <span className="font-game font-black text-xs uppercase tracking-widest text-[#B8F34A]">
-              QUICK AUCTION GUIDE
+              OFFICIAL AUCTION RULES & PRICING GUIDE
             </span>
           </div>
           <button

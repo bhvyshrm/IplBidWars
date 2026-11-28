@@ -10,7 +10,11 @@ import {
   players,
   rooms,
 } from '@/db/schema';
-import { seedPlayerPool } from '@/db/seed-players';
+import {
+  seedPlayerPool,
+  validateSeededPlayerPool,
+} from '@/db/seed-players';
+import { OFFICIAL_AUCTION_SETS } from '@/lib/auction-rules';
 import {
   createPlayer,
   getPlayerById,
@@ -113,37 +117,85 @@ describe('Player Database, Seed Pool, Admin Auth & Auction Initialization', () =
     ).rejects.toMatchObject({ code: 'DUPLICATE_PLAYER', status: 409 });
   });
 
-  it('3. Supports searching by name, filtering by nationality/category/availability, and idempotent seeding', async () => {
+  it('3. Imports all 300 official players with exact sets, base prices, avatars, and idempotent seeding', async () => {
     const seed1 = await seedPlayerPool(db);
-    expect(seed1.totalInFile).toBeGreaterThanOrEqual(40);
-    expect(seed1.inserted).toBe(seed1.totalInFile);
+    expect(seed1.totalInFile).toBe(300);
+    expect(seed1.inserted).toBe(300);
 
     // Re-running seed must be idempotent without creating duplicates
     const seed2 = await seedPlayerPool(db);
     expect(seed2.inserted).toBe(0);
+    expect(seed2.updated).toBe(0);
+
+    const validation = await validateSeededPlayerPool(db);
+    expect(validation.isValid).toBe(true);
+    expect(validation.totalPlayers).toBe(300);
+    expect(validation.setOPrePopulatedCount).toBe(0);
+    expect(validation.duplicatePlayerIds).toHaveLength(0);
+    expect(validation.duplicateNames).toHaveLength(0);
+    expect(validation.invalidBasePrices).toHaveLength(0);
+
+    for (const setMeta of OFFICIAL_AUCTION_SETS) {
+      if (setMeta.code === 'O') {
+        expect(validation.setCounts['O'] ?? 0).toBe(0);
+      } else {
+        expect(validation.setCounts[setMeta.code]).toBe(setMeta.requiredCount);
+      }
+    }
+
+    const allSeeded = await listPlayers();
+    expect(allSeeded).toHaveLength(300);
+    expect(
+      allSeeded.every(
+        (p) =>
+          p.avatarId &&
+          p.avatarConfig !== null &&
+          [2.0, 1.0, 0.5].includes(p.basePrice) &&
+          [20000000, 10000000, 5000000].includes(p.basePriceInr)
+      )
+    ).toBe(true);
+
+    // Set M exclusively Indian A Spinners & Set P exclusively Indian A Wicketkeepers
+    const setM = await listPlayers({ setCode: 'M' });
+    expect(setM).toHaveLength(10);
+    expect(
+      setM.every((p) => p.playerTier === 'Indian A' && p.primaryRole === 'Spinner')
+    ).toBe(true);
+
+    const setP = await listPlayers({ setCode: 'P' });
+    expect(setP).toHaveLength(10);
+    expect(
+      setP.every(
+        (p) => p.playerTier === 'Indian A' && p.primaryRole === 'Wicketkeeper'
+      )
+    ).toBe(true);
 
     const bowlers = await listPlayers({ role: 'Bowler' });
-    expect(bowlers.length).toBeGreaterThan(0);
+    expect(bowlers.length).toBe(60);
     expect(bowlers.every((p) => p.primaryRole === 'Bowler')).toBe(true);
 
+    const spinners = await listPlayers({ role: 'Spinner' });
+    expect(spinners.length).toBe(60);
+
     const overseas = await listPlayers({ nationality: 'Overseas' });
-    expect(overseas.length).toBeGreaterThan(0);
+    expect(overseas.length).toBe(105);
     expect(overseas.every((p) => p.isOverseas)).toBe(true);
 
     const indianWks = await listPlayers({
-      nationality: 'India',
+      nationality: 'Indian',
       role: 'Wicketkeeper',
     });
-    expect(indianWks.length).toBeGreaterThan(0);
+    expect(indianWks.length).toBe(20);
     expect(
       indianWks.every(
-        (p) => p.nationality === 'India' && p.primaryRole === 'Wicketkeeper'
+        (p) => !p.isOverseas && p.primaryRole === 'Wicketkeeper'
       )
     ).toBe(true);
 
     const searchRes = await listPlayers({ search: 'Bumrah' });
     expect(searchRes).toHaveLength(1);
     expect(searchRes[0].fullName).toBe('Jasprit Bumrah');
+    expect(searchRes[0].playerCode).toBe('IPL-C-001');
 
     // Mark unavailable and verify availableOnly filter excludes them
     await setPlayerAvailability(searchRes[0].id, false);

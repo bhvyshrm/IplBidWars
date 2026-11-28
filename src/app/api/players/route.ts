@@ -3,6 +3,7 @@ import { requireAdminAuth } from '@/lib/auth/admin-auth';
 import { handleApiError, parseJsonBody } from '@/lib/api/route-helpers';
 import {
   countAvailablePlayers,
+  countFilteredPlayers,
   createPlayer,
   listPlayers,
 } from '@/lib/services/player-service';
@@ -21,6 +22,11 @@ export async function GET(request: NextRequest) {
       search: searchParams.get('search') ?? undefined,
       nationality: searchParams.get('nationality') ?? undefined,
       role: searchParams.get('role') ?? undefined,
+      setCode: searchParams.get('setCode') ?? undefined,
+      cappedStatus: searchParams.get('cappedStatus') ?? undefined,
+      priceTier: searchParams.get('priceTier') ?? undefined,
+      page: searchParams.get('page') ?? undefined,
+      limit: searchParams.get('limit') ?? undefined,
       availableOnly:
         rawAvailable === 'true'
           ? true
@@ -37,15 +43,18 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const [playerList, availableCount] = await Promise.all([
+    const [playerList, totalFiltered, availableCount] = await Promise.all([
       listPlayers(parsed.data),
+      countFilteredPlayers(parsed.data),
       countAvailablePlayers(),
     ]);
 
     return NextResponse.json({
       players: playerList,
-      total: playerList.length,
+      total: totalFiltered,
       availableCount,
+      page: parsed.data.page ?? 1,
+      limit: parsed.data.limit ?? totalFiltered,
     });
   } catch (err) {
     return handleApiError(err);

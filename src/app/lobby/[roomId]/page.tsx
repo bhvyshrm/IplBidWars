@@ -842,12 +842,7 @@ function WaitingLobbyContent() {
               </span>
               <span className="px-3 py-1 rounded-xl bg-[#071B35] border border-white/10 text-white/80 flex items-center gap-1.5">
                 <TrendingUp className="w-3.5 h-3.5 text-[#B8F34A]" />
-                <span>
-                  Increment: +₹
-                  {room.bidIncrement >= 1
-                    ? `${room.bidIncrement} Cr`
-                    : `${Math.round(room.bidIncrement * 100)} L`}
-                </span>
+                <span>Increments: +₹10 L (&lt;₹1 Cr) / +₹25 L (≥₹1 Cr)</span>
               </span>
             </div>
 
@@ -1201,10 +1196,13 @@ function WaitingLobbyContent() {
                   <div className="pt-2 flex justify-between">
                     <span className="text-white/50">Bid Stepping:</span>
                     <span className="font-numbers font-black text-white">
-                      +₹
-                      {room.bidIncrement >= 1
-                        ? `${room.bidIncrement} Cr`
-                        : `${Math.round(room.bidIncrement * 100)} L`}
+                      +₹10 L (&lt;₹1 Cr) • +₹25 L (≥₹1 Cr)
+                    </span>
+                  </div>
+                  <div className="pt-2 flex justify-between">
+                    <span className="text-white/50">Base Prices:</span>
+                    <span className="font-numbers font-black text-[#FFC94A]">
+                      ₹50 L • ₹1 Cr • ₹2 Cr
                     </span>
                   </div>
                   <div className="pt-2 flex justify-between">
@@ -1213,6 +1211,15 @@ function WaitingLobbyContent() {
                       {room.maxParticipants} Teams
                     </span>
                   </div>
+                </div>
+
+                <div className="mt-4 pt-3 border-t border-white/10 space-y-1.5 text-[11px] font-game text-white/70">
+                  <div className="font-black uppercase text-[10px] tracking-wider text-[#B8F34A]">
+                    OFFICIAL AUCTION RULES
+                  </div>
+                  <p>• 300-player pool across Sets A–N &amp; P (₹50 L, ₹1 Cr, ₹2 Cr base prices).</p>
+                  <p>• Highest valid bid at timer end wins; franchises cannot exceed remaining purse.</p>
+                  <p>• Unsold capped players are logged to Set O; uncapped unsold players are excluded.</p>
                 </div>
               </div>
             </div>

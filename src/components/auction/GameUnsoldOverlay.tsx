@@ -23,6 +23,7 @@ export function GameUnsoldOverlay({
   onDismiss,
 }: GameUnsoldOverlayProps) {
   const { playSound } = useAudio();
+  const isUncapped = player.cappedStatus === 'Uncapped';
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#071B35]/85 backdrop-blur-md animate-in fade-in duration-200 select-none">
@@ -38,10 +39,14 @@ export function GameUnsoldOverlay({
           </div>
         </div>
 
-        <div className="mt-4 mb-3 opacity-80">
+        <div className="mt-4 mb-3 opacity-85">
           <CartoonPlayerArt
             name={player.name}
             role={player.role}
+            playerCode={player.playerCode}
+            playerTier={player.playerTier}
+            cappedStatus={player.cappedStatus}
+            avatarConfig={player.avatarConfig}
             accentColor="#FF5D68"
             size="md"
             isOverseas={player.isOverseas}
@@ -52,10 +57,14 @@ export function GameUnsoldOverlay({
           {player.name}
         </h3>
         <p className="font-game text-xs text-white/60 uppercase tracking-wider mb-2">
+          {player.playerCode ? `${player.playerCode} • ` : ''}
+          {player.setCode ? `Set ${player.setCode} • ` : ''}
           {player.role} • Base Price: {formatCrores(player.basePrice)}
         </p>
         <p className="font-game text-xs text-[#FF9CA3] bg-[#FF5D68]/15 border border-[#FF5D68]/40 px-3 py-1.5 rounded-xl mb-5">
-          No qualifying bids received for this lot.
+          {isUncapped
+            ? 'No qualifying bids. Uncapped players are excluded from Set O per auction rules.'
+            : `No qualifying bids. Recorded in Set O (${player.playerCode ?? 'Original Set'} preserved).`}
         </p>
 
         {canControlLot ? (

@@ -49,6 +49,10 @@ export function GameSoldOverlay({
           <CartoonPlayerArt
             name={player.name}
             role={player.role}
+            playerCode={player.playerCode}
+            playerTier={player.playerTier}
+            cappedStatus={player.cappedStatus}
+            avatarConfig={player.avatarConfig}
             accentColor={player.accentColor}
             size="md"
             isOverseas={player.isOverseas}
@@ -66,6 +70,7 @@ export function GameSoldOverlay({
           {player.name}
         </h3>
         <p className="font-game text-xs text-[#35C5E8] uppercase tracking-wider mb-4">
+          {player.playerCode ? `${player.playerCode} • ` : ''}
           {player.role} • {player.nationality}
         </p>
 
@@ -80,7 +85,7 @@ export function GameSoldOverlay({
             />
             <div className="text-left min-w-0">
               <span className="text-[10px] font-game font-bold text-white/60 uppercase block">
-                ACQUIRED BY
+                WINNING FRANCHISE
               </span>
               <span className="font-game font-black text-sm sm:text-base text-white uppercase truncate block">
                 {winningFranchise.name}

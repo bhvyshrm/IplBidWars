@@ -495,7 +495,7 @@ export function createRoomSocketServer(
           typeof payload?.expectedAmount === 'number'
             ? payload.expectedAmount
             : undefined;
-        const result = auctionEngine.placeBid(
+        const result = await auctionEngine.placeBid(
           roomId,
           participantId,
           expectedAmount
@@ -512,7 +512,7 @@ export function createRoomSocketServer(
     socket.on('auction:pass', async (ack) => {
       await runAuctionAction(socket, ack, async () => {
         await verifyParticipantMembershipById(roomId, participantId);
-        const result = auctionEngine.passLot(roomId, participantId);
+        const result = await auctionEngine.passLot(roomId, participantId);
         if (!result.ok) {
           socket.emit('room:error', { code: result.code, error: result.error });
           return result;
@@ -525,7 +525,7 @@ export function createRoomSocketServer(
     socket.on('auction:next_player', async (ack) => {
       await runAuctionAction(socket, ack, async () => {
         await verifyParticipantMembershipById(roomId, participantId);
-        const result = auctionEngine.nextPlayer(roomId, participantId);
+        const result = await auctionEngine.nextPlayer(roomId, participantId);
         if (!result.ok) {
           socket.emit('room:error', { code: result.code, error: result.error });
           return result;
@@ -538,7 +538,7 @@ export function createRoomSocketServer(
     socket.on('auction:reauction', async (ack) => {
       await runAuctionAction(socket, ack, async () => {
         await verifyParticipantMembershipById(roomId, participantId);
-        const result = auctionEngine.reauctionLot(roomId, participantId);
+        const result = await auctionEngine.reauctionLot(roomId, participantId);
         if (!result.ok) {
           socket.emit('room:error', { code: result.code, error: result.error });
           return result;
@@ -551,7 +551,7 @@ export function createRoomSocketServer(
     socket.on('auction:pause', async (ack) => {
       await runAuctionAction(socket, ack, async () => {
         await verifyParticipantMembershipById(roomId, participantId);
-        const result = auctionEngine.setPaused(roomId, participantId, true);
+        const result = await auctionEngine.setPaused(roomId, participantId, true);
         if (!result.ok) {
           socket.emit('room:error', { code: result.code, error: result.error });
           return result;
@@ -564,7 +564,7 @@ export function createRoomSocketServer(
     socket.on('auction:resume', async (ack) => {
       await runAuctionAction(socket, ack, async () => {
         await verifyParticipantMembershipById(roomId, participantId);
-        const result = auctionEngine.setPaused(roomId, participantId, false);
+        const result = await auctionEngine.setPaused(roomId, participantId, false);
         if (!result.ok) {
           socket.emit('room:error', { code: result.code, error: result.error });
           return result;

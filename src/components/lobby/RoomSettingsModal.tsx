@@ -39,7 +39,6 @@ export function RoomSettingsModal({
   const [minSquad, setMinSquad] = useState(room.minSquad);
   const [maxSquad, setMaxSquad] = useState(room.maxSquad);
   const [timerSeconds, setTimerSeconds] = useState(room.timerSeconds);
-  const [bidIncrement, setBidIncrement] = useState(room.bidIncrement);
   const [localError, setLocalError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -50,7 +49,6 @@ export function RoomSettingsModal({
       setMinSquad(room.minSquad);
       setMaxSquad(room.maxSquad);
       setTimerSeconds(room.timerSeconds);
-      setBidIncrement(room.bidIncrement);
       setLocalError(null);
     }
   }, [isOpen, room]);
@@ -89,7 +87,6 @@ export function RoomSettingsModal({
         minSquad,
         maxSquad,
         timerSeconds,
-        bidIncrement,
       });
     } catch (err) {
       setLocalError(
@@ -281,34 +278,21 @@ export function RoomSettingsModal({
             <div className="flex items-center justify-between mb-2">
               <span className="font-game text-xs font-black uppercase text-white/80 flex items-center gap-1.5">
                 <TrendingUp className="w-4 h-4 text-[#B8F34A]" />
-                <span>BID INCREMENT</span>
+                <span>OFFICIAL BID INCREMENTS</span>
               </span>
               <span className="font-numbers font-black text-xs text-[#B8F34A]">
-                +₹{bidIncrement >= 1 ? `${bidIncrement} Cr` : `${Math.round(bidIncrement * 100)} L`}
+                +₹10 L / +₹25 L
               </span>
             </div>
-            <div className="grid grid-cols-3 gap-2">
-              {[
-                { label: '+25 L', val: 0.25 },
-                { label: '+50 L', val: 0.5 },
-                { label: '+1.0 Cr', val: 1.0 },
-              ].map((inc) => (
-                <button
-                  key={inc.val}
-                  type="button"
-                  onClick={() => {
-                    playSound('selection');
-                    setBidIncrement(inc.val);
-                  }}
-                  className={`py-2 rounded-xl font-game font-black text-xs border cursor-pointer ${
-                    bidIncrement === inc.val
-                      ? 'bg-[#B8F34A] text-[#071B35] border-white'
-                      : 'bg-[#071B35] text-white/70 border-white/10'
-                  }`}
-                >
-                  {inc.label}
-                </button>
-              ))}
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <div className="py-2 px-3 rounded-xl bg-[#0B1E38] border border-white/10 flex items-center justify-between">
+                <span className="text-white/70 font-game">&lt; ₹1 Cr</span>
+                <span className="font-numbers font-black text-[#35C5E8]">+₹10 L</span>
+              </div>
+              <div className="py-2 px-3 rounded-xl bg-[#0B1E38] border border-white/10 flex items-center justify-between">
+                <span className="text-white/70 font-game">≥ ₹1 Cr</span>
+                <span className="font-numbers font-black text-[#B8F34A]">+₹25 L</span>
+              </div>
             </div>
           </div>
 

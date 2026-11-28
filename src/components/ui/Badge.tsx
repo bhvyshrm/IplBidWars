@@ -53,6 +53,7 @@ export function RoleBadge({ role, size = 'sm' }: { role: PlayerRole; size?: 'xs'
     Bowler: { variant: 'purple', label: 'Bowler' },
     'All-Rounder': { variant: 'lime', label: 'All-Rounder' },
     Wicketkeeper: { variant: 'orange', label: 'Wicketkeeper' },
+    Spinner: { variant: 'gold', label: 'Spinner' },
   };
 
   const config = roleConfig[role] || { variant: 'default', label: role };

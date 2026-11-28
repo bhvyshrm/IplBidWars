@@ -1,14 +1,16 @@
 import { z } from 'zod';
 import type { PlayerCategoryRole } from '@/db/schema';
+import { MAIN_SET_CODES } from '@/lib/auction-rules';
 
 export const PLAYER_ROLES: readonly PlayerCategoryRole[] = [
   'Batter',
   'Bowler',
   'All-rounder',
   'Wicketkeeper',
+  'Spinner',
 ] as const;
 
-export const STANDARD_BASE_PRICE_TIERS = [2.0, 1.5, 1.0, 0.75, 0.5, 0.3] as const;
+export const STANDARD_BASE_PRICE_TIERS = [2.0, 1.0, 0.5] as const;
 
 export function cleanPlayerText(value: string): string {
   return value.trim().replace(/\s+/g, ' ');
@@ -19,7 +21,8 @@ export function normalizePlayerName(name: string): string {
 }
 
 export function isOverseasNationality(nationality: string): boolean {
-  return cleanPlayerText(nationality).toLowerCase() !== 'india';
+  const n = cleanPlayerText(nationality).toLowerCase();
+  return n !== 'india' && n !== 'indian';
 }
 
 const optionalNullableString = (maxLen: number) =>
@@ -78,6 +81,7 @@ export const verifiedPlayerStatsSchema = z
   .optional();
 
 export const createPlayerSchema = z.object({
+  playerCode: optionalNullableString(24),
   fullName: z
     .string()
     .transform(cleanPlayerText)
@@ -87,6 +91,9 @@ export const createPlayerSchema = z.object({
         .min(2, 'Full name must be at least 2 characters.')
         .max(120, 'Full name must be at most 120 characters.')
     ),
+  setCode: z.enum(MAIN_SET_CODES).optional(),
+  setCategory: z.string().trim().max(80).optional(),
+  playerTier: z.enum(['Indian', 'Overseas', 'Indian A']).optional(),
   nationality: z
     .string()
     .transform(cleanPlayerText)
@@ -101,7 +108,8 @@ export const createPlayerSchema = z.object({
     .transform((v) => (v === undefined ? null : v))
     .optional(),
   primaryRole: z.enum(PLAYER_ROLES, {
-    message: 'Primary role must be Batter, Bowler, All-rounder, or Wicketkeeper.',
+    message:
+      'Primary role must be Batter, Bowler, All-rounder, Wicketkeeper, or Spinner.',
   }),
   battingStyle: z
     .string()
@@ -109,14 +117,18 @@ export const createPlayerSchema = z.object({
     .pipe(
       z
         .string()
-        .min(2, 'Batting style is required.')
+        .min(1, 'Batting style is required.')
         .max(80, 'Batting style must be at most 80 characters.')
     ),
   bowlingStyle: optionalNullableString(80),
+  cappedStatus: z.enum(['Capped', 'Uncapped']).optional(),
   basePrice: z.coerce
     .number()
     .positive('Base price must be greater than 0.')
     .max(50, 'Base price cannot exceed ₹50.00 Cr.'),
+  priceTier: z.enum(['Premium', 'Established', 'Emerging']).optional(),
+  pricingReason: z.string().trim().max(400).optional(),
+  avatarId: z.string().trim().max(64).optional(),
   previousFranchise: optionalNullableString(80),
   profileImageUrl: optionalProfileImageUrl,
   stats: verifiedPlayerStatsSchema
@@ -132,6 +144,9 @@ export const updatePlayerSchema = z
       .transform(cleanPlayerText)
       .pipe(z.string().min(2).max(120))
       .optional(),
+    setCode: z.enum(MAIN_SET_CODES).optional(),
+    setCategory: z.string().trim().max(80).optional(),
+    playerTier: z.enum(['Indian', 'Overseas', 'Indian A']).optional(),
     nationality: z
       .string()
       .transform(cleanPlayerText)
@@ -144,10 +159,13 @@ export const updatePlayerSchema = z
     battingStyle: z
       .string()
       .transform(cleanPlayerText)
-      .pipe(z.string().min(2).max(80))
+      .pipe(z.string().min(1).max(80))
       .optional(),
     bowlingStyle: optionalNullableString(80).optional(),
+    cappedStatus: z.enum(['Capped', 'Uncapped']).optional(),
     basePrice: z.coerce.number().positive().max(50).optional(),
+    priceTier: z.enum(['Premium', 'Established', 'Emerging']).optional(),
+    pricingReason: z.string().trim().max(400).optional(),
     previousFranchise: optionalNullableString(80).optional(),
     profileImageUrl: optionalProfileImageUrl.optional(),
     stats: verifiedPlayerStatsSchema,
@@ -165,7 +183,12 @@ export const playerFilterSchema = z.object({
   search: z.string().trim().max(120).optional(),
   nationality: z.string().trim().max(80).optional(),
   role: z.enum(PLAYER_ROLES).optional(),
+  setCode: z.string().trim().max(4).optional(),
+  cappedStatus: z.enum(['Capped', 'Uncapped']).optional(),
+  priceTier: z.enum(['Premium', 'Established', 'Emerging']).optional(),
   availableOnly: z.boolean().optional(),
+  page: z.coerce.number().int().min(1).optional(),
+  limit: z.coerce.number().int().min(1).max(500).optional(),
 });
 
 export type CreatePlayerInput = z.infer<typeof createPlayerSchema>;

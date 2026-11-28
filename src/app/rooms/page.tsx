@@ -48,7 +48,7 @@ function RoomsContent() {
   const [minSquad, setMinSquad] = useState<number>(15);
   const [maxSquad, setMaxSquad] = useState<number>(25);
   const [auctionTimer, setAuctionTimer] = useState<number>(15);
-  const [bidIncrement, setBidIncrement] = useState<number>(0.5);
+  const bidIncrement = 0.1;
   const [selectedFranchiseId, setSelectedFranchiseId] = useState<string>('blr-titans');
 
   // Join Room Form State
@@ -529,39 +529,26 @@ function RoomsContent() {
                   </div>
                 </div>
 
-                {/* Bid Increment */}
+                {/* Bid Increment Rules (Fixed Official Two-Tier Rule) */}
                 <div className="bg-[#071B35]/80 border border-white/15 rounded-2xl p-4 sm:col-span-2">
                   <div className="flex items-center justify-between mb-2">
                     <span className="font-game text-xs font-black uppercase text-white/80 flex items-center gap-1.5">
                       <TrendingUp className="w-4 h-4 text-[#B8F34A]" />
-                      <span>BID INCREMENT</span>
+                      <span>OFFICIAL BID INCREMENT RULES</span>
                     </span>
                     <span className="font-numbers font-black text-xs text-[#B8F34A]">
-                      +₹{bidIncrement >= 1 ? `${bidIncrement} Cr` : `${Math.round(bidIncrement * 100)} L`}
+                      +₹10 L / +₹25 L
                     </span>
                   </div>
-                  <div className="grid grid-cols-3 gap-2">
-                    {[
-                      { label: '+25 L', val: 0.25 },
-                      { label: '+50 L (Default)', val: 0.5 },
-                      { label: '+1.0 Cr', val: 1.0 },
-                    ].map((inc) => (
-                      <button
-                        key={inc.val}
-                        type="button"
-                        onClick={() => {
-                          playSound('selection');
-                          setBidIncrement(inc.val);
-                        }}
-                        className={`py-2 rounded-xl font-game font-black text-xs uppercase border transition-all cursor-pointer ${
-                          bidIncrement === inc.val
-                            ? 'bg-[#B8F34A] text-[#071B35] border-white shadow-[0_0_10px_rgba(184,243,74,0.4)]'
-                            : 'bg-[#071B35] text-white/70 border-white/10 hover:border-white/30'
-                        }`}
-                      >
-                        {inc.label}
-                      </button>
-                    ))}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                    <div className="py-2 px-3 rounded-xl bg-[#0B1E38] border border-[#35C5E8]/30 flex items-center justify-between">
+                      <span className="text-white/75 font-game">Below ₹1 Crore</span>
+                      <span className="font-numbers font-black text-[#35C5E8]">+₹10 Lakh</span>
+                    </div>
+                    <div className="py-2 px-3 rounded-xl bg-[#0B1E38] border border-[#B8F34A]/30 flex items-center justify-between">
+                      <span className="text-white/75 font-game">₹1 Crore or above</span>
+                      <span className="font-numbers font-black text-[#B8F34A]">+₹25 Lakh</span>
+                    </div>
                   </div>
                 </div>
               </div>

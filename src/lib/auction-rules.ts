@@ -1,0 +1,114 @@
+/**
+ * Authoritative IPL Bid Wars auction pricing, set catalog, and bid increment rules.
+ * Shared across backend validation, auction engine, and frontend UI.
+ */
+
+export const OFFICIAL_BASE_PRICES_CRORES = [2.0, 1.0, 0.5] as const;
+export type OfficialBasePriceCrores = (typeof OFFICIAL_BASE_PRICES_CRORES)[number];
+
+export const OFFICIAL_BASE_PRICE_INR: Record<number, number> = {
+  2.0: 20_000_000,
+  1.0: 10_000_000,
+  0.5: 5_000_000,
+};
+
+export type PriceTier = 'Premium' | 'Established' | 'Emerging';
+
+export interface AuctionSetMeta {
+  code: string;
+  name: string;
+  category: string;
+  playerTier: 'Indian' | 'Overseas' | 'Indian A' | 'Dynamic';
+  primaryRole: string;
+  requiredCount: number;
+  order: number;
+}
+
+export const OFFICIAL_AUCTION_SETS: readonly AuctionSetMeta[] = [
+  { code: 'A', name: 'Set A — Indian Batters', category: 'Indian Batters', playerTier: 'Indian', primaryRole: 'Batter', requiredCount: 35, order: 1 },
+  { code: 'B', name: 'Set B — Overseas Batters', category: 'Overseas Batters', playerTier: 'Overseas', primaryRole: 'Batter', requiredCount: 25, order: 2 },
+  { code: 'C', name: 'Set C — Indian Bowlers', category: 'Indian Bowlers', playerTier: 'Indian', primaryRole: 'Bowler', requiredCount: 25, order: 3 },
+  { code: 'D', name: 'Set D — Overseas Bowlers', category: 'Overseas Bowlers', playerTier: 'Overseas', primaryRole: 'Bowler', requiredCount: 25, order: 4 },
+  { code: 'E', name: 'Set E — Indian All-rounders', category: 'Indian All-rounders', playerTier: 'Indian', primaryRole: 'All-rounder', requiredCount: 35, order: 5 },
+  { code: 'F', name: 'Set F — Overseas All-rounders', category: 'Overseas All-rounders', playerTier: 'Overseas', primaryRole: 'All-rounder', requiredCount: 25, order: 6 },
+  { code: 'G', name: 'Set G — Indian Wicketkeepers', category: 'Indian Wicketkeepers', playerTier: 'Indian', primaryRole: 'Wicketkeeper', requiredCount: 10, order: 7 },
+  { code: 'H', name: 'Set H — Overseas Wicketkeepers', category: 'Overseas Wicketkeepers', playerTier: 'Overseas', primaryRole: 'Wicketkeeper', requiredCount: 10, order: 8 },
+  { code: 'I', name: 'Set I — Indian Spinners', category: 'Indian Spinners', playerTier: 'Indian', primaryRole: 'Spinner', requiredCount: 30, order: 9 },
+  { code: 'J', name: 'Set J — Overseas Spinners', category: 'Overseas Spinners', playerTier: 'Overseas', primaryRole: 'Spinner', requiredCount: 20, order: 10 },
+  { code: 'K', name: 'Set K — Indian A Batters', category: 'Indian A Batters', playerTier: 'Indian A', primaryRole: 'Batter', requiredCount: 20, order: 11 },
+  { code: 'L', name: 'Set L — Indian A Bowlers', category: 'Indian A Bowlers', playerTier: 'Indian A', primaryRole: 'Bowler', requiredCount: 10, order: 12 },
+  { code: 'M', name: 'Set M — Indian A Spinners', category: 'Indian A Spinners', playerTier: 'Indian A', primaryRole: 'Spinner', requiredCount: 10, order: 13 },
+  { code: 'N', name: 'Set N — Indian A All-rounders', category: 'Indian A All-rounders', playerTier: 'Indian A', primaryRole: 'All-rounder', requiredCount: 10, order: 14 },
+  { code: 'P', name: 'Set P — Indian A Wicketkeepers', category: 'Indian A Wicketkeepers', playerTier: 'Indian A', primaryRole: 'Wicketkeeper', requiredCount: 10, order: 15 },
+  { code: 'O', name: 'Set O — Unsold Players', category: 'Unsold Players', playerTier: 'Dynamic', primaryRole: 'Dynamic', requiredCount: 0, order: 99 },
+] as const;
+
+export const MAIN_SET_CODES = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'P'] as const;
+
+export function getSetMeta(setCode: string): AuctionSetMeta | undefined {
+  return OFFICIAL_AUCTION_SETS.find((s) => s.code === setCode);
+}
+
+/**
+ * Convert Crores to integer Lakhs to avoid IEEE-754 floating-point drift.
+ */
+export function croresToLakhs(amountCrores: number): number {
+  return Math.round(amountCrores * 100);
+}
+
+export function lakhsToCrores(lakhs: number): number {
+  return Number((lakhs / 100).toFixed(2));
+}
+
+/**
+ * Mandatory two-tier IPL Bid Wars increment rule:
+ * - Current bid < ₹1 Crore (< 100 Lakhs): +₹10 Lakh (+0.10 Cr)
+ * - Current bid >= ₹1 Crore (>= 100 Lakhs): +₹25 Lakh (+0.25 Cr)
+ */
+export function getNextBidIncrement(currentBidCrores: number): number {
+  const currentLakhs = croresToLakhs(currentBidCrores);
+  return currentLakhs < 100 ? 0.1 : 0.25;
+}
+
+/**
+ * Computes the exact next valid bid in Crores.
+ * When currentBidCrores is null (opening bid), returns basePriceCrores.
+ */
+export function calculateNextValidBid(
+  currentBidCrores: number | null,
+  basePriceCrores: number
+): number {
+  if (currentBidCrores === null) {
+    return lakhsToCrores(croresToLakhs(basePriceCrores));
+  }
+  const currentLakhs = croresToLakhs(currentBidCrores);
+  const incrementLakhs = currentLakhs < 100 ? 10 : 25;
+  return lakhsToCrores(currentLakhs + incrementLakhs);
+}
+
+/**
+ * Maps an official base price in Crores to INR rupees and price tier.
+ */
+export function getBasePriceInr(basePriceCrores: number): number {
+  const lakhs = croresToLakhs(basePriceCrores);
+  if (lakhs === 200) return 20_000_000;
+  if (lakhs === 100) return 10_000_000;
+  if (lakhs === 50) return 5_000_000;
+  return lakhs * 100_000;
+}
+
+export function getPriceTierFromBasePrice(basePriceCrores: number): PriceTier {
+  const lakhs = croresToLakhs(basePriceCrores);
+  if (lakhs >= 200) return 'Premium';
+  if (lakhs >= 100) return 'Established';
+  return 'Emerging';
+}
+
+export function formatBasePriceLabel(basePriceCrores: number): string {
+  const lakhs = croresToLakhs(basePriceCrores);
+  if (lakhs === 200) return '₹2 Crore';
+  if (lakhs === 100) return '₹1 Crore';
+  if (lakhs === 50) return '₹50 Lakh';
+  if (lakhs >= 100) return `₹${(lakhs / 100).toFixed(2)} Cr`;
+  return `₹${lakhs} L`;
+}

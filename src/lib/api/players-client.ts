@@ -42,12 +42,19 @@ export function fetchPlayersApi(filters: PlayerFilterInput = {}): Promise<{
   players: PublicPlayerRecord[];
   total: number;
   availableCount: number;
+  page?: number;
+  limit?: number;
 }> {
   const params = new URLSearchParams();
   if (filters.search) params.set('search', filters.search);
   if (filters.nationality) params.set('nationality', filters.nationality);
   if (filters.role) params.set('role', filters.role);
+  if (filters.setCode) params.set('setCode', filters.setCode);
+  if (filters.cappedStatus) params.set('cappedStatus', filters.cappedStatus);
+  if (filters.priceTier) params.set('priceTier', filters.priceTier);
   if (filters.availableOnly) params.set('available', 'true');
+  if (filters.page) params.set('page', String(filters.page));
+  if (filters.limit) params.set('limit', String(filters.limit));
 
   const query = params.toString();
   return requestJson(`/api/players${query ? `?${query}` : ''}`, {

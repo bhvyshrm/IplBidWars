@@ -37,6 +37,7 @@ export function SquadRosterTable({ players }: SquadRosterTableProps) {
     { id: 'ALL', label: 'All Players' },
     { id: 'Batter', label: 'Batters' },
     { id: 'Bowler', label: 'Bowlers' },
+    { id: 'Spinner', label: 'Spinners' },
     { id: 'All-Rounder', label: 'All-Rounders' },
     { id: 'Wicketkeeper', label: 'Wicketkeepers' },
   ];

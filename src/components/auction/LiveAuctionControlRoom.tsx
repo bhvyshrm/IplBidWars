@@ -35,7 +35,12 @@ import { FranchiseBadge } from '@/components/game/FranchiseBadge';
 import { AudioControlPill } from '@/components/audio/AudioControlPill';
 import { useAudio } from '@/context/AudioContext';
 import { FRANCHISE_CATALOG } from '@/lib/franchises';
-import { AUCTION_PLAYER_CATALOG } from '@/lib/realtime/auction-engine';
+import { AUCTION_PLAYER_CATALOG } from '@/lib/player-catalog';
+import {
+  calculateNextValidBid,
+  croresToLakhs,
+  getNextBidIncrement,
+} from '@/lib/auction-rules';
 import {
   mapSessionPlayerToUiPlayer,
   mapSessionToAuctionStateSnapshot,
@@ -98,7 +103,7 @@ function buildInitialDemoAuction(
     previousBid: null,
     leadingFranchiseId: null,
     leadingParticipantId: null,
-    bidIncrement: 0.5,
+    bidIncrement: getNextBidIncrement(firstPlayer.basePrice),
     nextValidBid: firstPlayer.basePrice,
     timerDuration: 15,
     remainingSeconds: 15,
@@ -109,6 +114,7 @@ function buildInitialDemoAuction(
       id: p.id,
       status: idx === 0 ? 'IN_AUCTION' : 'UPCOMING',
     })),
+    setOUnSoldLog: [],
     activity: [
       {
         id: `demo-open-${Date.now()}`,
@@ -510,6 +516,30 @@ export function LiveAuctionControlRoom({
             };
           } else {
             playSound('player-unsold');
+            const isCapped = player.cappedStatus !== 'Uncapped';
+            const nextSetO =
+              isCapped &&
+              player.setCode !== 'O' &&
+              !prev.setOUnSoldLog.some((e) => e.playerId === player.id)
+                ? [
+                    {
+                      playerId: player.id,
+                      playerCode: player.playerCode ?? player.id,
+                      playerName: player.name,
+                      originalSet: player.setCode ?? 'A',
+                      nationality: player.nationality,
+                      primaryRole: player.role,
+                      playerStatus: player.cappedStatus ?? 'Capped',
+                      basePrice: player.basePrice,
+                      basePriceInr:
+                        player.basePriceInr ??
+                        croresToLakhs(player.basePrice) * 100_000,
+                      auctionRemarks: `Marked Unsold at ${formatCrores(player.basePrice)}.`,
+                      createdAt: new Date().toISOString(),
+                    },
+                    ...prev.setOUnSoldLog,
+                  ]
+                : prev.setOUnSoldLog;
             const evt: AuctionActivityItem = {
               id: `demo-unsold-${Date.now()}`,
               timestamp: formatTimeNow(),
@@ -517,7 +547,9 @@ export function LiveAuctionControlRoom({
               playerId: player.id,
               playerName: player.name,
               amount: 0,
-              message: `UNSOLD: ${player.name} received no bids.`,
+              message: isCapped
+                ? `UNSOLD: ${player.name} received no bids. Recorded in Set O.`
+                : `UNSOLD: ${player.name} received no bids (Uncapped — excluded from Set O).`,
             };
             return {
               ...prev,
@@ -525,6 +557,7 @@ export function LiveAuctionControlRoom({
               remainingSeconds: 0,
               hammerStage: 0,
               players: updatedPlayers,
+              setOUnSoldLog: nextSetO,
               activity: [evt, ...prev.activity],
               lastOutcome: { type: 'UNSOLD', playerId: player.id, price: 0 },
             };
@@ -609,7 +642,8 @@ export function LiveAuctionControlRoom({
         previousBid: prevBid,
         currentBid: bidAmt,
         leadingFranchiseId: myFranchise.id,
-        nextValidBid: Number((bidAmt + prev.bidIncrement).toFixed(2)),
+        bidIncrement: getNextBidIncrement(bidAmt),
+        nextValidBid: calculateNextValidBid(bidAmt, player.basePrice),
         remainingSeconds: prev.timerDuration,
         hammerStage: 0,
         activity: [evt, ...prev.activity],
@@ -800,7 +834,8 @@ export function LiveAuctionControlRoom({
         previousBid: prevBid,
         currentBid: bidAmt,
         leadingFranchiseId: rival.id,
-        nextValidBid: Number((bidAmt + prev.bidIncrement).toFixed(2)),
+        bidIncrement: getNextBidIncrement(bidAmt),
+        nextValidBid: calculateNextValidBid(bidAmt, player.basePrice),
         remainingSeconds: prev.timerDuration,
         hammerStage: 0,
         activity: [evt, ...prev.activity],
@@ -1180,6 +1215,7 @@ export function LiveAuctionControlRoom({
                 lotNumber={auction.currentPlayerIndex + 1}
                 totalLots={catalogPlayers.length}
                 currentBid={auction.currentBid}
+                nextValidBid={auction.nextValidBid}
                 leadingFranchise={leadingFranchise}
                 auctionStatus={auction.status}
                 onOpenProfile={() => setProfilePlayer(activePlayer)}
@@ -1190,7 +1226,6 @@ export function LiveAuctionControlRoom({
                 auctionStatus={auction.status}
                 currentBid={auction.currentBid}
                 nextValidBid={auction.nextValidBid}
-                bidIncrement={auction.bidIncrement}
                 timerSeconds={auction.remainingSeconds}
                 maxTimerSeconds={auction.timerDuration}
                 hammerStage={auction.hammerStage}
@@ -1215,7 +1250,9 @@ export function LiveAuctionControlRoom({
                 activity={auction.activity}
                 franchises={auction.franchises}
                 playersCatalog={catalogPlayers}
+                setOUnSoldLog={auction.setOUnSoldLog}
                 isDemo={isDemo}
+                onInspectPlayer={(p) => setProfilePlayer(p)}
               />
             </div>
           </div>
@@ -1237,7 +1274,9 @@ export function LiveAuctionControlRoom({
                 activity={auction.activity}
                 franchises={auction.franchises}
                 playersCatalog={catalogPlayers}
+                setOUnSoldLog={auction.setOUnSoldLog}
                 isDemo={isDemo}
+                onInspectPlayer={(p) => setProfilePlayer(p)}
               />
             </div>
           </div>

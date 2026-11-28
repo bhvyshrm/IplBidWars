@@ -1,4 +1,11 @@
-export type PlayerRole = 'Batter' | 'Bowler' | 'All-Rounder' | 'Wicketkeeper';
+import type { CartoonAvatarConfig } from '@/lib/avatar-system';
+
+export type PlayerRole =
+  | 'Batter'
+  | 'Bowler'
+  | 'All-Rounder'
+  | 'Wicketkeeper'
+  | 'Spinner';
 
 export interface PlayerStats {
   matches?: number;
@@ -18,7 +25,11 @@ export interface PlayerStats {
 
 export interface Player {
   id: string;
+  playerCode?: string | null;
   name: string;
+  setCode?: string;
+  setCategory?: string;
+  playerTier?: string;
   role: PlayerRole;
   subRole?: string;
   nationality: string;
@@ -26,7 +37,14 @@ export interface Player {
   age?: number | null;
   battingStyle: string;
   bowlingStyle?: string | null;
-  basePrice: number; // In Crores (e.g., 2.0)
+  cappedStatus?: string;
+  isCapped?: boolean;
+  basePrice: number; // In Crores (e.g., 2.0, 1.0, 0.5)
+  basePriceInr?: number; // In Rupees (20000000, 10000000, 5000000)
+  priceTier?: string;
+  pricingReason?: string;
+  avatarId?: string;
+  avatarConfig?: CartoonAvatarConfig | null;
   currentBid?: number;
   status: 'UPCOMING' | 'IN_AUCTION' | 'SOLD' | 'UNSOLD';
   soldPrice?: number;

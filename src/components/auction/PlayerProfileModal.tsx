@@ -5,11 +5,10 @@ import {
   X,
   Globe,
   Shield,
-  TrendingUp,
   Award,
-  Clock,
   Gavel,
   Info,
+  Layers,
 } from 'lucide-react';
 import type { Player } from '@/lib/types';
 import type { AuctionFranchiseState } from '@/lib/realtime/auction-types';
@@ -55,49 +54,6 @@ export function PlayerProfileModal({
   if (!isOpen || !player) return null;
 
   const status = lotStatus || player.status;
-  const stats = player.stats ?? null;
-
-  const battingItems = [
-    stats?.runs !== undefined
-      ? { label: 'Runs', value: String(stats.runs) }
-      : null,
-    stats?.strikeRate !== undefined
-      ? { label: 'Strike Rate', value: String(stats.strikeRate) }
-      : null,
-    stats?.average !== undefined
-      ? { label: 'Batting Avg', value: String(stats.average) }
-      : null,
-    stats?.hundreds !== undefined
-      ? { label: '100s', value: String(stats.hundreds) }
-      : null,
-    stats?.fifties !== undefined
-      ? { label: '50s', value: String(stats.fifties) }
-      : null,
-  ].filter(Boolean) as { label: string; value: string }[];
-
-  const bowlingItems = [
-    stats?.wickets !== undefined
-      ? { label: 'Wickets', value: String(stats.wickets) }
-      : null,
-    stats?.economy !== undefined
-      ? { label: 'Economy', value: String(stats.economy) }
-      : null,
-    stats?.bestFigures !== undefined
-      ? { label: 'Best Figures', value: stats.bestFigures }
-      : null,
-    stats?.average !== undefined && stats?.wickets !== undefined && stats?.runs === undefined
-      ? { label: 'Bowling Avg', value: String(stats.average) }
-      : null,
-  ].filter(Boolean) as { label: string; value: string }[];
-
-  const fieldingItems = [
-    stats?.catches !== undefined
-      ? { label: 'Catches', value: String(stats.catches) }
-      : null,
-    stats?.stumpings !== undefined
-      ? { label: 'Stumpings', value: String(stats.stumpings) }
-      : null,
-  ].filter(Boolean) as { label: string; value: string }[];
 
   return (
     <div
@@ -120,7 +76,7 @@ export function PlayerProfileModal({
           <div className="flex items-center gap-2">
             <Info className="w-4 h-4 text-[#35C5E8]" />
             <span className="font-game font-black text-xs uppercase tracking-widest text-[#35C5E8]">
-              PLAYER SCOUTING PROFILE
+              PLAYER DETAILS & SCOUTING CARD
             </span>
           </div>
           <button
@@ -141,7 +97,7 @@ export function PlayerProfileModal({
           {/* Hero Summary Row */}
           <div className="flex flex-col sm:flex-row items-center sm:items-start gap-4 bg-[#071B35]/90 border border-white/15 rounded-2xl p-4">
             <div
-              className="w-28 h-32 rounded-2xl border-2 border-[#35C5E8]/50 flex items-center justify-center shrink-0 overflow-hidden"
+              className="w-36 h-40 rounded-2xl border-2 border-[#35C5E8]/50 flex items-center justify-center shrink-0 overflow-hidden"
               style={{
                 background: `linear-gradient(180deg, ${player.accentColor || '#35C5E8'}30 0%, #071B35 100%)`,
               }}
@@ -149,14 +105,30 @@ export function PlayerProfileModal({
               <CartoonPlayerArt
                 name={player.name}
                 role={player.role}
+                playerCode={player.playerCode}
+                playerTier={player.playerTier}
+                cappedStatus={player.cappedStatus}
+                avatarConfig={player.avatarConfig}
                 accentColor={player.accentColor}
-                size="md"
+                size="lg"
                 isOverseas={player.isOverseas}
               />
             </div>
 
             <div className="flex-1 min-w-0 text-center sm:text-left">
               <div className="flex flex-wrap items-center justify-center sm:justify-start gap-1.5 mb-1.5">
+                {player.playerCode && (
+                  <span className="font-numbers font-black text-[10px] uppercase px-2 py-0.5 rounded-md bg-[#FFC94A]/20 text-[#FFC94A] border border-[#FFC94A]/40">
+                    {player.playerCode}
+                  </span>
+                )}
+                {player.setCode && (
+                  <span className="font-game font-black text-[10px] uppercase px-2 py-0.5 rounded-md bg-white/10 text-white/85 inline-flex items-center gap-1">
+                    <Layers className="w-3 h-3 text-[#35C5E8]" />
+                    Set {player.setCode}
+                    {player.setCategory ? ` — ${player.setCategory}` : ''}
+                  </span>
+                )}
                 <span className="font-game font-black text-[10px] uppercase px-2 py-0.5 rounded-md bg-[#B8F34A]/20 text-[#B8F34A] border border-[#B8F34A]/40">
                   {player.role}
                 </span>
@@ -166,27 +138,24 @@ export function PlayerProfileModal({
                     OVERSEAS
                   </span>
                 )}
-                <span className="font-game font-bold text-[10px] uppercase px-2 py-0.5 rounded-md bg-white/10 text-white/80">
-                  {player.marqueeTier}
-                </span>
               </div>
 
               <h2 className="font-display text-3xl sm:text-4xl text-white uppercase tracking-wide leading-none">
                 {player.name}
               </h2>
               <p className="text-xs sm:text-sm text-white/75 font-medium mt-1">
-                {player.subRole}
+                {player.subRole || player.battingStyle}
               </p>
 
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 mt-3 text-xs">
                 <div className="bg-[#101C32] rounded-xl px-2.5 py-1.5 border border-white/10">
-                  <span className="text-[10px] text-white/50 block">Country</span>
+                  <span className="text-[10px] text-white/50 block">Nationality</span>
                   <strong className="text-white">{player.nationality}</strong>
                 </div>
                 <div className="bg-[#101C32] rounded-xl px-2.5 py-1.5 border border-white/10">
-                  <span className="text-[10px] text-white/50 block">Age</span>
+                  <span className="text-[10px] text-white/50 block">Capped Status</span>
                   <strong className="text-white">
-                    {player.age ? `${player.age} yrs` : 'N/A'}
+                    {player.cappedStatus || 'Capped'}
                   </strong>
                 </div>
                 <div className="bg-[#101C32] rounded-xl px-2.5 py-1.5 border border-white/10 col-span-2 sm:col-span-1">
@@ -208,16 +177,28 @@ export function PlayerProfileModal({
               </h3>
               <div className="text-xs space-y-1.5">
                 <div className="flex justify-between gap-2">
+                  <span className="text-white/55">Primary Role</span>
+                  <span className="text-white font-semibold text-right">
+                    {player.role}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-2">
                   <span className="text-white/55">Batting Style</span>
                   <span className="text-white font-semibold text-right">
                     {player.battingStyle}
                   </span>
                 </div>
-                {player.bowlingStyle && (
+                <div className="flex justify-between gap-2">
+                  <span className="text-white/55">Bowling Style</span>
+                  <span className="text-white font-semibold text-right">
+                    {player.bowlingStyle || 'None'}
+                  </span>
+                </div>
+                {player.playerTier && (
                   <div className="flex justify-between gap-2">
-                    <span className="text-white/55">Bowling Style</span>
+                    <span className="text-white/55">Player Tier</span>
                     <span className="text-white font-semibold text-right">
-                      {player.bowlingStyle}
+                      {player.playerTier}
                     </span>
                   </div>
                 )}
@@ -236,11 +217,11 @@ export function PlayerProfileModal({
             <div className="bg-[#071B35]/80 border border-white/10 rounded-2xl p-3.5 space-y-2">
               <h3 className="font-game font-black text-xs uppercase tracking-wider text-[#FFC94A] flex items-center gap-1.5">
                 <Gavel className="w-3.5 h-3.5" />
-                Auction Details
+                Auction Status & Valuation
               </h3>
               <div className="text-xs space-y-1.5">
                 <div className="flex justify-between gap-2">
-                  <span className="text-white/55">Lot Status</span>
+                  <span className="text-white/55">Auction Status</span>
                   <span
                     className={`font-game font-black uppercase ${
                       status === 'SOLD'
@@ -257,10 +238,18 @@ export function PlayerProfileModal({
                 </div>
                 <div className="flex justify-between gap-2">
                   <span className="text-white/55">Base Price</span>
-                  <span className="font-numbers font-bold text-white">
+                  <span className="font-numbers font-bold text-[#FFC94A]">
                     {formatCrores(player.basePrice)}
                   </span>
                 </div>
+                {player.priceTier && (
+                  <div className="flex justify-between gap-2">
+                    <span className="text-white/55">Pricing Tier</span>
+                    <span className="font-semibold text-white">
+                      {player.priceTier}
+                    </span>
+                  </div>
+                )}
                 {status === 'IN_AUCTION' && (
                   <div className="flex justify-between gap-2">
                     <span className="text-white/55">Current Bid</span>
@@ -270,7 +259,7 @@ export function PlayerProfileModal({
                   </div>
                 )}
                 {status === 'SOLD' && soldToFranchise && soldPrice !== undefined && (
-                  <div className="flex items-center justify-between gap-2 pt-1 border-t border-white/10">
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/10">
                     <div className="flex items-center gap-1.5">
                       <FranchiseBadge
                         shortName={soldToFranchise.shortName}
@@ -287,105 +276,25 @@ export function PlayerProfileModal({
                     </span>
                   </div>
                 )}
+                {status === 'UNSOLD' && (
+                  <div className="pt-2 border-t border-white/10 text-[11px] text-[#FF9CA3] font-game">
+                    {player.cappedStatus === 'Uncapped'
+                      ? 'Unsold (Uncapped players are excluded from Set O per auction rules).'
+                      : 'Unsold — Recorded in Set O (Dynamic Unsold Players Log).'}
+                  </div>
+                )}
               </div>
             </div>
           </div>
 
-          {/* Career Summary */}
-          <div className="bg-[#071B35]/80 border border-white/10 rounded-2xl p-3.5">
-            <div className="flex items-center justify-between mb-2.5">
-              <h3 className="font-game font-black text-xs uppercase tracking-wider text-[#B8F34A] flex items-center gap-1.5">
-                <TrendingUp className="w-3.5 h-3.5" />
-                Career Summary & Verified Stats
-              </h3>
-              <span className="font-numbers text-xs text-white/70">
-                {stats?.matches !== undefined ? `${stats.matches} Matches` : 'Stats Pending'}
+          {player.pricingReason && (
+            <div className="bg-[#071B35]/70 border border-white/10 rounded-2xl p-3.5 text-xs">
+              <span className="font-game font-black text-[10px] uppercase tracking-wider text-[#35C5E8] block mb-1">
+                VALUATION NOTE
               </span>
+              <p className="text-white/80 leading-relaxed">{player.pricingReason}</p>
             </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {/* Batting Stats */}
-              <div className="bg-[#101C32]/90 border border-white/10 rounded-xl p-3">
-                <span className="font-game font-bold text-[10px] uppercase tracking-wider text-white/55 block mb-2">
-                  BATTING STATISTICS
-                </span>
-                {battingItems.length > 0 ? (
-                  <div className="grid grid-cols-3 gap-2">
-                    {battingItems.map((item) => (
-                      <div key={item.label} className="text-center bg-[#071B35] rounded-lg p-1.5 border border-white/5">
-                        <span className="text-[9px] text-white/50 block">
-                          {item.label}
-                        </span>
-                        <span className="font-numbers font-black text-sm text-white">
-                          {item.value}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-xs text-white/45 italic">
-                    No batting statistics recorded in dataset.
-                  </p>
-                )}
-              </div>
-
-              {/* Bowling Stats */}
-              <div className="bg-[#101C32]/90 border border-white/10 rounded-xl p-3">
-                <span className="font-game font-bold text-[10px] uppercase tracking-wider text-white/55 block mb-2">
-                  BOWLING STATISTICS
-                </span>
-                {bowlingItems.length > 0 ? (
-                  <div className="grid grid-cols-3 gap-2">
-                    {bowlingItems.map((item) => (
-                      <div key={item.label} className="text-center bg-[#071B35] rounded-lg p-1.5 border border-white/5">
-                        <span className="text-[9px] text-white/50 block">
-                          {item.label}
-                        </span>
-                        <span className="font-numbers font-black text-sm text-[#35C5E8]">
-                          {item.value}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-xs text-white/45 italic">
-                    No bowling statistics recorded in dataset.
-                  </p>
-                )}
-              </div>
-            </div>
-
-            {fieldingItems.length > 0 && (
-              <div className="mt-3 bg-[#101C32]/90 border border-white/10 rounded-xl p-3 flex items-center justify-between">
-                <span className="font-game font-bold text-[10px] uppercase tracking-wider text-white/55">
-                  WICKETKEEPING / FIELDING
-                </span>
-                <div className="flex items-center gap-4 text-xs">
-                  {fieldingItems.map((item) => (
-                    <span key={item.label} className="text-white/80">
-                      {item.label}:{' '}
-                      <strong className="font-numbers text-[#FFC94A]">
-                        {item.value}
-                      </strong>
-                    </span>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-
-          {/* Recent Performance (Honest Empty State) */}
-          <div className="bg-[#071B35]/60 border border-dashed border-white/15 rounded-2xl p-3.5 flex items-center gap-3">
-            <Clock className="w-4 h-4 text-white/40 shrink-0" />
-            <div>
-              <h4 className="font-game font-bold text-xs uppercase text-white/75">
-                Recent Match Form
-              </h4>
-              <p className="text-xs text-white/50">
-                Match-by-match recent form logs are not included in the current player dataset.
-              </p>
-            </div>
-          </div>
+          )}
         </div>
       </div>
     </div>

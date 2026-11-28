@@ -55,9 +55,16 @@ export function MyFranchiseDrawer({
     })
     .filter(Boolean) as { player: Player; price: number }[];
 
+  const roleCounts = {
+    Batter: purchasedList.filter((i) => i.player.role === 'Batter').length,
+    Bowler: purchasedList.filter((i) => i.player.role === 'Bowler').length,
+    Spinner: purchasedList.filter((i) => i.player.role === 'Spinner').length,
+    'All-Rounder': purchasedList.filter((i) => i.player.role === 'All-Rounder').length,
+    Wicketkeeper: purchasedList.filter((i) => i.player.role === 'Wicketkeeper').length,
+  };
+
   return (
     <div className="fixed inset-0 z-40 pointer-events-none flex justify-start">
-      {/* Subtle backdrop only on small screens so desktop bidding stays clear */}
       <div
         className="fixed inset-0 bg-black/50 lg:bg-transparent pointer-events-auto lg:pointer-events-none"
         onClick={() => {
@@ -170,11 +177,39 @@ export function MyFranchiseDrawer({
           </div>
         </div>
 
+        {/* Role-wise Squad Composition */}
+        <div className="px-4 py-3 border-b border-white/10 bg-[#051225]/60">
+          <span className="font-game font-black text-[10px] uppercase tracking-wider text-white/60 block mb-2">
+            ROLE-WISE COMPOSITION
+          </span>
+          <div className="grid grid-cols-5 gap-1.5 text-center">
+            {[
+              { label: 'BAT', val: roleCounts.Batter, color: 'text-[#B8F34A]' },
+              { label: 'PACE', val: roleCounts.Bowler, color: 'text-[#FF8138]' },
+              { label: 'SPIN', val: roleCounts.Spinner, color: 'text-[#A855F7]' },
+              { label: 'ALL', val: roleCounts['All-Rounder'], color: 'text-[#FFC94A]' },
+              { label: 'WK', val: roleCounts.Wicketkeeper, color: 'text-[#35C5E8]' },
+            ].map((r) => (
+              <div
+                key={r.label}
+                className="bg-[#101C32] border border-white/10 rounded-xl py-1.5 px-1"
+              >
+                <span className="text-[9px] font-game font-bold text-white/55 block">
+                  {r.label}
+                </span>
+                <span className={`font-numbers font-black text-sm ${r.color}`}>
+                  {r.val}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+
         {/* Purchased Players List */}
         <div className="flex-1 overflow-y-auto p-4">
           <div className="flex items-center justify-between mb-2.5">
             <h3 className="font-game font-black text-xs uppercase tracking-wider text-white">
-              PURCHASED PLAYERS ({purchasedList.length})
+              RECENT PURCHASES ({purchasedList.length})
             </h3>
             <span className="text-[10px] text-white/50 font-game">
               Tap player for profile
@@ -204,6 +239,10 @@ export function MyFranchiseDrawer({
                       <CartoonPlayerArt
                         name={player.name}
                         role={player.role}
+                        playerCode={player.playerCode}
+                        playerTier={player.playerTier}
+                        cappedStatus={player.cappedStatus}
+                        avatarConfig={player.avatarConfig}
                         accentColor={player.accentColor}
                         size="sm"
                         isOverseas={player.isOverseas}
@@ -214,6 +253,7 @@ export function MyFranchiseDrawer({
                         {player.name}
                       </span>
                       <span className="text-[10px] text-white/55 font-game">
+                        {player.playerCode ? `${player.playerCode} • ` : ''}
                         {player.role} • {player.nationality}
                       </span>
                     </div>
