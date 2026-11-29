@@ -143,13 +143,29 @@ export function leaveRoomApi(code: string): Promise<{
   );
 }
 
-export function startAuctionApi(code: string): Promise<{
+export function startAuctionApi(
+  code: string,
+  setCode?: string
+): Promise<{
   room: PublicRoomSnapshot;
   redirectUrl: string;
 }> {
   return requestJson(
     `/api/rooms/${encodeURIComponent(code.toUpperCase())}/start`,
-    { method: 'POST', body: '{}' }
+    { method: 'POST', body: JSON.stringify(setCode ? { setCode } : {}) }
+  );
+}
+
+export function enterSetApi(
+  code: string,
+  setCode: string
+): Promise<{
+  ok: true;
+  session: PublicAuctionSessionSnapshot;
+}> {
+  return requestJson(
+    `/api/rooms/${encodeURIComponent(code.toUpperCase())}/auction/enter-set`,
+    { method: 'POST', body: JSON.stringify({ setCode }) }
   );
 }
 

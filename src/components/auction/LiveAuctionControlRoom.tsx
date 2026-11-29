@@ -18,6 +18,7 @@ import {
   Wifi,
   WifiOff,
   X,
+  Layers,
 } from 'lucide-react';
 import { StadiumIllustration } from '@/components/game/StadiumIllustration';
 import { GameFranchiseBar } from '@/components/auction/GameFranchiseBar';
@@ -31,6 +32,7 @@ import { PlayerProfileModal } from '@/components/auction/PlayerProfileModal';
 import { MyFranchiseDrawer } from '@/components/auction/MyFranchiseDrawer';
 import { ParticipantsDrawer } from '@/components/auction/ParticipantsDrawer';
 import { AuctionHowToPlayModal } from '@/components/auction/AuctionHowToPlayModal';
+import { SetOverviewBrowser } from '@/components/sets/SetOverviewBrowser';
 import { FranchiseBadge } from '@/components/game/FranchiseBadge';
 import { AudioControlPill } from '@/components/audio/AudioControlPill';
 import { useAudio } from '@/context/AudioContext';
@@ -40,7 +42,12 @@ import {
   calculateNextValidBid,
   croresToLakhs,
   getNextBidIncrement,
+  isMainSetCode,
 } from '@/lib/auction-rules';
+import {
+  buildSetOverviewsFromPlayers,
+  toSetOverviewPlayer,
+} from '@/lib/set-overview';
 import {
   mapSessionPlayerToUiPlayer,
   mapSessionToAuctionStateSnapshot,
@@ -64,6 +71,7 @@ import { formatCrores } from '@/lib/utils';
 interface LiveAuctionControlRoomProps {
   initialRoomCode?: string;
   mode?: 'live' | 'demo';
+  initialSetCode?: string;
 }
 
 function formatTimeNow(): string {
@@ -75,9 +83,22 @@ function formatTimeNow(): string {
 
 function buildInitialDemoAuction(
   roomCode: string,
-  userFranchiseId: string
+  userFranchiseId: string,
+  initialSetCode?: string
 ): AuctionStateSnapshot {
-  const firstPlayer = AUCTION_PLAYER_CATALOG[0];
+  const normalizedSet =
+    initialSetCode && isMainSetCode(initialSetCode)
+      ? initialSetCode.toUpperCase()
+      : null;
+  const startIndex = normalizedSet
+    ? Math.max(
+        0,
+        AUCTION_PLAYER_CATALOG.findIndex(
+          (p) => p.setCode?.toUpperCase() === normalizedSet
+        )
+      )
+    : 0;
+  const firstPlayer = AUCTION_PLAYER_CATALOG[startIndex] ?? AUCTION_PLAYER_CATALOG[0];
   const franchises: AuctionFranchiseState[] = FRANCHISE_CATALOG.map((meta) => ({
     ...meta,
     purse: 120,
@@ -97,7 +118,7 @@ function buildInitialDemoAuction(
     roomId: 'demo-room',
     roomCode,
     status: 'ACTIVE',
-    currentPlayerIndex: 0,
+    currentPlayerIndex: startIndex,
     currentPlayerId: firstPlayer.id,
     currentBid: null,
     previousBid: null,
@@ -112,7 +133,7 @@ function buildInitialDemoAuction(
     franchises,
     players: AUCTION_PLAYER_CATALOG.map((p, idx) => ({
       id: p.id,
-      status: idx === 0 ? 'IN_AUCTION' : 'UPCOMING',
+      status: idx === startIndex ? 'IN_AUCTION' : 'UPCOMING',
     })),
     setOUnSoldLog: [],
     activity: [
@@ -136,6 +157,7 @@ function buildInitialDemoAuction(
 export function LiveAuctionControlRoom({
   initialRoomCode = 'BID2026',
   mode = 'live',
+  initialSetCode,
 }: LiveAuctionControlRoomProps) {
   const isDemo = mode === 'demo';
   const normalizedCode = initialRoomCode.toUpperCase().replace(/^#/, '');
@@ -156,7 +178,9 @@ export function LiveAuctionControlRoom({
   );
   const [sessionInitialized, setSessionInitialized] = useState<boolean>(isDemo);
   const [auction, setAuction] = useState<AuctionStateSnapshot | null>(() =>
-    isDemo ? buildInitialDemoAuction(normalizedCode, 'blr-titans') : null
+    isDemo
+      ? buildInitialDemoAuction(normalizedCode, 'blr-titans', initialSetCode)
+      : null
   );
 
   // UI Panels & Modals
@@ -165,6 +189,8 @@ export function LiveAuctionControlRoom({
   const [showParticipantsDrawer, setShowParticipantsDrawer] = useState<boolean>(false);
   const [showMobileActivity, setShowMobileActivity] = useState<boolean>(false);
   const [showGuideModal, setShowGuideModal] = useState<boolean>(false);
+  const [showSetsModal, setShowSetsModal] = useState<boolean>(false);
+  const [isEnteringSet, setIsEnteringSet] = useState<boolean>(false);
   const [overlayDismissedLotId, setOverlayDismissedLotId] = useState<string | null>(null);
 
   // Feedback, Copy & Toasts
@@ -197,7 +223,8 @@ export function LiveAuctionControlRoom({
           setAuction(
             buildInitialDemoAuction(
               parsed.code || normalizedCode,
-              parsed.selectedFranchiseId
+              parsed.selectedFranchiseId,
+              initialSetCode
             )
           );
         }
@@ -205,7 +232,7 @@ export function LiveAuctionControlRoom({
     } catch {
       // ignore storage errors
     }
-  }, [isDemo, normalizedCode]);
+  }, [isDemo, normalizedCode, initialSetCode]);
 
   // Live mode: Fetch authoritative room snapshot from API
   useEffect(() => {
@@ -390,6 +417,7 @@ export function LiveAuctionControlRoom({
     emitPlaceBid,
     emitPassLot,
     emitNextPlayer,
+    emitEnterSet,
     emitReauction,
     emitPauseAuction,
     emitResumeAuction,
@@ -801,6 +829,94 @@ export function LiveAuctionControlRoom({
     );
   };
 
+  const handleEnterSet = async (setCode: string) => {
+    if (!auction) return;
+    const normalizedSet = setCode.trim().toUpperCase();
+
+    if (!isDemo) {
+      setIsEnteringSet(true);
+      const res = await emitEnterSet(normalizedSet);
+      setIsEnteringSet(false);
+      if (!res) {
+        playSound('error');
+        showBanner('error', 'Connection lost. Waiting for server...');
+      } else if (!res.ok) {
+        playSound('error');
+        showBanner('error', res.error);
+      } else {
+        playSound('selection');
+        setOverlayDismissedLotId(null);
+        setShowSetsModal(false);
+        showBanner('success', `Entered Set ${normalizedSet}`);
+      }
+      return;
+    }
+
+    // Demo Mode set entry
+    const currentP = AUCTION_PLAYER_CATALOG[auction.currentPlayerIndex];
+    if (
+      auction.status === 'ACTIVE' &&
+      currentP?.setCode?.toUpperCase() === normalizedSet
+    ) {
+      setShowSetsModal(false);
+      return;
+    }
+
+    if (auction.status === 'ACTIVE' && auction.currentBid !== null) {
+      playSound('error');
+      showBanner(
+        'error',
+        'Finish the current active bidding lot before switching sets.'
+      );
+      return;
+    }
+
+    const nextIdx = AUCTION_PLAYER_CATALOG.findIndex((p, idx) => {
+      const ps = auction.players[idx];
+      return p.setCode?.toUpperCase() === normalizedSet && ps?.status === 'UPCOMING';
+    });
+    if (nextIdx === -1) {
+      playSound('error');
+      showBanner('error', `Set ${normalizedSet} is already completed.`);
+      return;
+    }
+
+    stopCountdown();
+    setOverlayDismissedLotId(null);
+    const nextPlayer = AUCTION_PLAYER_CATALOG[nextIdx];
+    playSound('player-intro');
+
+    setAuction((prev) => {
+      if (!prev) return prev;
+      const updatedPlayers = prev.players.map((ps, idx) => {
+        if (idx === prev.currentPlayerIndex && ps.status === 'IN_AUCTION') {
+          return { ...ps, status: 'UPCOMING' as Player['status'] };
+        }
+        if (idx === nextIdx) {
+          return { ...ps, status: 'IN_AUCTION' as Player['status'] };
+        }
+        return ps;
+      });
+      return {
+        ...prev,
+        status: 'ACTIVE',
+        currentPlayerIndex: nextIdx,
+        currentPlayerId: nextPlayer.id,
+        currentBid: null,
+        previousBid: null,
+        leadingFranchiseId: null,
+        nextValidBid: nextPlayer.basePrice,
+        remainingSeconds: prev.timerDuration,
+        hammerStage: 0,
+        passedFranchiseIds: [],
+        lastOutcome: null,
+        players: updatedPlayers,
+      };
+    });
+    setShowSetsModal(false);
+    showBanner('success', `Entered Set ${normalizedSet}`);
+  };
+
   // Demo-only Rival Counter-Bid & End Lot helpers
   const handleDemoRivalBid = () => {
     if (!isDemo || !auction || auction.status !== 'ACTIVE') return;
@@ -996,6 +1112,30 @@ export function LiveAuctionControlRoom({
   const showUnsoldOverlay =
     auction.status === 'UNSOLD' && overlayDismissedLotId !== activePlayer.id;
 
+  const playerStateById = new Map(auction.players.map((ps) => [ps.id, ps]));
+  const liveOverviewPlayers = catalogPlayers.map((p) => {
+    const ps = playerStateById.get(p.id);
+    return toSetOverviewPlayer(
+      p,
+      ps
+        ? {
+            status: ps.status,
+            soldPrice: ps.soldPrice,
+            soldToFranchiseId: ps.soldToFranchiseId,
+          }
+        : undefined
+    );
+  });
+  const liveSetOverview = buildSetOverviewsFromPlayers(liveOverviewPlayers, {
+    currentPlayerId: activePlayer.id,
+    setOUnSoldLog: auction.setOUnSoldLog,
+    roomStatus: room?.status ?? null,
+  });
+  const enterSetBlockedReason =
+    auction.status === 'ACTIVE' && auction.currentBid !== null
+      ? 'Finish or resolve the active bidding lot before switching to another set.'
+      : null;
+
   return (
     <div className="relative min-h-screen flex flex-col justify-between bg-[#081529] text-white select-none overflow-x-hidden">
       {/* 1. Night Cricket Stadium Background */}
@@ -1093,6 +1233,21 @@ export function LiveAuctionControlRoom({
                   </span>
                 </button>
               )}
+
+            {/* Sets Overview & Preview Toggle */}
+            <button
+              type="button"
+              onClick={() => {
+                playSound('button-click');
+                setShowSetsModal(true);
+              }}
+              data-testid="live-sets-btn"
+              className="arcade-btn arcade-btn-dark px-2.5 py-1.5 text-xs flex items-center gap-1.5 border-[#FFC94A]/45 hover:border-[#FFC94A] text-[#FFC94A]"
+              title="Open Set Overview & Preview"
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">SETS</span>
+            </button>
 
             {/* Participants Panel Toggle */}
             <button
@@ -1219,6 +1374,10 @@ export function LiveAuctionControlRoom({
                 leadingFranchise={leadingFranchise}
                 auctionStatus={auction.status}
                 onOpenProfile={() => setProfilePlayer(activePlayer)}
+                onOpenSets={() => {
+                  playSound('button-click');
+                  setShowSetsModal(true);
+                }}
               />
 
               <GameBiddingPanel
@@ -1353,6 +1512,54 @@ export function LiveAuctionControlRoom({
         isOpen={showGuideModal}
         onClose={() => setShowGuideModal(false)}
       />
+
+      {/* Set Overview & Preview Modal (Synchronized with Live Auction State) */}
+      {showSetsModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-150"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Auction Set Overview & Preview"
+        >
+          <div
+            className="fixed inset-0 bg-[#050E1D]/85 backdrop-blur-md"
+            onClick={() => setShowSetsModal(false)}
+          />
+          <div className="relative z-10 w-full max-w-6xl game-card-elevated border-2 border-[#35C5E8]/55 shadow-[0_24px_80px_rgba(0,0,0,0.9)] overflow-hidden max-h-[92vh] flex flex-col">
+            <div className="flex items-center justify-between px-4 sm:px-5 py-3 bg-[#071B35] border-b border-white/15 shrink-0">
+              <div className="flex items-center gap-2">
+                <Layers className="w-4 h-4 text-[#FFC94A]" />
+                <span className="font-game font-black text-xs sm:text-sm uppercase tracking-wider text-white">
+                  SET OVERVIEW &amp; PREVIEW • ROOM #{normalizedCode}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowSetsModal(false)}
+                className="w-8 h-8 rounded-xl bg-[#101C32] border border-white/20 text-white/75 hover:text-white flex items-center justify-center cursor-pointer"
+                aria-label="Close set overview"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-3.5 sm:p-5 overflow-y-auto">
+              <SetOverviewBrowser
+                sets={liveSetOverview.sets}
+                playersBySet={liveSetOverview.playersBySet}
+                setO={liveSetOverview.setO}
+                franchises={auction.franchises}
+                mode={isDemo ? 'demo' : 'live'}
+                isHost={isHost}
+                isSubmittingEnter={isEnteringSet}
+                enterDisabledReason={enterSetBlockedReason}
+                enterButtonLabel="Enter This Set"
+                onEnterSet={handleEnterSet}
+              />
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -66,12 +66,20 @@ export function TopNavigation({ showDemoBadge = true }: TopNavigationProps) {
             About
           </Link>
           <Link
+            href="/sets"
+            className={`text-xs font-bold tracking-wider uppercase transition-colors flex items-center gap-1.5 ${
+              pathname?.startsWith('/sets') ? 'text-[#C7F36B]' : 'text-[#929BAA] hover:text-[#F8FAFC]'
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5 text-[#35C5E8]" />
+            <span>Auction Sets</span>
+          </Link>
+          <Link
             href="/rooms"
             className={`text-xs font-bold tracking-wider uppercase transition-colors flex items-center gap-1.5 ${
               pathname?.startsWith('/rooms') ? 'text-[#C7F36B]' : 'text-[#929BAA] hover:text-[#F8FAFC]'
             }`}
           >
-            <Layers className="w-3.5 h-3.5" />
             <span>Rooms</span>
           </Link>
           <Link
@@ -148,6 +156,15 @@ export function TopNavigation({ showDemoBadge = true }: TopNavigationProps) {
             className="block py-2 text-sm font-bold uppercase tracking-wider text-[#929BAA] hover:text-[#F8FAFC] transition-colors"
           >
             About
+          </Link>
+          <Link
+            href="/sets"
+            onClick={() => setMobileMenuOpen(false)}
+            className={`block py-2 text-sm font-bold uppercase tracking-wider transition-colors ${
+              pathname?.startsWith('/sets') ? 'text-[#C7F36B]' : 'text-[#F8FAFC] hover:text-[#C7F36B]'
+            }`}
+          >
+            Auction Sets
           </Link>
           <Link
             href="/rooms"

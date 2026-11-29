@@ -3,6 +3,7 @@ import {
   calculateNextValidBid,
   croresToLakhs,
   getNextBidIncrement,
+  isMainSetCode,
   lakhsToCrores,
 } from '@/lib/auction-rules';
 import { getFranchiseById } from '@/lib/franchises';
@@ -12,6 +13,7 @@ import {
 } from '@/lib/auction-mappers';
 import {
   advanceNextPlayerInSession,
+  enterSetInSession,
   passLotInSession,
   placeBidInSession,
   reauctionLotInSession,
@@ -739,6 +741,143 @@ export class AuctionEngineManager {
         playerName: nextCatalogPlayer.name,
         amount: nextCatalogPlayer.basePrice,
         message: `Auction opened for ${nextCatalogPlayer.name} at base price ${formatCrShort(nextCatalogPlayer.basePrice)}.`,
+      });
+
+      state.updatedAt = new Date().toISOString();
+      return { ok: true, auction: this.cloneState(state) };
+    });
+  }
+
+  public async enterSet(
+    roomId: string,
+    participantId: string,
+    rawSetCode: string
+  ): Promise<AuctionActionResult> {
+    const setCode = rawSetCode.trim().toUpperCase();
+    if (!isMainSetCode(setCode)) {
+      return {
+        ok: false,
+        code: 'INVALID_SET_CODE',
+        error:
+          setCode === 'O'
+            ? 'Set O is the dynamic Unsold Players log and cannot be entered as a standard auction set.'
+            : `Invalid auction set "${rawSetCode}".`,
+      };
+    }
+
+    return this.withRoomLock(roomId, async () => {
+      const entry = this.rooms.get(roomId);
+      if (!entry) {
+        return {
+          ok: false,
+          code: 'AUCTION_NOT_INITIALIZED',
+          error: 'Auction state is not initialized for this room.',
+        };
+      }
+
+      const { room, state } = entry;
+      if (room.hostParticipantId !== participantId) {
+        return {
+          ok: false,
+          code: 'FORBIDDEN',
+          error: 'Only the room host can enter an auction set.',
+        };
+      }
+
+      if (entry.hasDbSession) {
+        const dbRes = await enterSetInSession(roomId, participantId, setCode);
+        if (!dbRes.ok) {
+          return dbRes;
+        }
+        this.mergeDbSnapshot(entry, dbRes.session, {
+          resetTimer: true,
+          preserveActivity: true,
+        });
+        const nextP = entry.catalogById.get(entry.state.currentPlayerId);
+        if (nextP) {
+          this.pushActivity(entry.state, {
+            id: `evt-set-${Date.now()}`,
+            timestamp: formatTimeNow(),
+            type: 'LOT_OPEN',
+            playerId: nextP.id,
+            playerName: nextP.name,
+            amount: nextP.basePrice,
+            message: `Entered Set ${setCode} — Auction opened for ${nextP.name} (${nextP.playerCode ?? `Set ${setCode}`}) at ${formatCrShort(nextP.basePrice)}.`,
+          });
+        }
+        return { ok: true, auction: this.cloneState(entry.state) };
+      }
+
+      if (state.status === 'COMPLETED') {
+        return {
+          ok: false,
+          code: 'AUCTION_COMPLETED',
+          error: 'This auction is already completed and results are read-only.',
+        };
+      }
+
+      const currentPlayer = entry.catalogById.get(state.currentPlayerId);
+      if (
+        state.status === 'ACTIVE' &&
+        currentPlayer?.setCode?.toUpperCase() === setCode
+      ) {
+        return { ok: true, auction: this.cloneState(state) };
+      }
+
+      const nextIdx = state.players.findIndex((ps) => {
+        const p = entry.catalogById.get(ps.id);
+        return p?.setCode?.toUpperCase() === setCode && ps.status === 'UPCOMING';
+      });
+      if (nextIdx === -1) {
+        return {
+          ok: false,
+          code: 'SET_COMPLETED',
+          error: `Set ${setCode} is already completed. Results are read-only.`,
+        };
+      }
+
+      if (state.status === 'ACTIVE' && state.currentBid !== null) {
+        return {
+          ok: false,
+          code: 'BIDDING_IN_PROGRESS',
+          error:
+            'Complete or resolve the current active bidding lot before switching to another set.',
+        };
+      }
+
+      if (
+        state.status === 'ACTIVE' &&
+        state.players[state.currentPlayerIndex]?.status === 'IN_AUCTION'
+      ) {
+        state.players[state.currentPlayerIndex].status = 'UPCOMING';
+      }
+
+      const nextPlayerState = state.players[nextIdx];
+      const nextCatalogPlayer = entry.catalogById.get(nextPlayerState.id)!;
+
+      nextPlayerState.status = 'IN_AUCTION';
+      state.status = 'ACTIVE';
+      state.currentPlayerIndex = nextIdx;
+      state.currentPlayerId = nextCatalogPlayer.id;
+      state.currentBid = null;
+      state.previousBid = null;
+      state.leadingFranchiseId = null;
+      state.leadingParticipantId = null;
+      state.bidIncrement = getNextBidIncrement(nextCatalogPlayer.basePrice);
+      state.nextValidBid = nextCatalogPlayer.basePrice;
+      state.remainingSeconds = state.timerDuration;
+      state.hammerStage = 0;
+      state.passedFranchiseIds = [];
+      state.lastOutcome = null;
+
+      this.pushActivity(state, {
+        id: `evt-set-${Date.now()}`,
+        timestamp: formatTimeNow(),
+        type: 'LOT_OPEN',
+        playerId: nextCatalogPlayer.id,
+        playerName: nextCatalogPlayer.name,
+        amount: nextCatalogPlayer.basePrice,
+        message: `Entered Set ${setCode} — Auction opened for ${nextCatalogPlayer.name} at ${formatCrShort(nextCatalogPlayer.basePrice)}.`,
       });
 
       state.updatedAt = new Date().toISOString();

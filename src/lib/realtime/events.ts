@@ -77,7 +77,10 @@ export interface ClientToServerEvents {
     payload: { targetParticipantId: string },
     ack?: (res: SocketAck) => void
   ) => void;
-  'room:start_auction': (ack?: (res: SocketAck) => void) => void;
+  'room:start_auction': (
+    payloadOrAck?: { setCode?: string } | ((res: SocketAck) => void),
+    ack?: (res: SocketAck) => void
+  ) => void;
   'auction:sync': (ack?: (res: AuctionSocketAck) => void) => void;
   'auction:place_bid': (
     payload: { expectedAmount?: number },
@@ -85,6 +88,10 @@ export interface ClientToServerEvents {
   ) => void;
   'auction:pass': (ack?: (res: AuctionSocketAck) => void) => void;
   'auction:next_player': (ack?: (res: AuctionSocketAck) => void) => void;
+  'auction:enter_set': (
+    payload: { setCode: string },
+    ack?: (res: AuctionSocketAck) => void
+  ) => void;
   'auction:reauction': (ack?: (res: AuctionSocketAck) => void) => void;
   'auction:pause': (ack?: (res: AuctionSocketAck) => void) => void;
   'auction:resume': (ack?: (res: AuctionSocketAck) => void) => void;

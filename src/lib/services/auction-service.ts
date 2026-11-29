@@ -22,6 +22,7 @@ import {
   calculateNextValidBid,
   croresToLakhs,
   getSetMeta,
+  isMainSetCode,
   lakhsToCrores,
 } from '@/lib/auction-rules';
 import type { CartoonAvatarConfig } from '@/lib/avatar-system';
@@ -40,11 +41,27 @@ function getSetOrder(setCode: string): number {
 
 /**
  * Produces a deterministic, stable auction order from the eligible player pool:
- * highest base-price tier first (₹2 Cr -> ₹1 Cr -> ₹50 L), then official set order (A..N, P),
- * then player code, then normalized name and UUID.
+ * - When `initialSetCode` is provided, places that set's players first (highest base price first)
+ *   so the auction enters the chosen set immediately while preserving all remaining sets.
+ * - Otherwise sorts highest base-price tier first (₹2 Cr -> ₹1 Cr -> ₹50 L),
+ *   then official set order (A..N, P), then player code, normalized name, and UUID.
  */
-export function sortPlayersForAuction(eligiblePlayers: PlayerRow[]): PlayerRow[] {
+export function sortPlayersForAuction(
+  eligiblePlayers: PlayerRow[],
+  initialSetCode?: string
+): PlayerRow[] {
+  const prioritySet =
+    initialSetCode && isMainSetCode(initialSetCode)
+      ? initialSetCode.trim().toUpperCase()
+      : null;
+
   return [...eligiblePlayers].sort((a, b) => {
+    if (prioritySet) {
+      const aPriority = a.setCode.toUpperCase() === prioritySet ? 0 : 1;
+      const bPriority = b.setCode.toUpperCase() === prioritySet ? 0 : 1;
+      if (aPriority !== bPriority) return aPriority - bPriority;
+    }
+
     const priceDiff = Number(b.basePrice) - Number(a.basePrice);
     if (priceDiff !== 0) return priceDiff;
 
@@ -157,6 +174,8 @@ export interface PublicAuctionSessionSnapshot {
 }
 
 export interface InitializeAuctionOptions {
+  /** Optional starting set code (A-N, P) chosen by the host when entering a set. */
+  initialSetCode?: string;
   /** Test-only hook invoked mid-transaction before final status updates to verify rollback. */
   beforeFinalizeForTest?: () => void | Promise<void>;
 }
@@ -211,7 +230,10 @@ export async function initializeAuctionSessionInTx(
     );
   }
 
-  const orderedPlayers = sortPlayersForAuction(eligiblePlayers);
+  const orderedPlayers = sortPlayersForAuction(
+    eligiblePlayers,
+    options?.initialSetCode
+  );
 
   const [createdSession] = await tx
     .insert(auctionSessions)
@@ -1060,9 +1082,13 @@ export async function advanceNextPlayerInSession(
       };
     }
 
-    const [currentLot] = await tx
-      .select()
+    const [currentLotRow] = await tx
+      .select({
+        auctionPlayer: auctionPlayers,
+        player: players,
+      })
       .from(auctionPlayers)
+      .innerJoin(players, eq(auctionPlayers.playerId, players.id))
       .where(
         and(
           eq(auctionPlayers.auctionSessionId, session.id),
@@ -1071,7 +1097,7 @@ export async function advanceNextPlayerInSession(
       )
       .for('update');
 
-    if (currentLot && currentLot.status === 'active') {
+    if (currentLotRow && currentLotRow.auctionPlayer.status === 'active') {
       return {
         ok: false,
         code: 'LOT_STILL_OPEN',
@@ -1079,17 +1105,39 @@ export async function advanceNextPlayerInSession(
       };
     }
 
-    const [nextUpcoming] = await tx
-      .select()
-      .from(auctionPlayers)
-      .where(
-        and(
-          eq(auctionPlayers.auctionSessionId, session.id),
-          eq(auctionPlayers.status, 'upcoming')
-        )
-      )
-      .orderBy(asc(auctionPlayers.sequenceNumber))
-      .limit(1);
+    // Prefer remaining upcoming players in the current set so each set completes cleanly
+    const currentSetCode = currentLotRow?.player.setCode;
+    const [nextInCurrentSet] = currentSetCode
+      ? await tx
+          .select({ auctionPlayer: auctionPlayers })
+          .from(auctionPlayers)
+          .innerJoin(players, eq(auctionPlayers.playerId, players.id))
+          .where(
+            and(
+              eq(auctionPlayers.auctionSessionId, session.id),
+              eq(auctionPlayers.status, 'upcoming'),
+              eq(players.setCode, currentSetCode)
+            )
+          )
+          .orderBy(asc(auctionPlayers.sequenceNumber))
+          .limit(1)
+      : [];
+
+    const [nextOverall] = !nextInCurrentSet
+      ? await tx
+          .select()
+          .from(auctionPlayers)
+          .where(
+            and(
+              eq(auctionPlayers.auctionSessionId, session.id),
+              eq(auctionPlayers.status, 'upcoming')
+            )
+          )
+          .orderBy(asc(auctionPlayers.sequenceNumber))
+          .limit(1)
+      : [];
+
+    const nextUpcoming = nextInCurrentSet?.auctionPlayer ?? nextOverall;
 
     if (!nextUpcoming) {
       await tx
@@ -1275,6 +1323,153 @@ export async function setPausedInSession(
           : 'Auction is not paused.',
       };
     }
+
+    const snapshot = (await buildSessionSnapshot(tx, room))!;
+    return { ok: true, session: snapshot };
+  });
+}
+
+/**
+ * Host-only action to enter a specific main auction set (A-N, P) during an active session.
+ * Rejects completed sets (read-only), Set O, and mid-bid switches when bids are active.
+ */
+export async function enterSetInSession(
+  roomId: string,
+  participantId: string,
+  rawSetCode: string
+): Promise<DbAuctionResult> {
+  const setCode = rawSetCode.trim().toUpperCase();
+  if (!isMainSetCode(setCode)) {
+    return {
+      ok: false,
+      code: 'INVALID_SET_CODE',
+      error:
+        setCode === 'O'
+          ? 'Set O is the dynamic Unsold Players log and cannot be entered as a standard auction set.'
+          : `Invalid auction set "${rawSetCode}".`,
+    };
+  }
+
+  const db = getDb();
+  return db.transaction(async (tx) => {
+    const [room] = await tx.select().from(rooms).where(eq(rooms.id, roomId));
+    if (!room) {
+      return { ok: false, code: 'ROOM_NOT_FOUND', error: 'Room not found.' };
+    }
+
+    if (room.hostParticipantId !== participantId) {
+      return {
+        ok: false,
+        code: 'FORBIDDEN',
+        error: 'Only the room host can enter an auction set.',
+      };
+    }
+
+    const [session] = await tx
+      .select()
+      .from(auctionSessions)
+      .where(eq(auctionSessions.roomId, roomId))
+      .for('update');
+
+    if (!session) {
+      return {
+        ok: false,
+        code: 'AUCTION_NOT_INITIALIZED',
+        error: 'Auction session has not been initialized.',
+      };
+    }
+
+    if (session.status === 'completed') {
+      return {
+        ok: false,
+        code: 'AUCTION_COMPLETED',
+        error: 'This auction is already completed and results are read-only.',
+      };
+    }
+
+    const allLots = await tx
+      .select({
+        auctionPlayer: auctionPlayers,
+        player: players,
+      })
+      .from(auctionPlayers)
+      .innerJoin(players, eq(auctionPlayers.playerId, players.id))
+      .where(eq(auctionPlayers.auctionSessionId, session.id))
+      .orderBy(asc(auctionPlayers.sequenceNumber));
+
+    const currentLot = allLots.find(
+      (row) => row.auctionPlayer.sequenceNumber === session.currentLotSequence
+    );
+
+    if (
+      currentLot &&
+      currentLot.auctionPlayer.status === 'active' &&
+      currentLot.player.setCode.toUpperCase() === setCode
+    ) {
+      const snapshot = (await buildSessionSnapshot(tx, room))!;
+      return { ok: true, session: snapshot };
+    }
+
+    const setLots = allLots.filter(
+      (row) => row.player.setCode.toUpperCase() === setCode
+    );
+    if (setLots.length === 0) {
+      return {
+        ok: false,
+        code: 'SET_EMPTY',
+        error: `No players found in Set ${setCode}.`,
+      };
+    }
+
+    const nextInSet = setLots.find(
+      (row) => row.auctionPlayer.status === 'upcoming'
+    );
+    if (!nextInSet) {
+      return {
+        ok: false,
+        code: 'SET_COMPLETED',
+        error: `Set ${setCode} is already completed. Results are read-only.`,
+      };
+    }
+
+    if (
+      currentLot &&
+      currentLot.auctionPlayer.status === 'active' &&
+      session.currentBid !== null
+    ) {
+      return {
+        ok: false,
+        code: 'BIDDING_IN_PROGRESS',
+        error:
+          'Complete or resolve the current active bidding lot before switching to another set.',
+      };
+    }
+
+    if (currentLot && currentLot.auctionPlayer.status === 'active') {
+      await tx
+        .update(auctionPlayers)
+        .set({ status: 'upcoming', updatedAt: new Date() })
+        .where(eq(auctionPlayers.id, currentLot.auctionPlayer.id));
+    }
+
+    await tx
+      .update(auctionPlayers)
+      .set({ status: 'active', updatedAt: new Date() })
+      .where(eq(auctionPlayers.id, nextInSet.auctionPlayer.id));
+
+    await tx
+      .update(auctionSessions)
+      .set({
+        status: 'active',
+        currentLotSequence: nextInSet.auctionPlayer.sequenceNumber,
+        currentBid: null,
+        previousBid: null,
+        leadingFranchiseId: null,
+        leadingParticipantId: null,
+        passedFranchiseIds: [],
+        updatedAt: new Date(),
+      })
+      .where(eq(auctionSessions.id, session.id));
 
     const snapshot = (await buildSessionSnapshot(tx, room))!;
     return { ok: true, session: snapshot };

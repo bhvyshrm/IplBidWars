@@ -21,6 +21,7 @@ interface GamePlayerStageProps {
   leadingFranchise?: AuctionFranchiseState;
   auctionStatus: LiveAuctionStatus;
   onOpenProfile: () => void;
+  onOpenSets?: () => void;
 }
 
 export function GamePlayerStage({
@@ -32,6 +33,7 @@ export function GamePlayerStage({
   leadingFranchise,
   auctionStatus,
   onOpenProfile,
+  onOpenSets,
 }: GamePlayerStageProps) {
   const [flashKey, setFlashKey] = useState(0);
 
@@ -78,10 +80,16 @@ export function GamePlayerStage({
               {player.playerCode}
             </span>
           )}
-          <span className="inline-flex items-center gap-1 font-game font-bold text-[11px] uppercase px-2 py-0.5 rounded-lg bg-white/8 text-white/85">
+          <button
+            type="button"
+            onClick={onOpenSets}
+            disabled={!onOpenSets}
+            title="View Set Overview & Preview"
+            className="inline-flex items-center gap-1 font-game font-bold text-[11px] uppercase px-2 py-0.5 rounded-lg bg-white/8 hover:bg-[#35C5E8]/20 hover:text-[#35C5E8] text-white/85 transition-colors cursor-pointer disabled:cursor-default"
+          >
             <Layers className="w-3 h-3 text-[#35C5E8]" />
             {setDisplay}
-          </span>
+          </button>
           <span
             className={`font-game font-black text-[10px] uppercase px-2 py-0.5 rounded-lg ${statusChip.cls}`}
           >

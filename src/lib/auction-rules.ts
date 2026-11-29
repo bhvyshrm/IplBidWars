@@ -44,9 +44,44 @@ export const OFFICIAL_AUCTION_SETS: readonly AuctionSetMeta[] = [
 ] as const;
 
 export const MAIN_SET_CODES = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'P'] as const;
+export type MainSetCode = (typeof MAIN_SET_CODES)[number];
+
+export function isMainSetCode(setCode: string): setCode is MainSetCode {
+  return (MAIN_SET_CODES as readonly string[]).includes(setCode.toUpperCase());
+}
+
+export interface SetNavigationLinks {
+  currentSetCode: string;
+  previousSetCode: string | null;
+  nextSetCode: string | null;
+  index: number;
+  total: number;
+}
+
+export function getAdjacentSetCodes(setCode: string): SetNavigationLinks {
+  const normalized = setCode.trim().toUpperCase();
+  const idx = (MAIN_SET_CODES as readonly string[]).indexOf(normalized);
+  if (idx === -1) {
+    return {
+      currentSetCode: normalized,
+      previousSetCode: null,
+      nextSetCode: null,
+      index: -1,
+      total: MAIN_SET_CODES.length,
+    };
+  }
+  return {
+    currentSetCode: normalized,
+    previousSetCode: idx > 0 ? MAIN_SET_CODES[idx - 1] : null,
+    nextSetCode: idx < MAIN_SET_CODES.length - 1 ? MAIN_SET_CODES[idx + 1] : null,
+    index: idx,
+    total: MAIN_SET_CODES.length,
+  };
+}
 
 export function getSetMeta(setCode: string): AuctionSetMeta | undefined {
-  return OFFICIAL_AUCTION_SETS.find((s) => s.code === setCode);
+  const normalized = setCode.trim().toUpperCase();
+  return OFFICIAL_AUCTION_SETS.find((s) => s.code === normalized);
 }
 
 /**

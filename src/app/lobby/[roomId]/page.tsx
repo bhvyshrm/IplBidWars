@@ -8,8 +8,15 @@ import { Footer } from '@/components/layout/Footer';
 import { FranchiseBadge } from '@/components/game/FranchiseBadge';
 import { StadiumIllustration } from '@/components/game/StadiumIllustration';
 import { RoomSettingsModal } from '@/components/lobby/RoomSettingsModal';
+import { SetOverviewBrowser } from '@/components/sets/SetOverviewBrowser';
 import { FRANCHISE_CATALOG, getFranchiseById, type FranchiseMetadata } from '@/lib/franchises';
 import { useAudio } from '@/context/AudioContext';
+import { fetchSetsOverviewApi } from '@/lib/api/sets-client';
+import type {
+  SetOUnsoldSummary,
+  SetOverviewPlayer,
+  SetOverviewSummary,
+} from '@/lib/set-overview';
 import {
   fetchRoomApi,
   fetchSocketTokenApi,
@@ -48,6 +55,7 @@ import {
   Loader2,
   LogOut,
   ArrowRight,
+  Layers,
 } from 'lucide-react';
 
 function WaitingLobbyContent() {
@@ -70,9 +78,29 @@ function WaitingLobbyContent() {
   const [wasRemoved, setWasRemoved] = useState(false);
 
   const [copied, setCopied] = useState(false);
-  const [activeTab, setActiveTab] = useState<'lobby' | 'franchises'>(
-    searchParams?.get('tab') === 'franchises' ? 'franchises' : 'lobby'
+  const [activeTab, setActiveTab] = useState<'lobby' | 'franchises' | 'sets'>(
+    searchParams?.get('tab') === 'franchises'
+      ? 'franchises'
+      : searchParams?.get('tab') === 'sets'
+      ? 'sets'
+      : 'lobby'
   );
+
+  // Set Overview & Preview state (read-only DB catalog)
+  const [setsOverview, setSetsOverview] = useState<SetOverviewSummary[]>([]);
+  const [playersBySet, setPlayersBySet] = useState<
+    Record<string, SetOverviewPlayer[]>
+  >({});
+  const [setOOverview, setSetOOverview] = useState<SetOUnsoldSummary>({
+    code: 'O',
+    name: 'Set O — Unsold Players',
+    category: 'Unsold Players',
+    playerTier: 'Dynamic',
+    totalUnsold: 0,
+    entries: [],
+  });
+  const [isLoadingSets, setIsLoadingSets] = useState(false);
+  const [setsLoadError, setSetsLoadError] = useState<string | null>(null);
 
   // Action loading states
   const [pendingFranchiseId, setPendingFranchiseId] = useState<string | null>(null);
@@ -126,6 +154,28 @@ function WaitingLobbyContent() {
   useEffect(() => {
     loadRoom();
   }, [loadRoom]);
+
+  const loadLobbySets = useCallback(async () => {
+    if (!roomCode) return;
+    setIsLoadingSets(true);
+    setSetsLoadError(null);
+    try {
+      const res = await fetchSetsOverviewApi(roomCode, true);
+      setSetsOverview(res.sets);
+      setPlayersBySet(res.playersBySet ?? {});
+      setSetOOverview(res.setO);
+    } catch (err) {
+      setSetsLoadError(
+        err instanceof Error ? err.message : 'Unable to load auction sets.'
+      );
+    } finally {
+      setIsLoadingSets(false);
+    }
+  }, [roomCode]);
+
+  useEffect(() => {
+    loadLobbySets();
+  }, [loadLobbySets]);
 
   const refreshSocketToken = useCallback(async () => {
     try {
@@ -580,7 +630,7 @@ function WaitingLobbyContent() {
     }
   };
 
-  const handleStartAuction = async () => {
+  const handleStartAuction = async (initialSetCode?: string) => {
     if (!canStartAuction || isStartingAuction) {
       playSound('error');
       return;
@@ -591,7 +641,7 @@ function WaitingLobbyContent() {
     setIsStartingAuction(true);
 
     try {
-      const ack = await emitStartAuction();
+      const ack = await emitStartAuction(initialSetCode);
       if (ack) {
         if (!ack.ok) {
           if (ack.code === 'ROOM_ALREADY_STARTED') {
@@ -608,7 +658,7 @@ function WaitingLobbyContent() {
         }
         handleRoomStarting(ack.redirectUrl || `/auction/${room.code}`, ack.room);
       } else {
-        const res = await startAuctionApi(room.code);
+        const res = await startAuctionApi(room.code, initialSetCode);
         handleRoomStarting(res.redirectUrl, res.room);
       }
     } catch (err) {
@@ -795,7 +845,7 @@ function WaitingLobbyContent() {
                   <button
                     type="button"
                     disabled={!canStartAuction || isStartingAuction}
-                    onClick={handleStartAuction}
+                    onClick={() => handleStartAuction()}
                     onMouseEnter={handleHover}
                     className={`arcade-btn py-3.5 px-6 text-sm sm:text-base flex items-center justify-center gap-2.5 tracking-wider shadow-lg ${
                       canStartAuction && !isStartingAuction
@@ -901,6 +951,26 @@ function WaitingLobbyContent() {
             <span>
               FRANCHISE SELECTION ({FRANCHISE_CATALOG.length - claimedFranchiseMap.size}{' '}
               AVAILABLE)
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              playSound('button-click');
+              setActiveTab('sets');
+            }}
+            onMouseEnter={handleHover}
+            data-testid="lobby-sets-tab"
+            className={`py-2 px-4 rounded-xl font-game font-black text-xs sm:text-sm uppercase tracking-wider transition-all cursor-pointer flex items-center gap-2 ${
+              activeTab === 'sets'
+                ? 'bg-[#FFC94A] text-[#071B35] shadow-md'
+                : 'text-white/60 hover:text-white bg-[#071B35]'
+            }`}
+          >
+            <Layers className="w-4 h-4" />
+            <span>
+              AUCTION SETS ({setsOverview.length || 15} SETS)
             </span>
           </button>
         </div>
@@ -1371,6 +1441,24 @@ function WaitingLobbyContent() {
               })}
             </div>
           </div>
+        )}
+
+        {/* VIEW 3: AUCTION SETS OVERVIEW & PREVIEW */}
+        {activeTab === 'sets' && (
+          <SetOverviewBrowser
+            sets={setsOverview}
+            playersBySet={playersBySet}
+            setO={setOOverview}
+            mode="lobby"
+            isHost={isHost}
+            isLoading={isLoadingSets}
+            error={setsLoadError}
+            isSubmittingEnter={isStartingAuction}
+            enterDisabledReason={startDisabledReason}
+            enterButtonLabel="Enter This Set"
+            onRetry={loadLobbySets}
+            onEnterSet={(setCode) => handleStartAuction(setCode)}
+          />
         )}
       </main>
 

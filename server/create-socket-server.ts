@@ -454,9 +454,17 @@ export function createRoomSocketServer(
       });
     });
 
-    socket.on('room:start_auction', async (ack) => {
+    socket.on('room:start_auction', async (payloadOrAck, maybeAck) => {
+      const ack =
+        typeof payloadOrAck === 'function' ? payloadOrAck : maybeAck;
+      const initialSetCode =
+        typeof payloadOrAck === 'object' && payloadOrAck?.setCode
+          ? payloadOrAck.setCode
+          : undefined;
       await runAction(socket, ack, async () => {
-        const room = await startAuction(roomId, participantId);
+        const room = await startAuction(roomId, participantId, {
+          initialSetCode,
+        });
         const redirectUrl = `/auction/${room.code}`;
         const session = await getAuctionSessionByRoomId(room.id);
         const auction = auctionEngine.ensureRoomAuction(room, session);
@@ -526,6 +534,20 @@ export function createRoomSocketServer(
       await runAuctionAction(socket, ack, async () => {
         await verifyParticipantMembershipById(roomId, participantId);
         const result = await auctionEngine.nextPlayer(roomId, participantId);
+        if (!result.ok) {
+          socket.emit('room:error', { code: result.code, error: result.error });
+          return result;
+        }
+        io.to(channel).emit('auction:state', { auction: result.auction });
+        return result;
+      });
+    });
+
+    socket.on('auction:enter_set', async (payload, ack) => {
+      await runAuctionAction(socket, ack, async () => {
+        await verifyParticipantMembershipById(roomId, participantId);
+        const setCode = typeof payload?.setCode === 'string' ? payload.setCode : '';
+        const result = await auctionEngine.enterSet(roomId, participantId, setCode);
         if (!result.ok) {
           socket.emit('room:error', { code: result.code, error: result.error });
           return result;

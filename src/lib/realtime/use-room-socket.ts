@@ -332,7 +332,12 @@ export function useRoomSocket({
   );
 
   const emitStartAuction = useCallback(
-    () => emitWithAck((s, cb) => s.emit('room:start_auction', cb)),
+    (setCode?: string) =>
+      emitWithAck(
+        (s, cb, sc?: string) =>
+          sc ? s.emit('room:start_auction', { setCode: sc }, cb) : s.emit('room:start_auction', cb),
+        setCode
+      ),
     [emitWithAck]
   );
 
@@ -404,6 +409,15 @@ export function useRoomSocket({
     [emitAuctionWithAck]
   );
 
+  const emitEnterSet = useCallback(
+    (setCode: string) =>
+      emitAuctionWithAck(
+        (s, cb, sc: string) => s.emit('auction:enter_set', { setCode: sc }, cb),
+        setCode
+      ),
+    [emitAuctionWithAck]
+  );
+
   const emitReauction = useCallback(
     () => emitAuctionWithAck((s, cb) => s.emit('auction:reauction', cb)),
     [emitAuctionWithAck]
@@ -431,6 +445,7 @@ export function useRoomSocket({
     emitPlaceBid,
     emitPassLot,
     emitNextPlayer,
+    emitEnterSet,
     emitReauction,
     emitPauseAuction,
     emitResumeAuction,

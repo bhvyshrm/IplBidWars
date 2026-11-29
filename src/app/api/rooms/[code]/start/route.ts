@@ -22,7 +22,19 @@ export async function POST(
       sessionToken
     );
 
-    const updatedRoom = await startAuction(room.id, participant.id);
+    let initialSetCode: string | undefined;
+    try {
+      const body = (await request.json()) as { setCode?: unknown };
+      if (typeof body?.setCode === 'string' && body.setCode.trim().length > 0) {
+        initialSetCode = body.setCode.trim().toUpperCase();
+      }
+    } catch {
+      // Optional JSON body
+    }
+
+    const updatedRoom = await startAuction(room.id, participant.id, {
+      initialSetCode,
+    });
     const auctionSession = await getAuctionSessionByRoomId(room.id);
 
     await emitInternalRoomEvent(room.id, 'room:starting', {
