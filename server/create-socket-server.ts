@@ -360,7 +360,10 @@ export function createRoomSocketServer(
           room: updatedRoom,
         });
 
-        if (updatedRoom.status === 'starting') {
+        if (
+          updatedRoom.status === 'starting' ||
+          updatedRoom.status === 'completed'
+        ) {
           const session = await getAuctionSessionByRoomId(roomId);
           const auction = auctionEngine.ensureRoomAuction(updatedRoom, session);
           if (wasOffline) {
@@ -482,7 +485,7 @@ export function createRoomSocketServer(
       await runAuctionAction(socket, ack, async () => {
         await verifyParticipantMembershipById(roomId, participantId);
         const { room } = await getRoomByCode(roomCode);
-        if (room.status !== 'starting') {
+        if (room.status === 'waiting') {
           return {
             ok: false,
             code: 'AUCTION_NOT_STARTED',

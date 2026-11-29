@@ -22,6 +22,7 @@ export type SoundEffectKey =
   | 'room-joined'
   | 'error'
   | 'insufficient-purse'
+  | 'set-completed'
   | 'victory';
 
 export type MusicTrackKey = 'main-menu' | 'auction-bgm';
@@ -52,6 +53,7 @@ export const SOUND_PATHS: Record<SoundEffectKey, string> = {
   'room-joined': '/sounds/game/ROOM_JOINED.wav',
   'error': '/sounds/game/ERROR.wav',
   'insufficient-purse': '/sounds/game/INSUFFICIENT_PURSE.wav',
+  'set-completed': '/sounds/game/VICTORY.wav',
   'victory': '/sounds/game/VICTORY.wav',
 };
 
@@ -81,6 +83,9 @@ class AudioManager {
   private maxPoolSize = 3;
   private lastHoverTime = 0;
   private activeCountdownAudio: HTMLAudioElement | null = null;
+  private activeHighlightAudio: HTMLAudioElement | null = null;
+  private lastHighlightKey: SoundEffectKey | null = null;
+  private lastHighlightTime = 0;
   private listeners: Set<(settings: AudioSettings) => void> = new Set();
 
   private constructor() {
@@ -345,6 +350,33 @@ class AudioManager {
       return;
     }
 
+    // Prevent simultaneous overlapping highlight / fanfare sounds
+    const isHighlightSound =
+      key === 'player-intro' ||
+      key === 'player-sold' ||
+      key === 'player-unsold' ||
+      key === 'set-completed' ||
+      key === 'victory';
+
+    if (isHighlightSound) {
+      const now = Date.now();
+      if (this.lastHighlightKey === key && now - this.lastHighlightTime < 350) {
+        return;
+      }
+      this.lastHighlightKey = key;
+      this.lastHighlightTime = now;
+      this.stopCountdown();
+      if (this.activeHighlightAudio) {
+        try {
+          this.activeHighlightAudio.pause();
+          this.activeHighlightAudio.currentTime = 0;
+        } catch {
+          // ignore
+        }
+        this.activeHighlightAudio = null;
+      }
+    }
+
     // Pooled audio instance retrieval
     let audio: HTMLAudioElement | null = null;
     let pool = this.sfxPool.get(key);
@@ -375,6 +407,14 @@ class AudioManager {
     try {
       audio.currentTime = 0;
       audio.volume = finalVolume;
+      if (isHighlightSound) {
+        this.activeHighlightAudio = audio;
+        audio.onended = () => {
+          if (this.activeHighlightAudio === audio) {
+            this.activeHighlightAudio = null;
+          }
+        };
+      }
       audio.play().catch(() => {
         // Handle playback cancellation or autoplay constraints
       });

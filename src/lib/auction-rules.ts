@@ -147,3 +147,62 @@ export function formatBasePriceLabel(basePriceCrores: number): string {
   if (lakhs >= 100) return `₹${(lakhs / 100).toFixed(2)} Cr`;
   return `₹${lakhs} L`;
 }
+
+function defaultRandomInt(maxExclusive: number): number {
+  if (maxExclusive <= 1) return 0;
+  if (typeof globalThis !== 'undefined' && globalThis.crypto?.getRandomValues) {
+    const maxUint = 0xffffffff;
+    const limit = maxUint - (maxUint % maxExclusive);
+    const buf = new Uint32Array(1);
+    let val = 0;
+    do {
+      globalThis.crypto.getRandomValues(buf);
+      val = buf[0];
+    } while (val >= limit);
+    return val % maxExclusive;
+  }
+  return Math.floor(Math.random() * maxExclusive);
+}
+
+/**
+ * Unbiased Fisher-Yates shuffle returning a new array without mutating the input.
+ * Server callers pass Node's `crypto.randomInt(0, maxExclusive)`.
+ */
+export function fisherYatesShuffle<T>(
+  items: readonly T[],
+  randomIntFn: (maxExclusive: number) => number = defaultRandomInt
+): T[] {
+  const result = [...items];
+  for (let i = result.length - 1; i > 0; i--) {
+    const j = randomIntFn(i + 1);
+    const tmp = result[i];
+    result[i] = result[j];
+    result[j] = tmp;
+  }
+  return result;
+}
+
+/**
+ * Finds the next main set code in the official A..P sequence (skipping Set O)
+ * starting after `currentSetCode` and wrapping around if earlier sets remain.
+ */
+export function findNextMainSetCode(
+  currentSetCode: string | null | undefined,
+  availableSetCodes: ReadonlySet<string>
+): MainSetCode | null {
+  if (availableSetCodes.size === 0) return null;
+  const normalized = currentSetCode?.trim().toUpperCase() ?? '';
+  const startIdx = (MAIN_SET_CODES as readonly string[]).indexOf(normalized);
+
+  for (let offset = 1; offset <= MAIN_SET_CODES.length; offset++) {
+    const idx =
+      startIdx >= 0
+        ? (startIdx + offset) % MAIN_SET_CODES.length
+        : offset - 1;
+    const candidate = MAIN_SET_CODES[idx];
+    if (availableSetCodes.has(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}

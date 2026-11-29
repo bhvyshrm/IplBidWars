@@ -282,7 +282,11 @@ describe('Set Overview, Preview Navigation & Synchronized Progress Integration',
     }
 
     // Host places an opening bid on Lot #1 (Set A) -> cannot switch sets mid-bid
-    const bidRes = await placeBidInSession(host.room.id, host.participantId, 2.0);
+    const bidRes = await placeBidInSession(
+      host.room.id,
+      host.participantId,
+      initialAuction.nextValidBid
+    );
     expect(bidRes.ok).toBe(true);
     const midBidEnter = await enterSetInSession(host.room.id, host.participantId, 'B');
     expect(midBidEnter.ok).toBe(false);

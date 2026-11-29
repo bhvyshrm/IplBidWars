@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import { getDb, type AppDatabase } from '@/db';
 import {
@@ -5,6 +6,7 @@ import {
   auctionFranchiseStates,
   auctionPlayers,
   auctionSessions,
+  auctionSetOrders,
   participants,
   players,
   rooms,
@@ -12,6 +14,7 @@ import {
   type AuctionPlayerStatus,
   type AuctionSessionRow,
   type AuctionSessionStatus,
+  type AuctionSetOrderRow,
   type ParticipantRow,
   type PlayerCategoryRole,
   type PlayerRow,
@@ -21,63 +24,127 @@ import {
 import {
   calculateNextValidBid,
   croresToLakhs,
+  findNextMainSetCode,
+  fisherYatesShuffle,
   getSetMeta,
   isMainSetCode,
   lakhsToCrores,
+  MAIN_SET_CODES,
 } from '@/lib/auction-rules';
 import type { CartoonAvatarConfig } from '@/lib/avatar-system';
 import { getFranchiseById, VALID_FRANCHISE_IDS } from '@/lib/franchises';
 import { normalizeRoomCode } from '@/lib/validation/rooms';
 import { RoomServiceError } from '@/lib/services/room-service';
-import type { SetOUnsoldEntry } from '@/lib/realtime/auction-types';
+import type {
+  CompletedSetSummary,
+  NextSetSummary,
+  SetOrderProgress,
+  SetOUnsoldEntry,
+} from '@/lib/realtime/auction-types';
 
 type DbExecutor =
   | Parameters<Parameters<AppDatabase['transaction']>[0]>[0]
   | AppDatabase;
 
-function getSetOrder(setCode: string): number {
-  return getSetMeta(setCode)?.order ?? 50;
+function serverShuffle<T>(items: readonly T[]): T[] {
+  return fisherYatesShuffle(items, (maxExclusive) =>
+    crypto.randomInt(0, maxExclusive)
+  );
+}
+
+function comparePlayersCatalogOrder(a: PlayerRow, b: PlayerRow): number {
+  const codeA = a.playerCode ?? '';
+  const codeB = b.playerCode ?? '';
+  if (codeA && codeB) {
+    const diff = codeA.localeCompare(codeB, undefined, { numeric: true });
+    if (diff !== 0) return diff;
+  } else if (codeA || codeB) {
+    return codeA ? -1 : 1;
+  }
+  const nameDiff = a.normalizedName.localeCompare(b.normalizedName);
+  if (nameDiff !== 0) return nameDiff;
+  return a.id.localeCompare(b.id);
 }
 
 /**
- * Produces a deterministic, stable auction order from the eligible player pool:
- * - When `initialSetCode` is provided, places that set's players first (highest base price first)
- *   so the auction enters the chosen set immediately while preserving all remaining sets.
- * - Otherwise sorts highest base-price tier first (₹2 Cr -> ₹1 Cr -> ₹50 L),
- *   then official set order (A..N, P), then player code, normalized name, and UUID.
+ * Groups eligible players strictly by set (never mixing sets):
+ * - Randomizes ONLY the starting set using server-side Fisher-Yates.
+ * - Keeps all remaining unstarted sets in deterministic catalog order until entered.
+ */
+export function prepareInitialAuctionPlayers(
+  eligiblePlayers: PlayerRow[],
+  initialSetCode?: string
+): {
+  startSetCode: string;
+  orderedPlayers: PlayerRow[];
+  randomizedStartPlayerIds: string[];
+} {
+  const bySet = new Map<string, PlayerRow[]>();
+  for (const player of eligiblePlayers) {
+    const code = player.setCode.trim().toUpperCase();
+    const list = bySet.get(code) ?? [];
+    list.push(player);
+    bySet.set(code, list);
+  }
+
+  const requestedSet =
+    initialSetCode && isMainSetCode(initialSetCode)
+      ? initialSetCode.trim().toUpperCase()
+      : null;
+
+  const firstMainWithPlayers =
+    MAIN_SET_CODES.find((code) => (bySet.get(code)?.length ?? 0) > 0) ?? null;
+
+  const startSetCode =
+    requestedSet && (bySet.get(requestedSet)?.length ?? 0) > 0
+      ? requestedSet
+      : firstMainWithPlayers ??
+        eligiblePlayers[0].setCode.trim().toUpperCase();
+
+  const orderedSetCodes: string[] = [startSetCode];
+  for (const code of MAIN_SET_CODES) {
+    if (code !== startSetCode && bySet.has(code)) {
+      orderedSetCodes.push(code);
+    }
+  }
+  for (const code of bySet.keys()) {
+    if (!orderedSetCodes.includes(code)) {
+      orderedSetCodes.push(code);
+    }
+  }
+
+  const orderedPlayers: PlayerRow[] = [];
+  let randomizedStartPlayerIds: string[] = [];
+
+  for (const code of orderedSetCodes) {
+    const group = bySet.get(code) ?? [];
+    if (code === startSetCode) {
+      const shuffled = serverShuffle(group);
+      randomizedStartPlayerIds = shuffled.map((p) => p.id);
+      orderedPlayers.push(...shuffled);
+    } else {
+      orderedPlayers.push(...[...group].sort(comparePlayersCatalogOrder));
+    }
+  }
+
+  return {
+    startSetCode,
+    orderedPlayers,
+    randomizedStartPlayerIds,
+  };
+}
+
+/**
+ * Produces the initial auction order from the eligible player pool,
+ * randomizing the active starting set via Fisher-Yates without mixing sets.
  */
 export function sortPlayersForAuction(
   eligiblePlayers: PlayerRow[],
   initialSetCode?: string
 ): PlayerRow[] {
-  const prioritySet =
-    initialSetCode && isMainSetCode(initialSetCode)
-      ? initialSetCode.trim().toUpperCase()
-      : null;
-
-  return [...eligiblePlayers].sort((a, b) => {
-    if (prioritySet) {
-      const aPriority = a.setCode.toUpperCase() === prioritySet ? 0 : 1;
-      const bPriority = b.setCode.toUpperCase() === prioritySet ? 0 : 1;
-      if (aPriority !== bPriority) return aPriority - bPriority;
-    }
-
-    const priceDiff = Number(b.basePrice) - Number(a.basePrice);
-    if (priceDiff !== 0) return priceDiff;
-
-    const setDiff = getSetOrder(a.setCode) - getSetOrder(b.setCode);
-    if (setDiff !== 0) return setDiff;
-
-    const codeA = a.playerCode ?? '';
-    const codeB = b.playerCode ?? '';
-    const codeDiff = codeA.localeCompare(codeB);
-    if (codeDiff !== 0) return codeDiff;
-
-    const nameDiff = a.normalizedName.localeCompare(b.normalizedName);
-    if (nameDiff !== 0) return nameDiff;
-
-    return a.id.localeCompare(b.id);
-  });
+  if (eligiblePlayers.length === 0) return [];
+  return prepareInitialAuctionPlayers(eligiblePlayers, initialSetCode)
+    .orderedPlayers;
 }
 
 export interface SerializedAuctionPlayer {
@@ -151,6 +218,7 @@ export interface PublicAuctionSessionSnapshot {
   roomCode: string;
   roomName: string;
   status: AuctionSessionStatus;
+  currentSetCode: string | null;
   currentLotSequence: number;
   totalPlayers: number;
   initialPurse: number;
@@ -170,6 +238,9 @@ export interface PublicAuctionSessionSnapshot {
   players: SerializedAuctionPlayer[];
   franchises: SerializedAuctionFranchiseState[];
   recentBids: SerializedAuctionBid[];
+  setOrders: SetOrderProgress[];
+  completedSetSummary: CompletedSetSummary | null;
+  nextSetSummary: NextSetSummary | null;
   setOUnSoldLog: SetOUnsoldEntry[];
 }
 
@@ -230,16 +301,15 @@ export async function initializeAuctionSessionInTx(
     );
   }
 
-  const orderedPlayers = sortPlayersForAuction(
-    eligiblePlayers,
-    options?.initialSetCode
-  );
+  const { startSetCode, orderedPlayers, randomizedStartPlayerIds } =
+    prepareInitialAuctionPlayers(eligiblePlayers, options?.initialSetCode);
 
   const [createdSession] = await tx
     .insert(auctionSessions)
     .values({
       roomId: room.id,
       status: 'initializing',
+      currentSetCode: startSetCode,
       currentLotSequence: 1,
       totalPlayers: orderedPlayers.length,
       initialPurse: room.virtualPurse,
@@ -279,6 +349,14 @@ export async function initializeAuctionSessionInTx(
   }));
 
   await tx.insert(auctionPlayers).values(auctionPlayerRows);
+
+  await tx.insert(auctionSetOrders).values({
+    auctionSessionId: createdSession.id,
+    setCode: startSetCode,
+    randomizedPlayerIds: randomizedStartPlayerIds,
+    currentPosition: 0,
+    status: 'active',
+  });
 
   if (options?.beforeFinalizeForTest) {
     await options.beforeFinalizeForTest();
@@ -343,6 +421,12 @@ async function buildSessionSnapshot(
     .from(unsoldPlayersLog)
     .where(eq(unsoldPlayersLog.auctionSessionId, session.id))
     .orderBy(desc(unsoldPlayersLog.createdAt));
+
+  const setOrderRows = await executor
+    .select()
+    .from(auctionSetOrders)
+    .where(eq(auctionSetOrders.auctionSessionId, session.id))
+    .orderBy(asc(auctionSetOrders.initializedAt));
 
   const serializedPlayers: SerializedAuctionPlayer[] = playerEntries.map(
     ({ auctionPlayer, player }) => ({
@@ -417,12 +501,89 @@ async function buildSessionSnapshot(
     serializedPlayers[0] ??
     null;
 
+  const currentSetCode =
+    session.currentSetCode?.toUpperCase() ??
+    currentPlayer?.setCode.toUpperCase() ??
+    null;
+
+  const setOrders: SetOrderProgress[] = setOrderRows.map((row) => ({
+    setCode: row.setCode.toUpperCase(),
+    randomizedPlayerIds: row.randomizedPlayerIds,
+    currentPosition: row.currentPosition,
+    status: row.status === 'completed' ? 'completed' : 'active',
+  }));
+
+  const remainingSetsWithUpcoming = new Set<string>();
+  for (const p of serializedPlayers) {
+    if (p.status === 'upcoming') {
+      remainingSetsWithUpcoming.add(p.setCode.toUpperCase());
+    }
+  }
+
+  let completedSetSummary: CompletedSetSummary | null = null;
+  let nextSetSummary: NextSetSummary | null = null;
+
+  if (
+    (session.status === 'set_completed' || session.status === 'completed') &&
+    currentSetCode
+  ) {
+    const setPlayers = serializedPlayers.filter(
+      (p) => p.setCode.toUpperCase() === currentSetCode
+    );
+    const meta = getSetMeta(currentSetCode);
+    const totalAmountSpentLakhs = setPlayers.reduce(
+      (sum, p) =>
+        sum +
+        (p.status === 'sold' && p.finalSellingPrice !== null
+          ? croresToLakhs(p.finalSellingPrice)
+          : 0),
+      0
+    );
+
+    completedSetSummary = {
+      setCode: currentSetCode,
+      setName: meta?.name ?? `Set ${currentSetCode}`,
+      setCategory: meta?.category ?? setPlayers[0]?.setCategory ?? currentSetCode,
+      totalPlayers: setPlayers.length,
+      soldPlayers: setPlayers.filter((p) => p.status === 'sold').length,
+      unsoldPlayers: setPlayers.filter((p) => p.status === 'unsold').length,
+      remainingInSet: setPlayers.filter(
+        (p) => p.status === 'upcoming' || p.status === 'active'
+      ).length,
+      remainingInPool: serializedPlayers.filter(
+        (p) => p.status === 'upcoming' || p.status === 'active'
+      ).length,
+      totalAmountSpent: lakhsToCrores(totalAmountSpentLakhs),
+    };
+
+    const nextCode = findNextMainSetCode(
+      currentSetCode,
+      remainingSetsWithUpcoming
+    );
+    if (nextCode) {
+      const nextPlayers = serializedPlayers.filter(
+        (p) => p.setCode.toUpperCase() === nextCode
+      );
+      const nextMeta = getSetMeta(nextCode);
+      nextSetSummary = {
+        code: nextCode,
+        name: nextMeta?.name ?? `Set ${nextCode}`,
+        category: nextMeta?.category ?? nextPlayers[0]?.setCategory ?? nextCode,
+        playerTier: nextMeta?.playerTier ?? nextPlayers[0]?.playerTier ?? 'Indian',
+        totalPlayers: nextPlayers.length,
+        remainingPlayers: nextPlayers.filter((p) => p.status === 'upcoming')
+          .length,
+      };
+    }
+  }
+
   return {
     id: session.id,
     roomId: room.id,
     roomCode: room.code,
     roomName: room.name,
     status: session.status,
+    currentSetCode,
     currentLotSequence: session.currentLotSequence,
     totalPlayers: session.totalPlayers,
     initialPurse: session.initialPurse,
@@ -452,6 +613,9 @@ async function buildSessionSnapshot(
       sequenceInLot: b.sequenceInLot,
       createdAt: b.createdAt.toISOString(),
     })),
+    setOrders,
+    completedSetSummary,
+    nextSetSummary,
     setOUnSoldLog: setORows.map((row) => ({
       playerId: row.playerId,
       playerCode: row.playerCode,
@@ -1048,6 +1212,93 @@ export async function resolveCurrentLotInSession(
   });
 }
 
+/**
+ * Ensures a persisted Fisher-Yates randomized order exists for `setCode` in `auction_set_orders`.
+ * If already initialized, returns the existing persisted order without re-randomizing.
+ * Otherwise shuffles only the eligible `upcoming` players in `setCode`, persists the order,
+ * and updates their `sequenceNumber`s atomically within the set's contiguous sequence slots.
+ */
+async function initializeSetOrderInTx(
+  tx: DbExecutor,
+  sessionId: string,
+  rawSetCode: string
+): Promise<AuctionSetOrderRow | null> {
+  const setCode = rawSetCode.trim().toUpperCase();
+
+  const [existingOrder] = await tx
+    .select()
+    .from(auctionSetOrders)
+    .where(
+      and(
+        eq(auctionSetOrders.auctionSessionId, sessionId),
+        eq(auctionSetOrders.setCode, setCode)
+      )
+    );
+
+  if (existingOrder) {
+    return existingOrder;
+  }
+
+  const upcomingInSet = await tx
+    .select({
+      auctionPlayer: auctionPlayers,
+      player: players,
+    })
+    .from(auctionPlayers)
+    .innerJoin(players, eq(auctionPlayers.playerId, players.id))
+    .where(
+      and(
+        eq(auctionPlayers.auctionSessionId, sessionId),
+        eq(auctionPlayers.status, 'upcoming'),
+        eq(players.setCode, setCode)
+      )
+    )
+    .orderBy(asc(auctionPlayers.sequenceNumber));
+
+  if (upcomingInSet.length === 0) {
+    return null;
+  }
+
+  const slots = upcomingInSet
+    .map((r) => r.auctionPlayer.sequenceNumber)
+    .sort((a, b) => a - b);
+  const shuffled = serverShuffle(upcomingInSet);
+
+  // Two-phase sequence reassignment avoids transient unique index collisions
+  for (let i = 0; i < shuffled.length; i++) {
+    await tx
+      .update(auctionPlayers)
+      .set({
+        sequenceNumber: 1_000_000 + slots[i],
+        updatedAt: new Date(),
+      })
+      .where(eq(auctionPlayers.id, shuffled[i].auctionPlayer.id));
+  }
+
+  for (let i = 0; i < shuffled.length; i++) {
+    await tx
+      .update(auctionPlayers)
+      .set({
+        sequenceNumber: slots[i],
+        updatedAt: new Date(),
+      })
+      .where(eq(auctionPlayers.id, shuffled[i].auctionPlayer.id));
+  }
+
+  const [createdOrder] = await tx
+    .insert(auctionSetOrders)
+    .values({
+      auctionSessionId: sessionId,
+      setCode,
+      randomizedPlayerIds: shuffled.map((r) => r.player.id),
+      currentPosition: 0,
+      status: 'active',
+    })
+    .returning();
+
+  return createdOrder;
+}
+
 export async function advanceNextPlayerInSession(
   roomId: string,
   participantId: string
@@ -1082,6 +1333,12 @@ export async function advanceNextPlayerInSession(
       };
     }
 
+    // Idempotent return if this set or entire auction already transitioned
+    if (session.status === 'set_completed' || session.status === 'completed') {
+      const snapshot = (await buildSessionSnapshot(tx, room))!;
+      return { ok: true, session: snapshot };
+    }
+
     const [currentLotRow] = await tx
       .select({
         auctionPlayer: auctionPlayers,
@@ -1105,70 +1362,75 @@ export async function advanceNextPlayerInSession(
       };
     }
 
-    // Prefer remaining upcoming players in the current set so each set completes cleanly
-    const currentSetCode = currentLotRow?.player.setCode;
-    const [nextInCurrentSet] = currentSetCode
-      ? await tx
-          .select({ auctionPlayer: auctionPlayers })
-          .from(auctionPlayers)
-          .innerJoin(players, eq(auctionPlayers.playerId, players.id))
-          .where(
-            and(
-              eq(auctionPlayers.auctionSessionId, session.id),
-              eq(auctionPlayers.status, 'upcoming'),
-              eq(players.setCode, currentSetCode)
-            )
-          )
-          .orderBy(asc(auctionPlayers.sequenceNumber))
-          .limit(1)
-      : [];
+    const activeSetCode = (
+      session.currentSetCode ??
+      currentLotRow?.player.setCode ??
+      'A'
+    )
+      .trim()
+      .toUpperCase();
 
-    const [nextOverall] = !nextInCurrentSet
-      ? await tx
-          .select()
-          .from(auctionPlayers)
-          .where(
-            and(
-              eq(auctionPlayers.auctionSessionId, session.id),
-              eq(auctionPlayers.status, 'upcoming')
-            )
-          )
-          .orderBy(asc(auctionPlayers.sequenceNumber))
-          .limit(1)
-      : [];
+    const setOrder = await initializeSetOrderInTx(tx, session.id, activeSetCode);
 
-    const nextUpcoming = nextInCurrentSet?.auctionPlayer ?? nextOverall;
+    const upcomingInCurrentSet = await tx
+      .select({
+        auctionPlayer: auctionPlayers,
+        player: players,
+      })
+      .from(auctionPlayers)
+      .innerJoin(players, eq(auctionPlayers.playerId, players.id))
+      .where(
+        and(
+          eq(auctionPlayers.auctionSessionId, session.id),
+          eq(auctionPlayers.status, 'upcoming'),
+          eq(players.setCode, activeSetCode)
+        )
+      )
+      .orderBy(asc(auctionPlayers.sequenceNumber));
 
-    if (!nextUpcoming) {
-      await tx
-        .update(auctionSessions)
-        .set({
-          status: 'completed',
-          completedAt: new Date(),
-          currentBid: null,
-          previousBid: null,
-          leadingFranchiseId: null,
-          leadingParticipantId: null,
-          passedFranchiseIds: [],
-          updatedAt: new Date(),
-        })
-        .where(eq(auctionSessions.id, session.id));
+    let nextInSet:
+      | { auctionPlayer: typeof auctionPlayers.$inferSelect; player: PlayerRow }
+      | undefined;
+    let nextPosition = 0;
 
-      await tx
-        .update(rooms)
-        .set({ status: 'completed', updatedAt: new Date() })
-        .where(eq(rooms.id, room.id));
-    } else {
+    if (setOrder && upcomingInCurrentSet.length > 0) {
+      const upcomingByPlayerId = new Map(
+        upcomingInCurrentSet.map((row) => [row.player.id, row])
+      );
+      for (let idx = 0; idx < setOrder.randomizedPlayerIds.length; idx++) {
+        const pid = setOrder.randomizedPlayerIds[idx];
+        const match = upcomingByPlayerId.get(pid);
+        if (match) {
+          nextInSet = match;
+          nextPosition = idx;
+          break;
+        }
+      }
+    }
+
+    if (!nextInSet && upcomingInCurrentSet.length > 0) {
+      nextInSet = upcomingInCurrentSet[0];
+    }
+
+    if (nextInSet) {
       await tx
         .update(auctionPlayers)
         .set({ status: 'active', updatedAt: new Date() })
-        .where(eq(auctionPlayers.id, nextUpcoming.id));
+        .where(eq(auctionPlayers.id, nextInSet.auctionPlayer.id));
+
+      if (setOrder) {
+        await tx
+          .update(auctionSetOrders)
+          .set({ currentPosition: nextPosition, status: 'active' })
+          .where(eq(auctionSetOrders.id, setOrder.id));
+      }
 
       await tx
         .update(auctionSessions)
         .set({
           status: 'active',
-          currentLotSequence: nextUpcoming.sequenceNumber,
+          currentSetCode: activeSetCode,
+          currentLotSequence: nextInSet.auctionPlayer.sequenceNumber,
           currentBid: null,
           previousBid: null,
           leadingFranchiseId: null,
@@ -1177,6 +1439,65 @@ export async function advanceNextPlayerInSession(
           updatedAt: new Date(),
         })
         .where(eq(auctionSessions.id, session.id));
+    } else {
+      // Every eligible player in the active set has been processed
+      if (setOrder) {
+        await tx
+          .update(auctionSetOrders)
+          .set({
+            status: 'completed',
+            completedAt: new Date(),
+          })
+          .where(eq(auctionSetOrders.id, setOrder.id));
+      }
+
+      const [anyRemainingOverall] = await tx
+        .select({ id: auctionPlayers.id })
+        .from(auctionPlayers)
+        .where(
+          and(
+            eq(auctionPlayers.auctionSessionId, session.id),
+            eq(auctionPlayers.status, 'upcoming')
+          )
+        )
+        .limit(1);
+
+      if (!anyRemainingOverall) {
+        await tx
+          .update(auctionSessions)
+          .set({
+            status: 'completed',
+            currentSetCode: activeSetCode,
+            completedAt: new Date(),
+            currentBid: null,
+            previousBid: null,
+            leadingFranchiseId: null,
+            leadingParticipantId: null,
+            passedFranchiseIds: [],
+            updatedAt: new Date(),
+          })
+          .where(eq(auctionSessions.id, session.id));
+
+        await tx
+          .update(rooms)
+          .set({ status: 'completed', updatedAt: new Date() })
+          .where(eq(rooms.id, room.id));
+      } else {
+        // Pause progression in `set_completed` until authorized host starts the next set
+        await tx
+          .update(auctionSessions)
+          .set({
+            status: 'set_completed',
+            currentSetCode: activeSetCode,
+            currentBid: null,
+            previousBid: null,
+            leadingFranchiseId: null,
+            leadingParticipantId: null,
+            passedFranchiseIds: [],
+            updatedAt: new Date(),
+          })
+          .where(eq(auctionSessions.id, session.id));
+      }
     }
 
     const snapshot = (await buildSessionSnapshot(tx, room))!;
@@ -1452,16 +1773,67 @@ export async function enterSetInSession(
         .where(eq(auctionPlayers.id, currentLot.auctionPlayer.id));
     }
 
+    const setOrder = await initializeSetOrderInTx(tx, session.id, setCode);
+
+    const upcomingInTargetSet = await tx
+      .select({
+        auctionPlayer: auctionPlayers,
+        player: players,
+      })
+      .from(auctionPlayers)
+      .innerJoin(players, eq(auctionPlayers.playerId, players.id))
+      .where(
+        and(
+          eq(auctionPlayers.auctionSessionId, session.id),
+          eq(auctionPlayers.status, 'upcoming'),
+          eq(players.setCode, setCode)
+        )
+      )
+      .orderBy(asc(auctionPlayers.sequenceNumber));
+
+    let chosenLot = upcomingInTargetSet[0];
+    let chosenPosition = 0;
+
+    if (setOrder && upcomingInTargetSet.length > 0) {
+      const byPlayerId = new Map(
+        upcomingInTargetSet.map((row) => [row.player.id, row])
+      );
+      for (let idx = 0; idx < setOrder.randomizedPlayerIds.length; idx++) {
+        const match = byPlayerId.get(setOrder.randomizedPlayerIds[idx]);
+        if (match) {
+          chosenLot = match;
+          chosenPosition = idx;
+          break;
+        }
+      }
+    }
+
+    if (!chosenLot) {
+      return {
+        ok: false,
+        code: 'SET_COMPLETED',
+        error: `Set ${setCode} is already completed. Results are read-only.`,
+      };
+    }
+
     await tx
       .update(auctionPlayers)
       .set({ status: 'active', updatedAt: new Date() })
-      .where(eq(auctionPlayers.id, nextInSet.auctionPlayer.id));
+      .where(eq(auctionPlayers.id, chosenLot.auctionPlayer.id));
+
+    if (setOrder) {
+      await tx
+        .update(auctionSetOrders)
+        .set({ currentPosition: chosenPosition, status: 'active' })
+        .where(eq(auctionSetOrders.id, setOrder.id));
+    }
 
     await tx
       .update(auctionSessions)
       .set({
         status: 'active',
-        currentLotSequence: nextInSet.auctionPlayer.sequenceNumber,
+        currentSetCode: setCode,
+        currentLotSequence: chosenLot.auctionPlayer.sequenceNumber,
         currentBid: null,
         previousBid: null,
         leadingFranchiseId: null,

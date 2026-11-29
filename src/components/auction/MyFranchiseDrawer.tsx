@@ -64,7 +64,7 @@ export function MyFranchiseDrawer({
   };
 
   return (
-    <div className="fixed inset-0 z-40 pointer-events-none flex justify-start">
+    <div className="fixed inset-0 z-[60] pointer-events-none flex justify-start">
       <div
         className="fixed inset-0 bg-black/50 lg:bg-transparent pointer-events-auto lg:pointer-events-none"
         onClick={() => {

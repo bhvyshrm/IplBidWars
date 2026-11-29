@@ -94,6 +94,8 @@ export function GameBiddingPanel({
     bidDisabledReason = 'Player sold — waiting for next lot';
   } else if (auctionStatus === 'UNSOLD') {
     bidDisabledReason = 'Player unsold — waiting for host';
+  } else if (auctionStatus === 'SET_COMPLETED') {
+    bidDisabledReason = 'Set completed — waiting for host to start the next set';
   } else if (auctionStatus === 'COMPLETED') {
     bidDisabledReason = 'Auction complete';
   } else if (hasPassed) {

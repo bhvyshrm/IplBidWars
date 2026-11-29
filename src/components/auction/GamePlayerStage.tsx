@@ -1,7 +1,7 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
-import { Globe, Info, Award, Layers } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { Globe, Info, Award, Layers, Sparkles } from 'lucide-react';
 import type { Player } from '@/lib/types';
 import type {
   AuctionFranchiseState,
@@ -16,6 +16,12 @@ interface GamePlayerStageProps {
   player: Player;
   lotNumber: number;
   totalLots: number;
+  setProgress?: {
+    setCode: string;
+    processedOrActiveInSet: number;
+    totalInSet: number;
+    remainingInSet: number;
+  };
   currentBid: number | null;
   nextValidBid: number;
   leadingFranchise?: AuctionFranchiseState;
@@ -28,6 +34,7 @@ export function GamePlayerStage({
   player,
   lotNumber,
   totalLots,
+  setProgress,
   currentBid,
   nextValidBid,
   leadingFranchise,
@@ -36,12 +43,24 @@ export function GamePlayerStage({
   onOpenSets,
 }: GamePlayerStageProps) {
   const [flashKey, setFlashKey] = useState(0);
+  const [showRevealBadge, setShowRevealBadge] = useState(false);
+  const prevPlayerIdRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (currentBid !== null) {
       setFlashKey((prev) => prev + 1);
     }
   }, [currentBid]);
+
+  useEffect(() => {
+    if (prevPlayerIdRef.current && prevPlayerIdRef.current !== player.id) {
+      setShowRevealBadge(true);
+      const timer = setTimeout(() => setShowRevealBadge(false), 1400);
+      prevPlayerIdRef.current = player.id;
+      return () => clearTimeout(timer);
+    }
+    prevPlayerIdRef.current = player.id;
+  }, [player.id]);
 
   const statusChip =
     auctionStatus === 'SOLD'
@@ -50,6 +69,8 @@ export function GamePlayerStage({
       ? { label: 'UNSOLD', cls: 'bg-[#FF5D68] text-white' }
       : auctionStatus === 'PAUSED'
       ? { label: 'PAUSED', cls: 'bg-[#FFC94A] text-[#071B35]' }
+      : auctionStatus === 'SET_COMPLETED'
+      ? { label: 'SET COMPLETED', cls: 'bg-[#FFC94A] text-[#071B35]' }
       : auctionStatus === 'COMPLETED'
       ? { label: 'COMPLETED', cls: 'bg-[#35C5E8] text-[#071B35]' }
       : {
@@ -95,6 +116,17 @@ export function GamePlayerStage({
           >
             {statusChip.label}
           </span>
+          {setProgress && (
+            <span className="font-numbers font-bold text-[10px] uppercase px-2 py-0.5 rounded-lg bg-[#071B35] border border-[#35C5E8]/35 text-[#35C5E8]">
+              Set {setProgress.setCode}: {setProgress.processedOrActiveInSet}/{setProgress.totalInSet} • {setProgress.remainingInSet} Left
+            </span>
+          )}
+          {showRevealBadge && (
+            <span className="inline-flex items-center gap-1 font-game font-black text-[10px] uppercase px-2 py-0.5 rounded-lg bg-[#FFC94A] text-[#071B35] animate-pulse">
+              <Sparkles className="w-3 h-3" />
+              RANDOMIZED DRAW
+            </span>
+          )}
         </div>
 
         <button
@@ -110,11 +142,11 @@ export function GamePlayerStage({
       {/* Main Player Hero Content */}
       <div
         key={player.id}
-        className="relative z-10 flex flex-col md:flex-row items-center md:items-stretch gap-4 sm:gap-5 animate-player-enter"
+        className="relative z-10 flex flex-col md:flex-row items-center md:items-stretch gap-4 sm:gap-5 animate-player-reveal"
       >
         {/* Left: Cartoon Portrait Card */}
         <div
-          className="relative w-36 h-40 sm:w-44 sm:h-48 rounded-2xl border-2 border-[#35C5E8]/60 shadow-[0_0_25px_rgba(53,197,232,0.25)] flex items-center justify-center shrink-0 overflow-hidden"
+          className="relative w-36 h-40 sm:w-44 sm:h-48 rounded-2xl border-2 border-[#35C5E8]/60 shadow-[0_0_25px_rgba(53,197,232,0.25)] flex items-center justify-center shrink-0 overflow-hidden animate-avatar-pop"
           style={{
             background: `linear-gradient(180deg, ${player.accentColor || '#35C5E8'}35 0%, #071B35 100%)`,
           }}

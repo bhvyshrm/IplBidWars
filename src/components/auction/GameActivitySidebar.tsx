@@ -123,6 +123,8 @@ export function GameActivitySidebar({
                 : undefined;
               const isSold = evt.type === 'SOLD';
               const isUnsold = evt.type === 'UNSOLD';
+              const isSetCompleted =
+                evt.type === 'SET_COMPLETED' || evt.type === 'AUCTION_COMPLETED';
               const isLatestBid = evt.id === latestBidId;
               const isPresence =
                 evt.type === 'PARTICIPANT_JOINED' ||
@@ -140,6 +142,8 @@ export function GameActivitySidebar({
                       ? 'bg-[#B8F34A]/15 border-[#B8F34A]/50'
                       : isUnsold
                       ? 'bg-[#FF5D68]/15 border-[#FF5D68]/50'
+                      : isSetCompleted
+                      ? 'bg-[#FFC94A]/15 border-[#FFC94A]/60'
                       : isPresence
                       ? 'bg-[#35C5E8]/10 border-[#35C5E8]/35'
                       : 'bg-[#071B35]/85 border-white/10'

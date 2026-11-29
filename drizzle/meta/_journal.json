@@ -22,6 +22,13 @@
       "when": 1795864324625,
       "tag": "0002_lame_polaris",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1795970393027,
+      "tag": "0003_lovely_boomerang",
+      "breakpoints": true
     }
   ]
 }

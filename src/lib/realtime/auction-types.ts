@@ -5,6 +5,7 @@ export type LiveAuctionStatus =
   | 'PAUSED'
   | 'SOLD'
   | 'UNSOLD'
+  | 'SET_COMPLETED'
   | 'COMPLETED';
 
 export type AuctionActivityType =
@@ -19,6 +20,7 @@ export type AuctionActivityType =
   | 'PARTICIPANT_LEFT'
   | 'PARTICIPANT_RECONNECTED'
   | 'PARTICIPANT_DISCONNECTED'
+  | 'SET_COMPLETED'
   | 'AUCTION_COMPLETED';
 
 export interface PurchasedPlayerRecord {
@@ -91,10 +93,39 @@ export interface AuctionOutcome {
   franchiseId?: string;
 }
 
+export interface SetOrderProgress {
+  setCode: string;
+  randomizedPlayerIds: string[];
+  currentPosition: number;
+  status: 'active' | 'completed';
+}
+
+export interface CompletedSetSummary {
+  setCode: string;
+  setName: string;
+  setCategory: string;
+  totalPlayers: number;
+  soldPlayers: number;
+  unsoldPlayers: number;
+  remainingInSet: number;
+  remainingInPool: number;
+  totalAmountSpent: number;
+}
+
+export interface NextSetSummary {
+  code: string;
+  name: string;
+  category: string;
+  playerTier: string;
+  totalPlayers: number;
+  remainingPlayers: number;
+}
+
 export interface AuctionStateSnapshot {
   roomId: string;
   roomCode: string;
   status: LiveAuctionStatus;
+  currentSetCode: string | null;
   currentPlayerIndex: number;
   currentPlayerId: string;
   currentBid: number | null;
@@ -109,6 +140,9 @@ export interface AuctionStateSnapshot {
   passedFranchiseIds: string[];
   franchises: AuctionFranchiseState[];
   players: AuctionPlayerState[];
+  setOrders: SetOrderProgress[];
+  completedSetSummary: CompletedSetSummary | null;
+  nextSetSummary: NextSetSummary | null;
   setOUnSoldLog: SetOUnsoldEntry[];
   activity: AuctionActivityItem[];
   lastOutcome: AuctionOutcome | null;

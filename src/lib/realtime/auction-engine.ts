@@ -136,6 +136,7 @@ export function createInitialAuctionState(
     roomId: room.id,
     roomCode: room.code,
     status: 'ACTIVE',
+    currentSetCode: firstPlayer.setCode ?? 'A',
     currentPlayerIndex: 0,
     currentPlayerId: firstPlayer.id,
     currentBid: null,
@@ -150,6 +151,9 @@ export function createInitialAuctionState(
     passedFranchiseIds: [],
     franchises,
     players,
+    setOrders: [],
+    completedSetSummary: null,
+    nextSetSummary: null,
     setOUnSoldLog: [],
     activity: [openingActivity],
     lastOutcome: null,
@@ -331,10 +335,17 @@ export class AuctionEngineManager {
       preserveActivity?: boolean;
     }
   ): void {
+    if (dbSession.players.length > 0) {
+      entry.catalog = dbSession.players.map(mapSessionPlayerToUiPlayer);
+      entry.catalogById = new Map(entry.catalog.map((p) => [p.id, p]));
+    }
     const mapped = mapSessionToAuctionStateSnapshot(dbSession);
     const prevActivity = entry.state.activity;
     const remainingSeconds = options?.resetTimer
-      ? mapped.status === 'SOLD' || mapped.status === 'UNSOLD' || mapped.status === 'COMPLETED'
+      ? mapped.status === 'SOLD' ||
+        mapped.status === 'UNSOLD' ||
+        mapped.status === 'SET_COMPLETED' ||
+        mapped.status === 'COMPLETED'
         ? 0
         : mapped.timerDuration
       : entry.state.remainingSeconds;
@@ -659,7 +670,7 @@ export class AuctionEngineManager {
         };
       }
 
-      if (state.status === 'ACTIVE' || state.status === 'PAUSED') {
+      if (!entry.hasDbSession && (state.status === 'ACTIVE' || state.status === 'PAUSED')) {
         return {
           ok: false,
           code: 'LOT_STILL_OPEN',
@@ -683,6 +694,16 @@ export class AuctionEngineManager {
             timestamp: formatTimeNow(),
             type: 'AUCTION_COMPLETED',
             message: 'All players in the auction pool have been processed!',
+          });
+        } else if (entry.state.status === 'SET_COMPLETED') {
+          const summary = entry.state.completedSetSummary;
+          this.pushActivity(entry.state, {
+            id: `evt-set-done-${Date.now()}`,
+            timestamp: formatTimeNow(),
+            type: 'SET_COMPLETED',
+            message: summary
+              ? `${summary.setName} completed (${summary.soldPlayers} Sold, ${summary.unsoldPlayers} Unsold). Waiting for host to start the next set.`
+              : `Set ${entry.state.currentSetCode ?? ''} completed! Waiting for host to start the next set.`,
           });
         } else {
           const nextP = entry.catalogById.get(entry.state.currentPlayerId);

@@ -10,6 +10,7 @@ import {
   auctionFranchiseStates,
   auctionPlayers,
   auctionSessions,
+  players,
   unsoldPlayersLog,
 } from '@/db/schema';
 import {
@@ -166,7 +167,7 @@ describe('Authoritative Live Auction Socket & Increment Integration', () => {
     expect(calculateNextValidBid(2.0, 2.0)).toBe(2.25);
   });
 
-  it('initializes clean auction state, enforces ₹25L increment at ₹2Cr, and handles concurrent bids safely', async () => {
+  it('initializes clean auction state, enforces official bid increments, and handles concurrent bids safely', async () => {
     const { host, guest, hostSocket, guestSocket, initialAuction } =
       await setupStartedRoom(50);
 
@@ -174,28 +175,29 @@ describe('Authoritative Live Auction Socket & Increment Integration', () => {
     expect(initialAuction.currentBid).toBeNull();
     expect(initialAuction.leadingFranchiseId).toBeNull();
     expect(initialAuction.franchises).toHaveLength(2);
-    expect(initialAuction.nextValidBid).toBe(2.0);
+    const openingAmount = initialAuction.nextValidBid;
+    expect([0.5, 1.0, 2.0]).toContain(openingAmount);
     expect(initialAuction.setOUnSoldLog).toHaveLength(0);
 
-    // Host opens bidding at base price (₹2 Cr)
+    // Host opens bidding at player's base price
     const guestSeesOpen = waitForEvent<{ auction: AuctionStateSnapshot }>(
       guestSocket,
       'auction:state',
-      (p) => p.auction.currentBid === 2.0
+      (p) => p.auction.currentBid === openingAmount
     );
 
     const openAck = await new Promise<AuctionSocketAck>((resolve) => {
-      hostSocket.emit('auction:place_bid', { expectedAmount: 2.0 }, resolve);
+      hostSocket.emit('auction:place_bid', { expectedAmount: openingAmount }, resolve);
     });
     expect(openAck.ok).toBe(true);
     const afterOpen = await guestSeesOpen;
     expect(afterOpen.auction.leadingFranchiseId).toBe('blr-titans');
-    // Mandatory rule: >= 1 Cr increments by 0.25 Cr -> 2.25 Cr
-    expect(afterOpen.auction.nextValidBid).toBe(2.25);
+    const secondExpected = calculateNextValidBid(openingAmount, openingAmount);
+    expect(afterOpen.auction.nextValidBid).toBe(secondExpected);
 
     // Leading franchise cannot bid again consecutively
     const doubleBidAck = await new Promise<AuctionSocketAck>((resolve) => {
-      hostSocket.emit('auction:place_bid', { expectedAmount: 2.25 }, resolve);
+      hostSocket.emit('auction:place_bid', { expectedAmount: secondExpected }, resolve);
     });
     expect(doubleBidAck.ok).toBe(false);
     if (!doubleBidAck.ok) {
@@ -204,17 +206,17 @@ describe('Authoritative Live Auction Socket & Increment Integration', () => {
 
     // Stale expectedAmount is rejected
     const staleAck = await new Promise<AuctionSocketAck>((resolve) => {
-      guestSocket.emit('auction:place_bid', { expectedAmount: 2.0 }, resolve);
+      guestSocket.emit('auction:place_bid', { expectedAmount: openingAmount }, resolve);
     });
     expect(staleAck.ok).toBe(false);
     if (!staleAck.ok) {
       expect(staleAck.code).toBe('STALE_BID');
     }
 
-    // Concurrent DB bid calls: only one can win 2.25, the other gets STALE_BID or ALREADY_LEADING
+    // Concurrent DB bid calls: only one can win secondExpected, the other gets STALE_BID or ALREADY_LEADING
     const [r1, r2] = await Promise.all([
-      placeBidInSession(host.room.id, guest.participantId, 2.25),
-      placeBidInSession(host.room.id, guest.participantId, 2.25),
+      placeBidInSession(host.room.id, guest.participantId, secondExpected),
+      placeBidInSession(host.room.id, guest.participantId, secondExpected),
     ]);
     const successes = [r1, r2].filter((r) => r.ok);
     const failures = [r1, r2].filter((r) => !r.ok);
@@ -223,16 +225,19 @@ describe('Authoritative Live Auction Socket & Increment Integration', () => {
   });
 
   it('resolves lot as SOLD in DB, deducts purse exactly once, and advances lot cleanly', async () => {
-    const { host, hostSocket, guestSocket } = await setupStartedRoom(50);
+    const { host, hostSocket, guestSocket, initialAuction } =
+      await setupStartedRoom(50);
 
-    // Guest places opening bid at ₹2 Cr
+    const openingAmount = initialAuction.nextValidBid;
+
+    // Guest places opening bid at player's base price
     const hostSeesBid = waitForEvent<{ auction: AuctionStateSnapshot }>(
       hostSocket,
       'auction:state',
       (p) => p.auction.leadingFranchiseId === 'mum-strikers'
     );
     const bidAck = await new Promise<AuctionSocketAck>((resolve) => {
-      guestSocket.emit('auction:place_bid', { expectedAmount: 2.0 }, resolve);
+      guestSocket.emit('auction:place_bid', { expectedAmount: openingAmount }, resolve);
     });
     expect(bidAck.ok).toBe(true);
     await hostSeesBid;
@@ -257,7 +262,8 @@ describe('Authoritative Live Auction Socket & Increment Integration', () => {
     const { auction: soldAuction } = await soldPromise;
     expect(soldAuction.status).toBe('SOLD');
     const mum = soldAuction.franchises.find((f) => f.id === 'mum-strikers')!;
-    expect(mum.purse).toBe(48);
+    const expectedRemainingPurse = Number((50 - openingAmount).toFixed(2));
+    expect(mum.purse).toBe(expectedRemainingPurse);
     expect(mum.slotsFilled).toBe(1);
     expect(mum.purchasedPlayers).toHaveLength(1);
 
@@ -271,7 +277,7 @@ describe('Authoritative Live Auction Socket & Increment Integration', () => {
       .from(auctionFranchiseStates)
       .where(eq(auctionFranchiseStates.auctionSessionId, sessionRow.id));
     const mumDb = franchiseRows.find((f) => f.franchiseId === 'mum-strikers')!;
-    expect(Number(mumDb.remainingPurse)).toBe(48);
+    expect(Number(mumDb.remainingPurse)).toBe(expectedRemainingPurse);
     expect(mumDb.playersPurchased).toBe(1);
 
     // Resolving an already sold lot again is idempotent (no double deduction)
@@ -280,7 +286,7 @@ describe('Authoritative Live Auction Socket & Increment Integration', () => {
       .select()
       .from(auctionFranchiseStates)
       .where(eq(auctionFranchiseStates.id, mumDb.id));
-    expect(Number(mumDbAfter.remainingPurse)).toBe(48);
+    expect(Number(mumDbAfter.remainingPurse)).toBe(expectedRemainingPurse);
 
     // Non-host cannot advance to next player
     const guestNextAck = await new Promise<AuctionSocketAck>((resolve) => {
@@ -309,7 +315,37 @@ describe('Authoritative Live Auction Socket & Increment Integration', () => {
   it('logs Capped unsold players to Set O and excludes Uncapped unsold players, and enforces ₹10L -> ₹1Cr transition + purse checks', async () => {
     const { host, guestSocket } = await setupStartedRoom(50);
 
-    // 1. Resolve current Capped ₹2Cr player (lot #1) as UNSOLD -> should enter Set O
+    const [sessionRow] = await db
+      .select()
+      .from(auctionSessions)
+      .where(eq(auctionSessions.roomId, host.room.id));
+
+    const joinedLots = await db
+      .select({ ap: auctionPlayers, p: players })
+      .from(auctionPlayers)
+      .innerJoin(players, eq(auctionPlayers.playerId, players.id))
+      .where(eq(auctionPlayers.auctionSessionId, sessionRow.id));
+
+    // Ensure current active lot is a Capped ₹2Cr player before testing Set O logging
+    const capped2CrLot = joinedLots.find(
+      (row) => row.p.isCapped && Number(row.ap.basePrice) === 2.0
+    )!;
+    expect(capped2CrLot).toBeDefined();
+
+    await db
+      .update(auctionPlayers)
+      .set({ status: 'upcoming' })
+      .where(eq(auctionPlayers.auctionSessionId, sessionRow.id));
+    await db
+      .update(auctionPlayers)
+      .set({ status: 'active' })
+      .where(eq(auctionPlayers.id, capped2CrLot.ap.id));
+    await db
+      .update(auctionSessions)
+      .set({ currentLotSequence: capped2CrLot.ap.sequenceNumber })
+      .where(eq(auctionSessions.id, sessionRow.id));
+
+    // 1. Resolve current Capped ₹2Cr player as UNSOLD -> should enter Set O
     const unsoldRes = await resolveCurrentLotInSession(host.room.id);
     expect(unsoldRes.ok).toBe(true);
     if (unsoldRes.ok) {
@@ -324,11 +360,6 @@ describe('Authoritative Live Auction Socket & Increment Integration', () => {
     expect(setORows).toHaveLength(1);
 
     // 2. Move auction session directly to an Uncapped ₹50L player to verify ₹10L increments across ₹90L -> ₹1Cr AND Uncapped exclusion from Set O
-    const [sessionRow] = await db
-      .select()
-      .from(auctionSessions)
-      .where(eq(auctionSessions.roomId, host.room.id));
-
     const allSessionPlayers = await db
       .select()
       .from(auctionPlayers)
@@ -372,8 +403,15 @@ describe('Authoritative Live Auction Socket & Increment Integration', () => {
 
     // Find another 0.50 Cr lot and set active for increment boundary test
     const fiftyLot2 = allSessionPlayers.find(
-      (ap) => Number(ap.basePrice) === 0.5 && ap.id !== uncapped50LLot.id
+      (ap) =>
+        Number(ap.basePrice) === 0.5 &&
+        ap.id !== uncapped50LLot.id &&
+        ap.id !== capped2CrLot.ap.id
     )!;
+    await db
+      .update(auctionPlayers)
+      .set({ status: 'upcoming' })
+      .where(eq(auctionPlayers.status, 'active'));
     await db
       .update(auctionPlayers)
       .set({ status: 'active' })

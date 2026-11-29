@@ -19,6 +19,22 @@ export type SetSortOption =
   | 'name_asc'
   | 'status';
 
+export type SetStatusFilterOption =
+  | 'ALL'
+  | 'UPCOMING'
+  | 'IN_AUCTION'
+  | 'SOLD'
+  | 'UNSOLD';
+
+export interface SetPlayerFilterOptions {
+  search?: string;
+  role?: string;
+  nationality?: string;
+  priceTier?: string;
+  status?: SetStatusFilterOption;
+  sortOption?: SetSortOption;
+}
+
 export interface SetBasePriceDistribution {
   price2Cr: number;
   price1Cr: number;
@@ -176,6 +192,55 @@ export function sortSetPlayers(
     default:
       return list.sort(compareCatalogOrder);
   }
+}
+
+/**
+ * Pure read-only search, filter, and sort helper for the "Players in This Set" overview.
+ * Never mutates the input player list or auction data, and preserves sold/unsold players unless filtered out.
+ */
+export function filterSetPlayers(
+  players: readonly SetOverviewPlayer[],
+  options: SetPlayerFilterOptions = {}
+): SetOverviewPlayer[] {
+  const {
+    search = '',
+    role = 'ALL',
+    nationality = 'ALL',
+    priceTier = 'ALL',
+    status = 'ALL',
+    sortOption = 'catalog',
+  } = options;
+
+  const q = search.trim().toLowerCase();
+
+  const filtered = players.filter((p) => {
+    if (status !== 'ALL' && p.status !== status) {
+      return false;
+    }
+    if (role !== 'ALL' && p.role !== role) {
+      return false;
+    }
+    if (nationality !== 'ALL') {
+      if (nationality === 'OVERSEAS') {
+        if (!p.isOverseas) return false;
+      } else if (p.nationality !== nationality) {
+        return false;
+      }
+    }
+    if (priceTier !== 'ALL' && p.priceTier !== priceTier) {
+      return false;
+    }
+    if (!q) return true;
+    return (
+      p.name.toLowerCase().includes(q) ||
+      (p.playerCode ?? '').toLowerCase().includes(q) ||
+      p.id.toLowerCase().includes(q) ||
+      p.role.toLowerCase().includes(q) ||
+      p.nationality.toLowerCase().includes(q)
+    );
+  });
+
+  return sortSetPlayers(filtered, sortOption);
 }
 
 export function toSetOverviewPlayer(

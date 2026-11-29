@@ -114,6 +114,7 @@ function mapSessionStatusToLiveStatus(
   currentPlayerStatus?: AuctionPlayerStatus
 ): LiveAuctionStatus {
   if (sessionStatus === 'completed') return 'COMPLETED';
+  if (sessionStatus === 'set_completed') return 'SET_COMPLETED';
   if (sessionStatus === 'paused') return 'PAUSED';
   if (currentPlayerStatus === 'sold') return 'SOLD';
   if (currentPlayerStatus === 'unsold') return 'UNSOLD';
@@ -276,6 +277,7 @@ export function mapSessionToAuctionStateSnapshot(
     roomId: session.roomId,
     roomCode: session.roomCode,
     status: liveStatus,
+    currentSetCode: session.currentSetCode ?? currentPlayer?.setCode ?? null,
     currentPlayerIndex: currentIdx,
     currentPlayerId: currentPlayer?.playerId ?? '',
     currentBid: currentBid ?? null,
@@ -286,13 +288,19 @@ export function mapSessionToAuctionStateSnapshot(
     nextValidBid,
     timerDuration: session.auctionTimerDuration,
     remainingSeconds:
-      liveStatus === 'SOLD' || liveStatus === 'UNSOLD' || liveStatus === 'COMPLETED'
+      liveStatus === 'SOLD' ||
+      liveStatus === 'UNSOLD' ||
+      liveStatus === 'SET_COMPLETED' ||
+      liveStatus === 'COMPLETED'
         ? 0
         : session.auctionTimerDuration,
     hammerStage: liveStatus === 'SOLD' ? 3 : 0,
     passedFranchiseIds: session.passedFranchiseIds ?? [],
     franchises,
     players,
+    setOrders: session.setOrders ?? [],
+    completedSetSummary: session.completedSetSummary ?? null,
+    nextSetSummary: session.nextSetSummary ?? null,
     setOUnSoldLog: session.setOUnSoldLog ?? [],
     activity: [...bidActivities, ...openingActivity].slice(0, 60),
     lastOutcome,

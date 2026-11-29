@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Layers,
   RefreshCw,
@@ -91,6 +91,10 @@ export function SetOverviewBrowser({
   const [inspectedPlayer, setInspectedPlayer] = useState<SetOverviewPlayer | null>(
     null
   );
+
+  useEffect(() => {
+    setSelectedSetCode(initialSelectedSetCode ?? null);
+  }, [initialSelectedSetCode]);
 
   const selectedSet = useMemo(
     () =>

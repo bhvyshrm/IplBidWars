@@ -11,6 +11,7 @@ interface GameBottomQueueProps {
   playersCatalog: Player[];
   playerStates: AuctionPlayerState[];
   activePlayerId: string;
+  currentSetCode?: string | null;
   onInspectPlayer: (player: Player) => void;
 }
 
@@ -18,6 +19,7 @@ export function GameBottomQueue({
   playersCatalog,
   playerStates,
   activePlayerId,
+  currentSetCode,
   onInspectPlayer,
 }: GameBottomQueueProps) {
   const [showPoolModal, setShowPoolModal] = useState(false);
@@ -68,7 +70,7 @@ export function GameBottomQueue({
             <ListOrdered className="w-4 h-4 text-[#FFC94A]" />
             <div>
               <span className="font-game font-black text-xs text-white uppercase block leading-none">
-                UPCOMING LOTS
+                {currentSetCode ? `SET ${currentSetCode} QUEUE` : 'UPCOMING LOTS'}
               </span>
               <button
                 type="button"

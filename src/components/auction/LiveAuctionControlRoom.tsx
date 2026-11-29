@@ -6,13 +6,11 @@ import {
   LogOut,
   Activity,
   Users,
-  Shield,
   HelpCircle,
   Copy,
   Check,
   Pause,
   Play,
-  Trophy,
   RefreshCw,
   AlertCircle,
   Wifi,
@@ -28,6 +26,7 @@ import { GameActivitySidebar } from '@/components/auction/GameActivitySidebar';
 import { GameBottomQueue } from '@/components/auction/GameBottomQueue';
 import { GameSoldOverlay } from '@/components/auction/GameSoldOverlay';
 import { GameUnsoldOverlay } from '@/components/auction/GameUnsoldOverlay';
+import { SetCompletionOverlay } from '@/components/auction/SetCompletionOverlay';
 import { PlayerProfileModal } from '@/components/auction/PlayerProfileModal';
 import { MyFranchiseDrawer } from '@/components/auction/MyFranchiseDrawer';
 import { ParticipantsDrawer } from '@/components/auction/ParticipantsDrawer';
@@ -41,8 +40,13 @@ import { AUCTION_PLAYER_CATALOG } from '@/lib/player-catalog';
 import {
   calculateNextValidBid,
   croresToLakhs,
+  findNextMainSetCode,
+  fisherYatesShuffle,
   getNextBidIncrement,
+  getSetMeta,
   isMainSetCode,
+  lakhsToCrores,
+  MAIN_SET_CODES,
 } from '@/lib/auction-rules';
 import {
   buildSetOverviewsFromPlayers,
@@ -64,6 +68,8 @@ import type {
   AuctionFranchiseState,
   AuctionStateSnapshot,
   AuctionTimerPayload,
+  CompletedSetSummary,
+  NextSetSummary,
 } from '@/lib/realtime/auction-types';
 import type { Player } from '@/lib/types';
 import { formatCrores } from '@/lib/utils';
@@ -81,24 +87,56 @@ function formatTimeNow(): string {
   ).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
 }
 
+function buildDemoOrderedCatalog(initialSetCode?: string): {
+  startSetCode: string;
+  catalog: Player[];
+  randomizedStartIds: string[];
+} {
+  const bySet = new Map<string, Player[]>();
+  for (const p of AUCTION_PLAYER_CATALOG) {
+    const code = (p.setCode || 'A').toUpperCase();
+    const list = bySet.get(code) ?? [];
+    list.push(p);
+    bySet.set(code, list);
+  }
+  const requested =
+    initialSetCode && isMainSetCode(initialSetCode)
+      ? initialSetCode.toUpperCase()
+      : null;
+  const startSetCode =
+    requested && bySet.has(requested)
+      ? requested
+      : MAIN_SET_CODES.find((c) => bySet.has(c)) ?? 'A';
+
+  const orderedCodes = [
+    startSetCode,
+    ...MAIN_SET_CODES.filter((c) => c !== startSetCode && bySet.has(c)),
+  ];
+  const catalog: Player[] = [];
+  let randomizedStartIds: string[] = [];
+
+  for (const code of orderedCodes) {
+    const group = bySet.get(code) ?? [];
+    if (code === startSetCode) {
+      const shuffled = fisherYatesShuffle(group);
+      randomizedStartIds = shuffled.map((p) => p.id);
+      catalog.push(...shuffled);
+    } else {
+      catalog.push(...group);
+    }
+  }
+
+  return { startSetCode, catalog, randomizedStartIds };
+}
+
 function buildInitialDemoAuction(
   roomCode: string,
   userFranchiseId: string,
   initialSetCode?: string
-): AuctionStateSnapshot {
-  const normalizedSet =
-    initialSetCode && isMainSetCode(initialSetCode)
-      ? initialSetCode.toUpperCase()
-      : null;
-  const startIndex = normalizedSet
-    ? Math.max(
-        0,
-        AUCTION_PLAYER_CATALOG.findIndex(
-          (p) => p.setCode?.toUpperCase() === normalizedSet
-        )
-      )
-    : 0;
-  const firstPlayer = AUCTION_PLAYER_CATALOG[startIndex] ?? AUCTION_PLAYER_CATALOG[0];
+): { auction: AuctionStateSnapshot; catalog: Player[] } {
+  const { startSetCode, catalog, randomizedStartIds } =
+    buildDemoOrderedCatalog(initialSetCode);
+  const firstPlayer = catalog[0] ?? AUCTION_PLAYER_CATALOG[0];
   const franchises: AuctionFranchiseState[] = FRANCHISE_CATALOG.map((meta) => ({
     ...meta,
     purse: 120,
@@ -115,42 +153,56 @@ function buildInitialDemoAuction(
   }));
 
   return {
-    roomId: 'demo-room',
-    roomCode,
-    status: 'ACTIVE',
-    currentPlayerIndex: startIndex,
-    currentPlayerId: firstPlayer.id,
-    currentBid: null,
-    previousBid: null,
-    leadingFranchiseId: null,
-    leadingParticipantId: null,
-    bidIncrement: getNextBidIncrement(firstPlayer.basePrice),
-    nextValidBid: firstPlayer.basePrice,
-    timerDuration: 15,
-    remainingSeconds: 15,
-    hammerStage: 0,
-    passedFranchiseIds: [],
-    franchises,
-    players: AUCTION_PLAYER_CATALOG.map((p, idx) => ({
-      id: p.id,
-      status: idx === startIndex ? 'IN_AUCTION' : 'UPCOMING',
-    })),
-    setOUnSoldLog: [],
-    activity: [
-      {
-        id: `demo-open-${Date.now()}`,
-        timestamp: formatTimeNow(),
-        type: 'LOT_OPEN',
-        playerId: firstPlayer.id,
-        playerName: firstPlayer.name,
-        amount: firstPlayer.basePrice,
-        message: `Demo opened for ${firstPlayer.name} at base price ${formatCrores(
-          firstPlayer.basePrice
-        )}.`,
-      },
-    ],
-    lastOutcome: null,
-    updatedAt: new Date().toISOString(),
+    catalog,
+    auction: {
+      roomId: 'demo-room',
+      roomCode,
+      status: 'ACTIVE',
+      currentSetCode: startSetCode,
+      currentPlayerIndex: 0,
+      currentPlayerId: firstPlayer.id,
+      currentBid: null,
+      previousBid: null,
+      leadingFranchiseId: null,
+      leadingParticipantId: null,
+      bidIncrement: getNextBidIncrement(firstPlayer.basePrice),
+      nextValidBid: firstPlayer.basePrice,
+      timerDuration: 15,
+      remainingSeconds: 15,
+      hammerStage: 0,
+      passedFranchiseIds: [],
+      franchises,
+      players: catalog.map((p, idx) => ({
+        id: p.id,
+        status: idx === 0 ? 'IN_AUCTION' : 'UPCOMING',
+      })),
+      setOrders: [
+        {
+          setCode: startSetCode,
+          randomizedPlayerIds: randomizedStartIds,
+          currentPosition: 0,
+          status: 'active',
+        },
+      ],
+      completedSetSummary: null,
+      nextSetSummary: null,
+      setOUnSoldLog: [],
+      activity: [
+        {
+          id: `demo-open-${Date.now()}`,
+          timestamp: formatTimeNow(),
+          type: 'LOT_OPEN',
+          playerId: firstPlayer.id,
+          playerName: firstPlayer.name,
+          amount: firstPlayer.basePrice,
+          message: `Demo opened for ${firstPlayer.name} (Set ${startSetCode}) at base price ${formatCrores(
+            firstPlayer.basePrice
+          )}.`,
+        },
+      ],
+      lastOutcome: null,
+      updatedAt: new Date().toISOString(),
+    },
   };
 }
 
@@ -173,14 +225,17 @@ export function LiveAuctionControlRoom({
 
   // Authoritative / Demo Auction State
   const [demoUserFranchiseId, setDemoUserFranchiseId] = useState<string>('blr-titans');
-  const [sessionPlayers, setSessionPlayers] = useState<Player[]>(() =>
-    isDemo ? AUCTION_PLAYER_CATALOG : []
-  );
-  const [sessionInitialized, setSessionInitialized] = useState<boolean>(isDemo);
-  const [auction, setAuction] = useState<AuctionStateSnapshot | null>(() =>
+  const [initialDemoBundle] = useState(() =>
     isDemo
       ? buildInitialDemoAuction(normalizedCode, 'blr-titans', initialSetCode)
       : null
+  );
+  const [sessionPlayers, setSessionPlayers] = useState<Player[]>(() =>
+    isDemo && initialDemoBundle ? initialDemoBundle.catalog : []
+  );
+  const [sessionInitialized, setSessionInitialized] = useState<boolean>(isDemo);
+  const [auction, setAuction] = useState<AuctionStateSnapshot | null>(() =>
+    isDemo && initialDemoBundle ? initialDemoBundle.auction : null
   );
 
   // UI Panels & Modals
@@ -190,6 +245,7 @@ export function LiveAuctionControlRoom({
   const [showMobileActivity, setShowMobileActivity] = useState<boolean>(false);
   const [showGuideModal, setShowGuideModal] = useState<boolean>(false);
   const [showSetsModal, setShowSetsModal] = useState<boolean>(false);
+  const [setsModalInitialCode, setSetsModalInitialCode] = useState<string | null>(null);
   const [isEnteringSet, setIsEnteringSet] = useState<boolean>(false);
   const [overlayDismissedLotId, setOverlayDismissedLotId] = useState<string | null>(null);
 
@@ -220,19 +276,27 @@ export function LiveAuctionControlRoom({
         const parsed = JSON.parse(saved);
         if (parsed.selectedFranchiseId) {
           setDemoUserFranchiseId(parsed.selectedFranchiseId);
-          setAuction(
-            buildInitialDemoAuction(
-              parsed.code || normalizedCode,
-              parsed.selectedFranchiseId,
-              initialSetCode
-            )
+          setAuction((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  roomCode: parsed.code || normalizedCode,
+                  franchises: prev.franchises.map((f) => ({
+                    ...f,
+                    participantId:
+                      f.id === parsed.selectedFranchiseId ? 'demo-user' : null,
+                    managerName:
+                      f.id === parsed.selectedFranchiseId ? 'You (Demo)' : null,
+                  })),
+                }
+              : prev
           );
         }
       }
     } catch {
       // ignore storage errors
     }
-  }, [isDemo, normalizedCode, initialSetCode]);
+  }, [isDemo, normalizedCode]);
 
   // Live mode: Fetch authoritative room snapshot from API
   useEffect(() => {
@@ -317,7 +381,7 @@ export function LiveAuctionControlRoom({
     (next: AuctionStateSnapshot, myFranchiseId: string | null) => {
       const prev = prevStateRef.current;
 
-      if (prev.playerId && prev.playerId !== next.currentPlayerId) {
+      if (prev.playerId && prev.playerId !== next.currentPlayerId && next.status === 'ACTIVE') {
         setOverlayDismissedLotId(null);
         playSound('player-intro');
       }
@@ -338,6 +402,9 @@ export function LiveAuctionControlRoom({
         } else if (next.status === 'UNSOLD') {
           stopCountdown();
           playSound('player-unsold');
+        } else if (next.status === 'SET_COMPLETED') {
+          stopCountdown();
+          playSound('set-completed');
         } else if (next.status === 'COMPLETED') {
           stopCountdown();
           playSound('victory');
@@ -479,7 +546,9 @@ export function LiveAuctionControlRoom({
 
         if (nextSec === 0) {
           stopCountdown();
-          const player = AUCTION_PLAYER_CATALOG[prev.currentPlayerIndex];
+          const player =
+            sessionPlayers.find((p) => p.id === prev.currentPlayerId) ??
+            sessionPlayers[prev.currentPlayerIndex];
           const updatedPlayers = prev.players.map((ps, idx) =>
             idx === prev.currentPlayerIndex
               ? {
@@ -604,7 +673,7 @@ export function LiveAuctionControlRoom({
     }, 1000);
 
     return () => clearInterval(timer);
-  }, [isDemoTimerActive, playSound, stopCountdown]);
+  }, [isDemoTimerActive, playSound, stopCountdown, sessionPlayers]);
 
   // =====================================================
   // ACTION HANDLERS (SERVER-AUTHORITATIVE IN LIVE MODE)
@@ -646,7 +715,9 @@ export function LiveAuctionControlRoom({
     playSound('bid-placed');
     const bidAmt = auction.nextValidBid;
     const prevBid = auction.currentBid;
-    const player = AUCTION_PLAYER_CATALOG[auction.currentPlayerIndex];
+    const player =
+      sessionPlayers.find((p) => p.id === auction.currentPlayerId) ??
+      sessionPlayers[auction.currentPlayerIndex];
 
     setAuction((prev) => {
       if (!prev) return prev;
@@ -699,7 +770,9 @@ export function LiveAuctionControlRoom({
     // Demo Mode pass
     if (!userFranchiseId || auction.leadingFranchiseId === userFranchiseId) return;
     playSound('selection');
-    const player = AUCTION_PLAYER_CATALOG[auction.currentPlayerIndex];
+    const player =
+      sessionPlayers.find((p) => p.id === auction.currentPlayerId) ??
+      sessionPlayers[auction.currentPlayerIndex];
     setAuction((prev) => {
       if (!prev) return prev;
       if (prev.passedFranchiseIds.includes(userFranchiseId)) return prev;
@@ -731,17 +804,122 @@ export function LiveAuctionControlRoom({
       return;
     }
 
-    // Demo Mode next player
+    // Demo Mode next player within active set -> Set Completion when set finishes
     stopCountdown();
     setOverlayDismissedLotId(null);
-    const nextIdx = (auction.currentPlayerIndex + 1) % AUCTION_PLAYER_CATALOG.length;
-    const nextPlayer = AUCTION_PLAYER_CATALOG[nextIdx];
+
+    const activeSetCode = (
+      auction.currentSetCode ??
+      sessionPlayers[auction.currentPlayerIndex]?.setCode ??
+      'A'
+    ).toUpperCase();
+
+    const nextIdxInSet = sessionPlayers.findIndex((p, idx) => {
+      const ps = auction.players[idx];
+      return (
+        (p.setCode || '').toUpperCase() === activeSetCode &&
+        ps?.status === 'UPCOMING'
+      );
+    });
+
+    if (nextIdxInSet === -1) {
+      // Completed the active demo set!
+      const setPlayers = sessionPlayers
+        .map((p, idx) => ({ p, ps: auction.players[idx] }))
+        .filter(({ p }) => (p.setCode || '').toUpperCase() === activeSetCode);
+      const meta = getSetMeta(activeSetCode);
+      const totalSpentLakhs = setPlayers.reduce(
+        (sum, { ps }) =>
+          sum +
+          (ps?.status === 'SOLD' && ps.soldPrice !== undefined
+            ? croresToLakhs(ps.soldPrice)
+            : 0),
+        0
+      );
+      const remainingInPool = auction.players.filter(
+        (ps) => ps.status === 'UPCOMING' || ps.status === 'IN_AUCTION'
+      ).length;
+
+      const completedSetSummary: CompletedSetSummary = {
+        setCode: activeSetCode,
+        setName: meta?.name ?? `Set ${activeSetCode}`,
+        setCategory: meta?.category ?? setPlayers[0]?.p.setCategory ?? activeSetCode,
+        totalPlayers: setPlayers.length,
+        soldPlayers: setPlayers.filter(({ ps }) => ps?.status === 'SOLD').length,
+        unsoldPlayers: setPlayers.filter(({ ps }) => ps?.status === 'UNSOLD').length,
+        remainingInSet: 0,
+        remainingInPool,
+        totalAmountSpent: lakhsToCrores(totalSpentLakhs),
+      };
+
+      const remainingSetCodes = new Set<string>();
+      sessionPlayers.forEach((p, idx) => {
+        if (auction.players[idx]?.status === 'UPCOMING') {
+          remainingSetCodes.add((p.setCode || '').toUpperCase());
+        }
+      });
+      const nextCode = findNextMainSetCode(activeSetCode, remainingSetCodes);
+      let nextSetSummary: NextSetSummary | null = null;
+      if (nextCode) {
+        const nextSetPlayers = sessionPlayers.filter(
+          (p) => (p.setCode || '').toUpperCase() === nextCode
+        );
+        const nextMeta = getSetMeta(nextCode);
+        nextSetSummary = {
+          code: nextCode,
+          name: nextMeta?.name ?? `Set ${nextCode}`,
+          category:
+            nextMeta?.category ?? nextSetPlayers[0]?.setCategory ?? nextCode,
+          playerTier:
+            nextMeta?.playerTier ?? nextSetPlayers[0]?.playerTier ?? 'Indian',
+          totalPlayers: nextSetPlayers.length,
+          remainingPlayers: nextSetPlayers.filter((p) => {
+            const ps = auction.players.find((item) => item.id === p.id);
+            return ps?.status === 'UPCOMING';
+          }).length,
+        };
+      }
+
+      if (nextSetSummary) {
+        playSound('set-completed');
+      } else {
+        playSound('victory');
+      }
+
+      setAuction((prev) => {
+        if (!prev) return prev;
+        return {
+          ...prev,
+          status: nextSetSummary ? 'SET_COMPLETED' : 'COMPLETED',
+          remainingSeconds: 0,
+          hammerStage: 0,
+          completedSetSummary,
+          nextSetSummary,
+          activity: [
+            {
+              id: `demo-set-done-${Date.now()}`,
+              timestamp: formatTimeNow(),
+              type: nextSetSummary ? 'SET_COMPLETED' : 'AUCTION_COMPLETED',
+              message: nextSetSummary
+                ? `${completedSetSummary.setName} completed!`
+                : 'All main auction sets completed!',
+            },
+            ...prev.activity,
+          ],
+        };
+      });
+      return;
+    }
+
+    const nextPlayer = sessionPlayers[nextIdxInSet];
     playSound('player-intro');
 
     setAuction((prev) => {
       if (!prev) return prev;
       const updatedPlayers = prev.players.map((ps, idx) =>
-        idx === nextIdx ? { ...ps, status: 'IN_AUCTION' as Player['status'] } : ps
+        idx === nextIdxInSet
+          ? { ...ps, status: 'IN_AUCTION' as Player['status'] }
+          : ps
       );
       const evt: AuctionActivityItem = {
         id: `demo-open-${Date.now()}`,
@@ -757,7 +935,8 @@ export function LiveAuctionControlRoom({
       return {
         ...prev,
         status: 'ACTIVE',
-        currentPlayerIndex: nextIdx,
+        currentSetCode: activeSetCode,
+        currentPlayerIndex: nextIdxInSet,
         currentPlayerId: nextPlayer.id,
         currentBid: null,
         previousBid: null,
@@ -766,6 +945,8 @@ export function LiveAuctionControlRoom({
         remainingSeconds: prev.timerDuration,
         hammerStage: 0,
         passedFranchiseIds: [],
+        completedSetSummary: null,
+        nextSetSummary: null,
         lastOutcome: null,
         players: updatedPlayers,
         activity: [evt, ...prev.activity],
@@ -786,7 +967,9 @@ export function LiveAuctionControlRoom({
 
     stopCountdown();
     setOverlayDismissedLotId(null);
-    const player = AUCTION_PLAYER_CATALOG[auction.currentPlayerIndex];
+    const player =
+      sessionPlayers.find((p) => p.id === auction.currentPlayerId) ??
+      sessionPlayers[auction.currentPlayerIndex];
     setAuction((prev) =>
       prev
         ? {
@@ -852,8 +1035,10 @@ export function LiveAuctionControlRoom({
       return;
     }
 
-    // Demo Mode set entry
-    const currentP = AUCTION_PLAYER_CATALOG[auction.currentPlayerIndex];
+    // Demo Mode set entry with Fisher-Yates shuffle on first entry
+    const currentP =
+      sessionPlayers.find((p) => p.id === auction.currentPlayerId) ??
+      sessionPlayers[auction.currentPlayerIndex];
     if (
       auction.status === 'ACTIVE' &&
       currentP?.setCode?.toUpperCase() === normalizedSet
@@ -871,11 +1056,11 @@ export function LiveAuctionControlRoom({
       return;
     }
 
-    const nextIdx = AUCTION_PLAYER_CATALOG.findIndex((p, idx) => {
+    const hasUpcomingInTarget = sessionPlayers.some((p, idx) => {
       const ps = auction.players[idx];
       return p.setCode?.toUpperCase() === normalizedSet && ps?.status === 'UPCOMING';
     });
-    if (nextIdx === -1) {
+    if (!hasUpcomingInTarget) {
       playSound('error');
       showBanner('error', `Set ${normalizedSet} is already completed.`);
       return;
@@ -883,23 +1068,66 @@ export function LiveAuctionControlRoom({
 
     stopCountdown();
     setOverlayDismissedLotId(null);
-    const nextPlayer = AUCTION_PLAYER_CATALOG[nextIdx];
+
+    const alreadyInitializedSet = auction.setOrders.some(
+      (so) => so.setCode === normalizedSet
+    );
+
+    const nextCatalog = [...sessionPlayers];
+    const nextStates = auction.players.map((ps, idx) =>
+      idx === auction.currentPlayerIndex && ps.status === 'IN_AUCTION'
+        ? { ...ps, status: 'UPCOMING' as Player['status'] }
+        : ps
+    );
+    const nextSetOrders = [...auction.setOrders];
+
+    if (!alreadyInitializedSet) {
+      const targetIndices: number[] = [];
+      nextCatalog.forEach((p, idx) => {
+        if (
+          p.setCode?.toUpperCase() === normalizedSet &&
+          nextStates[idx]?.status === 'UPCOMING'
+        ) {
+          targetIndices.push(idx);
+        }
+      });
+      const shuffledPairs = fisherYatesShuffle(
+        targetIndices.map((idx) => ({
+          player: nextCatalog[idx],
+          state: nextStates[idx],
+        }))
+      );
+      targetIndices.forEach((slotIdx, i) => {
+        nextCatalog[slotIdx] = shuffledPairs[i].player;
+        nextStates[slotIdx] = shuffledPairs[i].state;
+      });
+      nextSetOrders.push({
+        setCode: normalizedSet,
+        randomizedPlayerIds: shuffledPairs.map((pair) => pair.player.id),
+        currentPosition: 0,
+        status: 'active',
+      });
+      setSessionPlayers(nextCatalog);
+    }
+
+    const nextIdx = nextCatalog.findIndex(
+      (p, idx) =>
+        p.setCode?.toUpperCase() === normalizedSet &&
+        nextStates[idx]?.status === 'UPCOMING'
+    );
+    const nextPlayer = nextCatalog[nextIdx];
+    nextStates[nextIdx] = {
+      ...nextStates[nextIdx],
+      status: 'IN_AUCTION',
+    };
     playSound('player-intro');
 
     setAuction((prev) => {
       if (!prev) return prev;
-      const updatedPlayers = prev.players.map((ps, idx) => {
-        if (idx === prev.currentPlayerIndex && ps.status === 'IN_AUCTION') {
-          return { ...ps, status: 'UPCOMING' as Player['status'] };
-        }
-        if (idx === nextIdx) {
-          return { ...ps, status: 'IN_AUCTION' as Player['status'] };
-        }
-        return ps;
-      });
       return {
         ...prev,
         status: 'ACTIVE',
+        currentSetCode: normalizedSet,
         currentPlayerIndex: nextIdx,
         currentPlayerId: nextPlayer.id,
         currentBid: null,
@@ -909,8 +1137,11 @@ export function LiveAuctionControlRoom({
         remainingSeconds: prev.timerDuration,
         hammerStage: 0,
         passedFranchiseIds: [],
+        setOrders: nextSetOrders,
+        completedSetSummary: null,
+        nextSetSummary: null,
         lastOutcome: null,
-        players: updatedPlayers,
+        players: nextStates,
       };
     });
     setShowSetsModal(false);
@@ -927,7 +1158,9 @@ export function LiveAuctionControlRoom({
     const rival = rivals[Math.floor(Math.random() * rivals.length)];
     const bidAmt = auction.nextValidBid;
     const prevBid = auction.currentBid;
-    const player = AUCTION_PLAYER_CATALOG[auction.currentPlayerIndex];
+    const player =
+      sessionPlayers.find((p) => p.id === auction.currentPlayerId) ??
+      sessionPlayers[auction.currentPlayerIndex];
 
     stopCountdown();
     playSound('higher-bid');
@@ -1075,7 +1308,15 @@ export function LiveAuctionControlRoom({
   // TypeScript guard: auction is guaranteed non-null here
   if (!auction) return null;
 
-  const catalogPlayers = isDemo ? AUCTION_PLAYER_CATALOG : sessionPlayers;
+  const rawCatalogPlayers = isDemo ? sessionPlayers : sessionPlayers;
+  const rawById = new Map(rawCatalogPlayers.map((p) => [p.id, p]));
+  const catalogPlayers =
+    !isDemo && auction.players.length > 0
+      ? auction.players
+          .map((ps) => rawById.get(ps.id))
+          .filter((p): p is Player => Boolean(p))
+      : rawCatalogPlayers;
+
   const activePlayer =
     catalogPlayers.find((p) => p.id === auction.currentPlayerId) ||
     catalogPlayers[auction.currentPlayerIndex] ||
@@ -1135,6 +1376,76 @@ export function LiveAuctionControlRoom({
     auction.status === 'ACTIVE' && auction.currentBid !== null
       ? 'Finish or resolve the active bidding lot before switching to another set.'
       : null;
+
+  const activeSetCode = (
+    auction.currentSetCode ??
+    activePlayer.setCode ??
+    'A'
+  ).toUpperCase();
+  const activeSetPlayers = catalogPlayers.filter(
+    (p) => (p.setCode || '').toUpperCase() === activeSetCode
+  );
+  const activeSetProcessedOrLive = activeSetPlayers.filter((p) => {
+    const st = playerStateById.get(p.id)?.status ?? p.status;
+    return st === 'SOLD' || st === 'UNSOLD' || st === 'IN_AUCTION';
+  }).length;
+  const activeSetRemaining = activeSetPlayers.filter((p) => {
+    const st = playerStateById.get(p.id)?.status ?? p.status;
+    return st === 'UPCOMING';
+  }).length;
+
+  const showSetCompletionOverlay =
+    auction.status === 'SET_COMPLETED' || auction.status === 'COMPLETED';
+
+  const effectiveCompletedSetSummary =
+    auction.completedSetSummary ??
+    (() => {
+      const setMeta = getSetMeta(activeSetCode);
+      const setSpentLakhs = activeSetPlayers.reduce((sum, p) => {
+        const ps = playerStateById.get(p.id);
+        return (
+          sum +
+          (ps?.status === 'SOLD' && ps.soldPrice !== undefined
+            ? croresToLakhs(ps.soldPrice)
+            : 0)
+        );
+      }, 0);
+      return {
+        setCode: activeSetCode,
+        setName: setMeta?.name ?? `Set ${activeSetCode}`,
+        setCategory:
+          setMeta?.category ?? activeSetPlayers[0]?.setCategory ?? activeSetCode,
+        totalPlayers: activeSetPlayers.length,
+        soldPlayers: activeSetPlayers.filter(
+          (p) => playerStateById.get(p.id)?.status === 'SOLD'
+        ).length,
+        unsoldPlayers: activeSetPlayers.filter(
+          (p) => playerStateById.get(p.id)?.status === 'UNSOLD'
+        ).length,
+        remainingInSet: activeSetRemaining,
+        remainingInPool: auction.players.filter(
+          (ps) => ps.status === 'UPCOMING' || ps.status === 'IN_AUCTION'
+        ).length,
+        totalAmountSpent: lakhsToCrores(setSpentLakhs),
+      };
+    })();
+
+  const overallStats = {
+    totalPlayers: catalogPlayers.length,
+    soldPlayers: auction.players.filter((ps) => ps.status === 'SOLD').length,
+    unsoldPlayers: auction.players.filter((ps) => ps.status === 'UNSOLD').length,
+    totalAmountSpent: lakhsToCrores(
+      auction.players.reduce(
+        (sum, ps) =>
+          sum +
+          (ps.status === 'SOLD' && ps.soldPrice !== undefined
+            ? croresToLakhs(ps.soldPrice)
+            : 0),
+        0
+      )
+    ),
+    setOUnsoldCount: auction.setOUnSoldLog.length,
+  };
 
   return (
     <div className="relative min-h-screen flex flex-col justify-between bg-[#081529] text-white select-none overflow-x-hidden">
@@ -1239,6 +1550,7 @@ export function LiveAuctionControlRoom({
               type="button"
               onClick={() => {
                 playSound('button-click');
+                setSetsModalInitialCode(null);
                 setShowSetsModal(true);
               }}
               data-testid="live-sets-btn"
@@ -1333,89 +1645,66 @@ export function LiveAuctionControlRoom({
 
       {/* 3. Main Central Arena: Player Stage + Live Bidding + Right Activity Panel */}
       <main className="relative z-10 flex-1 max-w-7xl mx-auto px-2.5 sm:px-5 py-3 w-full flex flex-col justify-center">
-        {auction.status === 'COMPLETED' ? (
-          <div className="game-card-elevated max-w-xl mx-auto p-8 text-center border-2 border-[#B8F34A]">
-            <Trophy className="w-14 h-14 text-[#FFC94A] mx-auto mb-3" />
-            <h1 className="font-display text-4xl sm:text-5xl uppercase tracking-wide text-white mb-2">
-              AUCTION COMPLETE!
-            </h1>
-            <p className="text-sm text-white/75 mb-6">
-              All {catalogPlayers.length} players have been processed. Inspect your squad using the My Team button or review the sold ledger.
-            </p>
-            <div className="flex flex-wrap justify-center gap-3">
-              {userFranchise && (
-                <button
-                  type="button"
-                  onClick={() => setInspectedFranchiseId(userFranchise.id)}
-                  className="arcade-btn arcade-btn-green px-6 py-3 text-sm flex items-center gap-2"
-                >
-                  <Shield className="w-4 h-4 text-[#071B35]" />
-                  <span>VIEW MY SQUAD</span>
-                </button>
-              )}
-              <Link
-                href="/rooms"
-                className="arcade-btn arcade-btn-dark px-6 py-3 text-sm"
-              >
-                BACK TO ROOMS
-              </Link>
-            </div>
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-4 items-start">
-            {/* Area B & C: Current Player Presentation + Live Bidding Area */}
-            <div className="lg:col-span-8 xl:col-span-9 space-y-3">
-              <GamePlayerStage
-                player={activePlayer}
-                lotNumber={auction.currentPlayerIndex + 1}
-                totalLots={catalogPlayers.length}
-                currentBid={auction.currentBid}
-                nextValidBid={auction.nextValidBid}
-                leadingFranchise={leadingFranchise}
-                auctionStatus={auction.status}
-                onOpenProfile={() => setProfilePlayer(activePlayer)}
-                onOpenSets={() => {
-                  playSound('button-click');
-                  setShowSetsModal(true);
-                }}
-              />
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-4 items-start">
+          {/* Area B & C: Current Player Presentation + Live Bidding Area */}
+          <div className="lg:col-span-8 xl:col-span-9 space-y-3">
+            <GamePlayerStage
+              player={activePlayer}
+              lotNumber={auction.currentPlayerIndex + 1}
+              totalLots={catalogPlayers.length}
+              setProgress={{
+                setCode: activeSetCode,
+                processedOrActiveInSet: activeSetProcessedOrLive,
+                totalInSet: activeSetPlayers.length,
+                remainingInSet: activeSetRemaining,
+              }}
+              currentBid={auction.currentBid}
+              nextValidBid={auction.nextValidBid}
+              leadingFranchise={leadingFranchise}
+              auctionStatus={auction.status}
+              onOpenProfile={() => setProfilePlayer(activePlayer)}
+              onOpenSets={() => {
+                playSound('button-click');
+                setSetsModalInitialCode(activeSetCode);
+                setShowSetsModal(true);
+              }}
+            />
 
-              <GameBiddingPanel
-                player={activePlayer}
-                auctionStatus={auction.status}
-                currentBid={auction.currentBid}
-                nextValidBid={auction.nextValidBid}
-                timerSeconds={auction.remainingSeconds}
-                maxTimerSeconds={auction.timerDuration}
-                hammerStage={auction.hammerStage}
-                userFranchise={userFranchise}
-                leadingFranchise={leadingFranchise}
-                hasPassed={hasPassed}
-                isConnected={connectionStatus === 'connected'}
-                isDemo={isDemo}
-                isSubmitting={isSubmitting}
-                feedbackBanner={feedbackBanner}
-                onPlaceBid={handlePlaceBid}
-                onPass={handlePass}
-                onSimulateRivalBid={isDemo ? handleDemoRivalBid : undefined}
-                onDemoDropHammer={isDemo ? handleDemoEndLotNow : undefined}
-                onDemoNextPlayer={isDemo ? handleNextPlayer : undefined}
-              />
-            </div>
-
-            {/* Area D: Compact Live Activity Panel (Desktop) */}
-            <div className="hidden lg:block lg:col-span-4 xl:col-span-3">
-              <GameActivitySidebar
-                activity={auction.activity}
-                franchises={auction.franchises}
-                playersCatalog={catalogPlayers}
-                setOUnSoldLog={auction.setOUnSoldLog}
-                isDemo={isDemo}
-                onInspectPlayer={(p) => setProfilePlayer(p)}
-              />
-            </div>
+            <GameBiddingPanel
+              player={activePlayer}
+              auctionStatus={auction.status}
+              currentBid={auction.currentBid}
+              nextValidBid={auction.nextValidBid}
+              timerSeconds={auction.remainingSeconds}
+              maxTimerSeconds={auction.timerDuration}
+              hammerStage={auction.hammerStage}
+              userFranchise={userFranchise}
+              leadingFranchise={leadingFranchise}
+              hasPassed={hasPassed}
+              isConnected={connectionStatus === 'connected'}
+              isDemo={isDemo}
+              isSubmitting={isSubmitting}
+              feedbackBanner={feedbackBanner}
+              onPlaceBid={handlePlaceBid}
+              onPass={handlePass}
+              onSimulateRivalBid={isDemo ? handleDemoRivalBid : undefined}
+              onDemoDropHammer={isDemo ? handleDemoEndLotNow : undefined}
+              onDemoNextPlayer={isDemo ? handleNextPlayer : undefined}
+            />
           </div>
-        )}
+
+          {/* Area D: Compact Live Activity Panel (Desktop) */}
+          <div className="hidden lg:block lg:col-span-4 xl:col-span-3">
+            <GameActivitySidebar
+              activity={auction.activity}
+              franchises={auction.franchises}
+              playersCatalog={catalogPlayers}
+              setOUnSoldLog={auction.setOUnSoldLog}
+              isDemo={isDemo}
+              onInspectPlayer={(p) => setProfilePlayer(p)}
+            />
+          </div>
+        </div>
 
         {/* Mobile/Tablet Activity Overlay */}
         {showMobileActivity && (
@@ -1447,10 +1736,11 @@ export function LiveAuctionControlRoom({
         playersCatalog={catalogPlayers}
         playerStates={auction.players}
         activePlayerId={activePlayer.id}
+        currentSetCode={activeSetCode}
         onInspectPlayer={(p) => setProfilePlayer(p)}
       />
 
-      {/* 5. Sold & Unsold Overlays */}
+      {/* 5. Sold, Unsold & Set Completion Overlays */}
       {showSoldOverlay && leadingFranchise && (
         <GameSoldOverlay
           player={activePlayer}
@@ -1470,6 +1760,33 @@ export function LiveAuctionControlRoom({
           onNextPlayer={handleNextPlayer}
           onReAuction={handleReauction}
           onDismiss={() => setOverlayDismissedLotId(activePlayer.id)}
+        />
+      )}
+
+      {showSetCompletionOverlay && (
+        <SetCompletionOverlay
+          isFinalAuctionComplete={auction.status === 'COMPLETED'}
+          completedSet={effectiveCompletedSetSummary}
+          nextSet={auction.nextSetSummary}
+          overallStats={overallStats}
+          canControlSet={isHost}
+          isSubmittingNextSet={isEnteringSet}
+          hasUserFranchise={Boolean(userFranchise)}
+          isDemo={isDemo}
+          onContinueToNextSet={(nextCode) => handleEnterSet(nextCode)}
+          onPreviewNextSet={(nextCode) => {
+            setSetsModalInitialCode(nextCode);
+            setShowSetsModal(true);
+          }}
+          onViewAllSets={() => {
+            setSetsModalInitialCode(null);
+            setShowSetsModal(true);
+          }}
+          onViewMySquad={() => {
+            if (userFranchise) {
+              setInspectedFranchiseId(userFranchise.id);
+            }
+          }}
         />
       )}
 
@@ -1516,7 +1833,7 @@ export function LiveAuctionControlRoom({
       {/* Set Overview & Preview Modal (Synchronized with Live Auction State) */}
       {showSetsModal && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-150"
+          className="fixed inset-0 z-[55] flex items-center justify-center p-2 sm:p-4 animate-in fade-in duration-150"
           role="dialog"
           aria-modal="true"
           aria-label="Auction Set Overview & Preview"
@@ -1554,6 +1871,7 @@ export function LiveAuctionControlRoom({
                 isSubmittingEnter={isEnteringSet}
                 enterDisabledReason={enterSetBlockedReason}
                 enterButtonLabel="Enter This Set"
+                initialSelectedSetCode={setsModalInitialCode}
                 onEnterSet={handleEnterSet}
               />
             </div>

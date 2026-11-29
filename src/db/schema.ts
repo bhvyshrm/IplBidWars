@@ -49,6 +49,7 @@ export const auctionSessionStatusEnum = pgEnum('auction_session_status', [
   'initializing',
   'active',
   'paused',
+  'set_completed',
   'completed',
 ]);
 
@@ -217,6 +218,7 @@ export const auctionSessions = pgTable(
     status: auctionSessionStatusEnum('status')
       .default('initializing')
       .notNull(),
+    currentSetCode: varchar('current_set_code', { length: 4 }),
     currentLotSequence: integer('current_lot_sequence').default(1).notNull(),
     totalPlayers: integer('total_players').notNull(),
     initialPurse: integer('initial_purse').notNull(),
@@ -426,6 +428,37 @@ export const unsoldPlayersLog = pgTable(
   ]
 );
 
+export const auctionSetOrders = pgTable(
+  'auction_set_orders',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    auctionSessionId: uuid('auction_session_id')
+      .notNull()
+      .references(() => auctionSessions.id, { onDelete: 'cascade' }),
+    setCode: varchar('set_code', { length: 4 }).notNull(),
+    randomizedPlayerIds: jsonb('randomized_player_ids')
+      .$type<string[]>()
+      .notNull(),
+    currentPosition: integer('current_position').default(0).notNull(),
+    status: varchar('status', { length: 20 }).default('active').notNull(),
+    initializedAt: timestamp('initialized_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+  },
+  (table) => [
+    uniqueIndex('auction_set_orders_session_set_unique_idx').on(
+      table.auctionSessionId,
+      table.setCode
+    ),
+    index('auction_set_orders_session_idx').on(table.auctionSessionId),
+    check(
+      'auction_set_orders_pos_check',
+      sql`${table.currentPosition} >= 0`
+    ),
+  ]
+);
+
 export const roomsRelations = relations(rooms, ({ many, one }) => ({
   participants: many(participants),
   auctionSession: one(auctionSessions, {
@@ -458,9 +491,20 @@ export const auctionSessionsRelations = relations(
       references: [participants.id],
     }),
     auctionPlayers: many(auctionPlayers),
+    setOrders: many(auctionSetOrders),
     franchiseStates: many(auctionFranchiseStates),
     bids: many(auctionBids),
     unsoldLog: many(unsoldPlayersLog),
+  })
+);
+
+export const auctionSetOrdersRelations = relations(
+  auctionSetOrders,
+  ({ one }) => ({
+    auctionSession: one(auctionSessions, {
+      fields: [auctionSetOrders.auctionSessionId],
+      references: [auctionSessions.id],
+    }),
   })
 );
 
@@ -497,6 +541,8 @@ export type PlayerRow = typeof players.$inferSelect;
 export type NewPlayerRow = typeof players.$inferInsert;
 export type AuctionSessionRow = typeof auctionSessions.$inferSelect;
 export type NewAuctionSessionRow = typeof auctionSessions.$inferInsert;
+export type AuctionSetOrderRow = typeof auctionSetOrders.$inferSelect;
+export type NewAuctionSetOrderRow = typeof auctionSetOrders.$inferInsert;
 export type AuctionPlayerRow = typeof auctionPlayers.$inferSelect;
 export type NewAuctionPlayerRow = typeof auctionPlayers.$inferInsert;
 export type AuctionFranchiseStateRow = typeof auctionFranchiseStates.$inferSelect;
@@ -515,5 +561,6 @@ export type AuctionSessionStatus =
   | 'initializing'
   | 'active'
   | 'paused'
+  | 'set_completed'
   | 'completed';
 export type AuctionPlayerStatus = 'upcoming' | 'active' | 'sold' | 'unsold';
