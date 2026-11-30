@@ -140,7 +140,17 @@ export function GameBiddingPanel({
       {/* 1. Prominent Status Strip: Highest Bid | Countdown Timer | Next Bid */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3 mb-3.5">
         {/* Current Highest Bid & Leading Franchise */}
-        <div className="bg-[#071B35]/95 border border-white/15 rounded-2xl p-3 flex items-center justify-between gap-2">
+        <div
+          className="bg-[#071B35]/95 border-2 rounded-2xl p-3 flex items-center justify-between gap-2 transition-colors"
+          style={{
+            borderColor: leadingFranchise
+              ? leadingFranchise.primaryColor
+              : 'rgba(255,255,255,0.15)',
+            boxShadow: leadingFranchise
+              ? `0 0 16px ${leadingFranchise.primaryColor}35`
+              : undefined,
+          }}
+        >
           <div className="min-w-0">
             <span className="font-game font-bold text-[10px] uppercase tracking-wider text-white/55 block">
               HIGHEST BID
@@ -148,9 +158,9 @@ export function GameBiddingPanel({
             <span className="font-numbers font-black text-xl sm:text-2xl text-[#B8F34A]">
               {currentBid !== null ? formatCrores(currentBid) : '—'}
             </span>
-            <span className="font-game text-[11px] text-white/75 block truncate">
+            <span className="font-game text-[11px] text-white/80 block truncate">
               {leadingFranchise
-                ? leadingFranchise.name
+                ? `${leadingFranchise.shortName}${leadingFranchise.managerName ? ` • ${leadingFranchise.managerName}` : ''}`
                 : `Opens at ${formatCrores(player.basePrice)}`}
             </span>
           </div>
@@ -159,6 +169,7 @@ export function GameBiddingPanel({
               shortName={leadingFranchise.shortName}
               primaryColor={leadingFranchise.primaryColor}
               secondaryColor={leadingFranchise.secondaryColor}
+              textColor={leadingFranchise.textColor}
               size="md"
               isActive={isLotActive}
             />

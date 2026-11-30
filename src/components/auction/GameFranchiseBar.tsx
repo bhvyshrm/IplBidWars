@@ -32,42 +32,73 @@ export function GameFranchiseBar({
           const isLeading = f.id === leadingFranchiseId;
           const isUser = f.id === userFranchiseId;
           const remainingSlots = Math.max(0, f.totalSlots - f.slotsFilled);
-          const originalPurse = Number((f.purse + f.spent).toFixed(2));
+          const originalPurse =
+            f.initialPurse ?? Number((f.purse + f.spent).toFixed(2));
 
           return (
             <button
               key={f.id}
               type="button"
               onClick={() => onInspectFranchise?.(f.id)}
-              title={`${f.name} — Original: ${formatCrores(originalPurse)} | Remaining: ${formatCrores(f.purse)} | Bought: ${f.slotsFilled} | Slots Left: ${remainingSlots}`}
-              className={`flex items-center gap-2 px-2.5 py-1.5 rounded-xl transition-all select-none border text-left cursor-pointer ${
+              title={`${f.name} (${f.shortName})${f.managerName ? ` • ${f.managerName}` : ''} — Start: ${formatCrores(originalPurse)} | Spent: ${formatCrores(f.spent)} | Remaining: ${formatCrores(f.purse)} | Bought: ${f.slotsFilled} (${remainingSlots} left)`}
+              className={`relative overflow-hidden flex items-center gap-2.5 px-3 py-1.5 rounded-xl transition-all select-none border-2 text-left cursor-pointer ${
                 isLeading
-                  ? 'bg-[#B8F34A]/18 border-[#B8F34A] shadow-[0_0_16px_rgba(184,243,74,0.35)]'
+                  ? 'bg-[#102542]'
                   : isUser
-                  ? 'bg-[#35C5E8]/15 border-[#35C5E8]/70 hover:border-[#35C5E8]'
-                  : 'bg-[#101C32]/85 border-white/12 hover:border-white/35'
+                  ? 'bg-[#0E223D]'
+                  : 'bg-[#101C32]/90 hover:border-white/40'
               }`}
+              style={{
+                borderColor: isLeading
+                  ? f.primaryColor
+                  : isUser
+                  ? f.secondaryColor
+                  : `${f.primaryColor}70`,
+                boxShadow: isLeading
+                  ? `0 0 18px ${f.primaryColor}66`
+                  : undefined,
+              }}
             >
+              <span
+                aria-hidden="true"
+                className="absolute top-0 inset-x-0 h-1"
+                style={{
+                  background: `linear-gradient(90deg, ${f.primaryColor}, ${f.secondaryColor})`,
+                }}
+              />
+
               <FranchiseBadge
                 shortName={f.shortName}
                 primaryColor={f.primaryColor}
                 secondaryColor={f.secondaryColor}
+                textColor={f.textColor}
                 size="xs"
                 isActive={isLeading}
               />
 
               <div className="flex flex-col min-w-0">
                 <div className="flex items-center gap-1">
-                  <span className="font-game font-black text-[11px] text-white tracking-wide truncate max-w-[100px]">
-                    {f.name}
+                  <span className="font-game font-black text-[11px] text-white tracking-wide">
+                    {f.shortName}
                   </span>
+                  {f.managerName && (
+                    <span className="text-[10px] font-game text-white/75 truncate max-w-[85px]">
+                      • {f.managerName}
+                    </span>
+                  )}
                   {isUser && (
                     <span className="text-[8px] font-game font-black uppercase text-[#071B35] bg-[#35C5E8] px-1 rounded">
                       YOU
                     </span>
                   )}
                   {isLeading && (
-                    <span className="text-[8px] font-game font-black uppercase text-[#071B35] bg-[#B8F34A] px-1 rounded">
+                    <span
+                      className="text-[8px] font-game font-black uppercase px-1 rounded"
+                      style={{
+                        backgroundColor: f.primaryColor,
+                        color: f.textColor,
+                      }}
+                    >
                       LEADING
                     </span>
                   )}
@@ -86,18 +117,14 @@ export function GameFranchiseBar({
                 </div>
 
                 <div className="flex items-center gap-1.5 text-[10px] font-numbers leading-tight mt-0.5">
-                  <span
-                    className={`font-black ${
-                      isLeading ? 'text-[#B8F34A]' : 'text-[#35C5E8]'
-                    }`}
-                  >
+                  <span className="font-black text-[#B8F34A]">
                     {formatCrores(f.purse)}
                   </span>
-                  <span className="text-white/40 text-[9px]">
-                    / {formatCrores(originalPurse)}
-                  </span>
                   <span className="text-white/55 text-[9px]">
-                    • {f.slotsFilled} bought ({remainingSlots} left)
+                    • Spent {formatCrores(f.spent)}
+                  </span>
+                  <span className="text-white/65 text-[9px]">
+                    • {f.slotsFilled}P
                   </span>
                 </div>
               </div>

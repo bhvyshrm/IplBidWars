@@ -32,13 +32,27 @@ export function GameSoldOverlay({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#071B35]/85 backdrop-blur-md animate-in fade-in duration-200 select-none">
-      <div className="relative w-full max-w-lg game-card-elevated p-6 sm:p-8 text-center border-4 border-[#B8F34A] shadow-[0_20px_80px_rgba(184,243,74,0.4)] z-10 flex flex-col items-center">
+      <div
+        className="relative w-full max-w-lg game-card-elevated p-6 sm:p-8 text-center border-4 z-10 flex flex-col items-center"
+        style={{
+          borderColor: winningFranchise.primaryColor,
+          boxShadow: `0 20px 80px ${winningFranchise.primaryColor}66`,
+        }}
+      >
         {/* Animated Rubber Stamp */}
         <div className="absolute -top-7 sm:-top-9 z-30 animate-sold-slam pointer-events-none">
-          <div className="px-6 py-2 rounded-2xl bg-[#B8F34A] border-4 border-white shadow-[0_8px_25px_rgba(0,0,0,0.8)] transform -rotate-12">
+          <div
+            className="px-6 py-2 rounded-2xl border-4 shadow-[0_8px_25px_rgba(0,0,0,0.8)] transform -rotate-12"
+            style={{
+              backgroundColor: winningFranchise.primaryColor,
+              borderColor: winningFranchise.secondaryColor,
+            }}
+          >
             <span
-              className="font-display text-4xl sm:text-6xl text-[#071B35] font-black tracking-widest uppercase drop-shadow"
-              style={{ WebkitTextStroke: '1.5px #071B35' }}
+              className="font-display text-4xl sm:text-6xl font-black tracking-widest uppercase drop-shadow"
+              style={{
+                color: winningFranchise.textColor,
+              }}
             >
               SOLD!
             </span>
@@ -74,12 +88,16 @@ export function GameSoldOverlay({
           {player.role} • {player.nationality}
         </p>
 
-        <div className="w-full bg-[#071B35] border-2 border-white/20 rounded-2xl p-4 flex items-center justify-between gap-3 mb-5">
+        <div
+          className="w-full bg-[#071B35] border-2 rounded-2xl p-4 flex items-center justify-between gap-3 mb-5"
+          style={{ borderColor: winningFranchise.secondaryColor }}
+        >
           <div className="flex items-center gap-3 min-w-0">
             <FranchiseBadge
               shortName={winningFranchise.shortName}
               primaryColor={winningFranchise.primaryColor}
               secondaryColor={winningFranchise.secondaryColor}
+              textColor={winningFranchise.textColor}
               size="md"
               isActive={true}
             />
@@ -88,8 +106,13 @@ export function GameSoldOverlay({
                 WINNING FRANCHISE
               </span>
               <span className="font-game font-black text-sm sm:text-base text-white uppercase truncate block">
-                {winningFranchise.name}
+                {winningFranchise.name} ({winningFranchise.shortName})
               </span>
+              {winningFranchise.managerName && (
+                <span className="text-[10px] font-game text-white/65 block truncate">
+                  Manager: {winningFranchise.managerName}
+                </span>
+              )}
             </div>
           </div>
 

@@ -196,13 +196,18 @@ export function ParticipantsDrawer({
                 return (
                   <div
                     key={p.id}
-                    className={`p-3 rounded-2xl border transition-colors ${
+                    className={`p-3 rounded-2xl border-2 transition-colors ${
                       isMe
-                        ? 'bg-[#35C5E8]/10 border-[#35C5E8]/60'
+                        ? 'bg-[#0C213E]'
                         : p.isOnline
                         ? 'bg-[#101C32] border-white/15'
-                        : 'bg-[#101C32]/40 border-white/10 opacity-70'
+                        : 'bg-[#101C32]/50 border-white/10 opacity-75'
                     }`}
+                    style={
+                      meta
+                        ? { borderColor: isMe ? meta.primaryColor : `${meta.primaryColor}55` }
+                        : undefined
+                    }
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2.5 min-w-0">
@@ -211,6 +216,7 @@ export function ParticipantsDrawer({
                             shortName={meta.shortName}
                             primaryColor={meta.primaryColor}
                             secondaryColor={meta.secondaryColor}
+                            textColor={meta.textColor}
                             size="sm"
                           />
                         ) : (

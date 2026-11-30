@@ -1,12 +1,17 @@
 import { z } from 'zod';
-import { VALID_FRANCHISE_IDS } from '@/lib/franchises';
+import { INITIAL_PURSE_CRORES } from '@/lib/auction-rules';
+import { normalizeFranchiseId, VALID_FRANCHISE_IDS } from '@/lib/franchises';
 
 export function normalizeRoomCode(code: string): string {
   return code.trim().toUpperCase().replace(/^#/, '');
 }
 
+/**
+ * Uniqueness key for usernames within a room:
+ * trims, lowercases, and strips separators so lookalikes (e.g. "Virat 18" vs "virat_18") collide.
+ */
 export function normalizeDisplayName(name: string): string {
-  return name.trim().replace(/\s+/g, ' ').toLowerCase();
+  return name.trim().replace(/[\s_.-]+/g, '').toLowerCase();
 }
 
 export function cleanDisplayName(name: string): string {
@@ -19,12 +24,15 @@ const displayNameSchema = z
   .pipe(
     z
       .string()
-      .min(2, 'Display name must be at least 2 characters.')
-      .max(30, 'Display name must be at most 30 characters.')
+      .min(2, 'Username must be at least 2 characters.')
+      .max(30, 'Username must be at most 30 characters.')
       .regex(
         /^[a-zA-Z0-9 _.-]+$/,
-        'Display name may only contain letters, numbers, spaces, underscores, dots, and hyphens.'
+        'Username may only contain letters, numbers, spaces, underscores, dots, and hyphens.'
       )
+      .refine((val) => /[a-zA-Z0-9]{2,}/.test(val.replace(/[\s_.-]+/g, '')), {
+        message: 'Username must contain at least 2 letters or numbers.',
+      })
   );
 
 const roomNameSchema = z
@@ -40,6 +48,7 @@ const roomNameSchema = z
 const franchiseIdSchema = z
   .string()
   .trim()
+  .transform((id) => normalizeFranchiseId(id) ?? id.trim().toLowerCase())
   .refine((id) => VALID_FRANCHISE_IDS.has(id), {
     message: 'Invalid franchise selection.',
   });
@@ -57,7 +66,8 @@ export const createRoomSchema = z
       .number()
       .int('Virtual purse must be a whole number in Crores.')
       .min(50, 'Virtual purse must be between ₹50 Cr and ₹300 Cr.')
-      .max(300, 'Virtual purse must be between ₹50 Cr and ₹300 Cr.'),
+      .max(300, 'Virtual purse must be between ₹50 Cr and ₹300 Cr.')
+      .default(INITIAL_PURSE_CRORES),
     minSquad: z.coerce
       .number()
       .int('Minimum squad size must be a whole number.')
@@ -77,7 +87,7 @@ export const createRoomSchema = z
       .number()
       .min(0.1, 'Bid increment must be at least ₹10 L (0.10 Cr).')
       .max(5, 'Bid increment cannot exceed ₹5.00 Cr.'),
-    franchiseId: franchiseIdSchema,
+    franchiseId: franchiseIdSchema.optional(),
   })
   .refine((data) => data.minSquad < data.maxSquad, {
     message: 'Maximum squad size must be strictly greater than minimum squad size.',
@@ -105,6 +115,10 @@ export const selectFranchiseSchema = z.object({
 
 export const toggleReadySchema = z.object({
   isReady: z.boolean().optional(),
+});
+
+export const acknowledgeRulesSchema = z.object({
+  acknowledged: z.boolean(),
 });
 
 export const updateRoomSettingsSchema = z.object({

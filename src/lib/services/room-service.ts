@@ -19,13 +19,18 @@ import {
   type InitializeAuctionOptions,
 } from '@/lib/services/auction-service';
 import {
-  normalizeRoomCode,
-  normalizeDisplayName,
   cleanDisplayName,
+  normalizeDisplayName,
+  normalizeRoomCode,
   type CreateRoomInput,
   type JoinRoomInput,
   type UpdateRoomSettingsInput,
 } from '@/lib/validation/rooms';
+import {
+  croresToInr,
+  CURRENT_AUCTION_RULES_VERSION,
+} from '@/lib/auction-rules';
+import { normalizeFranchiseId } from '@/lib/franchises';
 
 // Unambiguous uppercase alphanumeric characters (excludes 0/O/1/I)
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -49,6 +54,9 @@ export interface PublicParticipant {
   displayName: string;
   selectedFranchise: string | null;
   isReady: boolean;
+  rulesAcknowledged: boolean;
+  rulesAcknowledgedAt: string | null;
+  acknowledgedRulesVersion: string | null;
   isHost: boolean;
   isOnline: boolean;
   joinedAt: string;
@@ -63,6 +71,8 @@ export interface PublicRoomSnapshot {
   status: RoomStatus;
   maxParticipants: number;
   purse: number;
+  purseInr: number;
+  rulesVersion: string;
   minSquad: number;
   maxSquad: number;
   timerSeconds: number;
@@ -79,6 +89,11 @@ function serializeParticipant(row: ParticipantRow): PublicParticipant {
     displayName: row.displayName,
     selectedFranchise: row.selectedFranchise,
     isReady: row.isReady,
+    rulesAcknowledged: row.rulesAcknowledged,
+    rulesAcknowledgedAt: row.rulesAcknowledgedAt
+      ? row.rulesAcknowledgedAt.toISOString()
+      : null,
+    acknowledgedRulesVersion: row.acknowledgedRulesVersion ?? null,
     isHost: row.isHost,
     isOnline: row.isOnline,
     joinedAt: row.joinedAt.toISOString(),
@@ -98,6 +113,8 @@ function serializeRoom(
     status: room.status,
     maxParticipants: room.maxParticipants,
     purse: room.virtualPurse,
+    purseInr: room.virtualPurseInr,
+    rulesVersion: room.rulesVersion,
     minSquad: room.minSquadSize,
     maxSquad: room.maxSquadSize,
     timerSeconds: room.auctionTimerDuration,
@@ -166,6 +183,10 @@ export async function createRoom(input: CreateRoomInput): Promise<{
 
   for (let attempt = 0; attempt < 10; attempt++) {
     const code = generateRandomRoomCode();
+    const purseInr = croresToInr(input.purse);
+    const normalizedFranchise = input.franchiseId
+      ? normalizeFranchiseId(input.franchiseId)
+      : null;
     try {
       const result = await db.transaction(async (tx) => {
         const [createdRoom] = await tx
@@ -176,6 +197,8 @@ export async function createRoom(input: CreateRoomInput): Promise<{
             status: 'waiting',
             maxParticipants: input.maxParticipants,
             virtualPurse: input.purse,
+            virtualPurseInr: purseInr,
+            rulesVersion: CURRENT_AUCTION_RULES_VERSION,
             minSquadSize: input.minSquad,
             maxSquadSize: input.maxSquad,
             auctionTimerDuration: input.timerSeconds,
@@ -189,8 +212,9 @@ export async function createRoom(input: CreateRoomInput): Promise<{
             roomId: createdRoom.id,
             displayName: cleanDisplayName(input.hostName),
             normalizedDisplayName: normalizeDisplayName(input.hostName),
-            selectedFranchise: input.franchiseId,
+            selectedFranchise: normalizedFranchise,
             isReady: false,
+            rulesAcknowledged: false,
             isHost: true,
             isOnline: true,
             sessionTokenHash,
@@ -318,9 +342,13 @@ export async function joinRoom(
       );
     }
 
-    if (input.franchiseId) {
+    const normalizedFranchise = input.franchiseId
+      ? normalizeFranchiseId(input.franchiseId)
+      : null;
+
+    if (normalizedFranchise) {
       const franchiseTaken = currentParticipants.find(
-        (p) => p.selectedFranchise === input.franchiseId
+        (p) => p.selectedFranchise === normalizedFranchise
       );
       if (franchiseTaken) {
         throw new RoomServiceError(
@@ -341,8 +369,9 @@ export async function joinRoom(
           roomId: room.id,
           displayName: cleanedName,
           normalizedDisplayName: normalizedName,
-          selectedFranchise: input.franchiseId ?? null,
+          selectedFranchise: normalizedFranchise,
           isReady: false,
+          rulesAcknowledged: false,
           isHost: false,
           isOnline: true,
           sessionTokenHash,
@@ -497,6 +526,14 @@ export async function selectFranchise(
   franchiseId: string
 ): Promise<PublicRoomSnapshot> {
   const db = getDb();
+  const normalizedFranchise = normalizeFranchiseId(franchiseId);
+  if (!normalizedFranchise) {
+    throw new RoomServiceError(
+      'INVALID_FRANCHISE',
+      'Invalid franchise selection.',
+      400
+    );
+  }
 
   return db.transaction(async (tx) => {
     const room = await lockRoomById(tx, roomId);
@@ -523,7 +560,7 @@ export async function selectFranchise(
     }
 
     const existingOwner = roomParticipants.find(
-      (p) => p.selectedFranchise === franchiseId && p.id !== participantId
+      (p) => p.selectedFranchise === normalizedFranchise && p.id !== participantId
     );
     if (existingOwner) {
       throw new RoomServiceError(
@@ -533,12 +570,12 @@ export async function selectFranchise(
       );
     }
 
-    const isChanging = actor.selectedFranchise !== franchiseId;
+    const isChanging = actor.selectedFranchise !== normalizedFranchise;
     try {
       await tx
         .update(participants)
         .set({
-          selectedFranchise: franchiseId,
+          selectedFranchise: normalizedFranchise,
           isReady: isChanging ? false : actor.isReady,
           lastSeenAt: new Date(),
         })
@@ -553,6 +590,58 @@ export async function selectFranchise(
       }
       throw err;
     }
+
+    await tx
+      .update(rooms)
+      .set({ updatedAt: new Date() })
+      .where(eq(rooms.id, room.id));
+
+    return fetchRoomAndParticipants(tx, room.id);
+  });
+}
+
+export async function acknowledgeRules(
+  roomId: string,
+  participantId: string,
+  acknowledged: boolean
+): Promise<PublicRoomSnapshot> {
+  const db = getDb();
+
+  return db.transaction(async (tx) => {
+    const room = await lockRoomById(tx, roomId);
+    if (room.status !== 'waiting') {
+      throw new RoomServiceError(
+        'ROOM_LOCKED',
+        'Rules acknowledgement cannot be changed after the auction has started.',
+        409
+      );
+    }
+
+    const [actor] = await tx
+      .select()
+      .from(participants)
+      .where(
+        and(eq(participants.id, participantId), eq(participants.roomId, room.id))
+      );
+
+    if (!actor) {
+      throw new RoomServiceError(
+        'UNAUTHORIZED',
+        'You are not a participant in this room.',
+        401
+      );
+    }
+
+    await tx
+      .update(participants)
+      .set({
+        rulesAcknowledged: acknowledged,
+        rulesAcknowledgedAt: acknowledged ? new Date() : null,
+        acknowledgedRulesVersion: acknowledged ? room.rulesVersion : null,
+        isReady: acknowledged ? actor.isReady : false,
+        lastSeenAt: new Date(),
+      })
+      .where(eq(participants.id, actor.id));
 
     await tx
       .update(rooms)
@@ -602,6 +691,18 @@ export async function toggleReady(
       throw new RoomServiceError(
         'FRANCHISE_REQUIRED',
         'Select a franchise before marking yourself ready.',
+        400
+      );
+    }
+
+    if (
+      nextReady &&
+      (!actor.rulesAcknowledged ||
+        actor.acknowledgedRulesVersion !== room.rulesVersion)
+    ) {
+      throw new RoomServiceError(
+        'RULES_NOT_ACKNOWLEDGED',
+        'You must read and acknowledge the auction rules before marking yourself ready.',
         400
       );
     }
@@ -679,12 +780,20 @@ export async function updateRoomSettings(
       (updates.bidIncrement !== undefined &&
         updates.bidIncrement.toFixed(2) !== room.bidIncrement);
 
+    const nextPurse = updates.purse ?? room.virtualPurse;
+    const nextPurseInr = croresToInr(nextPurse);
+    const nextRulesVersion = rulesChanged
+      ? `${CURRENT_AUCTION_RULES_VERSION}-${Date.now()}`
+      : room.rulesVersion;
+
     await tx
       .update(rooms)
       .set({
         name: updates.name ?? room.name,
         maxParticipants: nextMaxParticipants,
-        virtualPurse: updates.purse ?? room.virtualPurse,
+        virtualPurse: nextPurse,
+        virtualPurseInr: nextPurseInr,
+        rulesVersion: nextRulesVersion,
         minSquadSize: nextMinSquad,
         maxSquadSize: nextMaxSquad,
         auctionTimerDuration: updates.timerSeconds ?? room.auctionTimerDuration,
@@ -697,13 +806,16 @@ export async function updateRoomSettings(
       .where(eq(rooms.id, room.id));
 
     if (rulesChanged) {
-      // Reset non-host ready flags so managers acknowledge updated rules
+      // Reset ready and rules acknowledgement flags so all managers re-acknowledge updated rules
       await tx
         .update(participants)
-        .set({ isReady: false })
-        .where(
-          and(eq(participants.roomId, room.id), eq(participants.isHost, false))
-        );
+        .set({
+          isReady: false,
+          rulesAcknowledged: false,
+          rulesAcknowledgedAt: null,
+          acknowledgedRulesVersion: null,
+        })
+        .where(eq(participants.roomId, room.id));
     }
 
     return fetchRoomAndParticipants(tx, room.id);
@@ -909,6 +1021,19 @@ export async function startAuction(
         'DUPLICATE_FRANCHISE',
         'Each manager must have a unique franchise.',
         409
+      );
+    }
+
+    const notAcknowledged = roomParticipants.filter(
+      (p) =>
+        !p.rulesAcknowledged ||
+        p.acknowledgedRulesVersion !== room.rulesVersion
+    );
+    if (notAcknowledged.length > 0) {
+      throw new RoomServiceError(
+        'RULES_NOT_ACKNOWLEDGED',
+        `All participants must read and acknowledge the auction rules before starting (${notAcknowledged.map((p) => p.displayName).join(', ')} pending).`,
+        400
       );
     }
 

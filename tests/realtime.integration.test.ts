@@ -156,7 +156,7 @@ describe('Real-Time Socket.IO Multiplayer Lobby Integration', () => {
       franchiseSynced.room.participants.find(
         (p) => p.id === guest.participantId
       )?.selectedFranchise
-    ).toBe('mum-strikers');
+    ).toBe('mi');
 
     // 5. Duplicate franchise selection rejected over Socket.IO
     const dupAck = await new Promise<SocketAck>((resolve) => {
@@ -171,7 +171,10 @@ describe('Real-Time Socket.IO Multiplayer Lobby Integration', () => {
       expect(dupAck.code).toBe('FRANCHISE_TAKEN');
     }
 
-    // 6. Ready status synchronizes
+    // 6. Rules acknowledgement + Ready status synchronizes
+    await new Promise<SocketAck>((resolve) => {
+      hostSocket.emit('room:acknowledge_rules', { acknowledged: true }, resolve);
+    });
     const hostReadySync = waitForEvent<RoomEventPayload>(
       guestSocket,
       'ready:updated',
@@ -195,16 +198,19 @@ describe('Real-Time Socket.IO Multiplayer Lobby Integration', () => {
       expect(nonHostStartAck.code).toBe('FORBIDDEN');
     }
 
-    // 9. Host cannot start while guest is not ready
+    // 9. Host cannot start while guest has not acknowledged rules or readied up
     const prematureStartAck = await new Promise<SocketAck>((resolve) => {
       hostSocket.emit('room:start_auction', resolve);
     });
     expect(prematureStartAck.ok).toBe(false);
     if (!prematureStartAck.ok) {
-      expect(prematureStartAck.code).toBe('PARTICIPANTS_NOT_READY');
+      expect(prematureStartAck.code).toBe('RULES_NOT_ACKNOWLEDGED');
     }
 
-    // Guest readies up -> Host starts -> Both receive room:starting
+    // Guest acknowledges rules & readies up -> Host starts -> Both receive room:starting
+    await new Promise<SocketAck>((resolve) => {
+      guestSocket.emit('room:acknowledge_rules', { acknowledged: true }, resolve);
+    });
     await new Promise<SocketAck>((resolve) => {
       guestSocket.emit('room:toggle_ready', { isReady: true }, resolve);
     });
@@ -312,6 +318,9 @@ describe('Real-Time Socket.IO Multiplayer Lobby Integration', () => {
 
     await new Promise<SocketAck>((resolve) => {
       socketB.emit('room:select_franchise', { franchiseId: 'hyd-hawks' }, resolve);
+    });
+    await new Promise<SocketAck>((resolve) => {
+      socketB.emit('room:acknowledge_rules', { acknowledged: true }, resolve);
     });
     await new Promise<SocketAck>((resolve) => {
       socketB.emit('room:toggle_ready', { isReady: true }, resolve);

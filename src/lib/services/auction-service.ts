@@ -23,16 +23,22 @@ import {
 } from '@/db/schema';
 import {
   calculateNextValidBid,
+  croresToInr,
   croresToLakhs,
   findNextMainSetCode,
   fisherYatesShuffle,
   getSetMeta,
+  inrToCrores,
   isMainSetCode,
   lakhsToCrores,
   MAIN_SET_CODES,
 } from '@/lib/auction-rules';
 import type { CartoonAvatarConfig } from '@/lib/avatar-system';
-import { getFranchiseById, VALID_FRANCHISE_IDS } from '@/lib/franchises';
+import {
+  getFranchiseById,
+  normalizeFranchiseId,
+  VALID_FRANCHISE_IDS,
+} from '@/lib/franchises';
 import { normalizeRoomCode } from '@/lib/validation/rooms';
 import { RoomServiceError } from '@/lib/services/room-service';
 import type {
@@ -162,6 +168,7 @@ export interface SerializedAuctionPlayer {
   pricingReason: string;
   status: AuctionPlayerStatus;
   finalSellingPrice: number | null;
+  finalSellingPriceInr: number | null;
   winningFranchiseId: string | null;
   fullName: string;
   nationality: string;
@@ -187,7 +194,10 @@ export interface SerializedAuctionFranchiseState {
   managerName: string;
   isOnline: boolean;
   initialPurse: number;
+  initialPurseInr: number;
   remainingPurse: number;
+  remainingPurseInr: number;
+  spentInr: number;
   playersPurchased: number;
   remainingSquadSlots: number;
   name: string;
@@ -198,6 +208,7 @@ export interface SerializedAuctionFranchiseState {
   primaryColor: string;
   secondaryColor: string;
   textColor: string;
+  secondaryTextColor: string;
   accentColor: string;
 }
 
@@ -206,7 +217,9 @@ export interface SerializedAuctionBid {
   playerId: string;
   franchiseId: string;
   participantId: string;
+  bidderUsername: string;
   bidAmount: number;
+  bidAmountInr: number;
   previousBidAmount: number | null;
   sequenceInLot: number;
   createdAt: string;
@@ -222,12 +235,15 @@ export interface PublicAuctionSessionSnapshot {
   currentLotSequence: number;
   totalPlayers: number;
   initialPurse: number;
+  initialPurseInr: number;
   minSquadSize: number;
   maxSquadSize: number;
   auctionTimerDuration: number;
   bidIncrement: number;
   currentBid: number | null;
+  currentBidInr: number | null;
   previousBid: number | null;
+  previousBidInr: number | null;
   leadingFranchiseId: string | null;
   leadingParticipantId: string | null;
   passedFranchiseIds: string[];
@@ -276,10 +292,8 @@ export async function initializeAuctionSessionInTx(
   }
 
   for (const participant of roomParticipants) {
-    if (
-      !participant.selectedFranchise ||
-      !VALID_FRANCHISE_IDS.has(participant.selectedFranchise)
-    ) {
+    const normalizedId = normalizeFranchiseId(participant.selectedFranchise);
+    if (!normalizedId || !VALID_FRANCHISE_IDS.has(normalizedId)) {
       throw new RoomServiceError(
         'FRANCHISE_REQUIRED',
         `${participant.displayName} must select a valid franchise before starting.`,
@@ -304,6 +318,8 @@ export async function initializeAuctionSessionInTx(
   const { startSetCode, orderedPlayers, randomizedStartPlayerIds } =
     prepareInitialAuctionPlayers(eligiblePlayers, options?.initialSetCode);
 
+  const initialPurseInr = room.virtualPurseInr || croresToInr(room.virtualPurse);
+
   const [createdSession] = await tx
     .insert(auctionSessions)
     .values({
@@ -313,12 +329,15 @@ export async function initializeAuctionSessionInTx(
       currentLotSequence: 1,
       totalPlayers: orderedPlayers.length,
       initialPurse: room.virtualPurse,
+      initialPurseInr,
       minSquadSize: room.minSquadSize,
       maxSquadSize: room.maxSquadSize,
       auctionTimerDuration: room.auctionTimerDuration,
       bidIncrement: room.bidIncrement,
       currentBid: null,
+      currentBidInr: null,
       previousBid: null,
+      previousBidInr: null,
       leadingFranchiseId: null,
       leadingParticipantId: null,
       passedFranchiseIds: [],
@@ -326,15 +345,23 @@ export async function initializeAuctionSessionInTx(
     })
     .returning();
 
-  const franchiseRows = roomParticipants.map((participant) => ({
-    auctionSessionId: createdSession.id,
-    franchiseId: participant.selectedFranchise as string,
-    participantId: participant.id,
-    initialPurse: room.virtualPurse.toFixed(2),
-    remainingPurse: room.virtualPurse.toFixed(2),
-    playersPurchased: 0,
-    remainingSquadSlots: room.maxSquadSize,
-  }));
+  const franchiseRows = roomParticipants.map((participant) => {
+    const franchiseId =
+      normalizeFranchiseId(participant.selectedFranchise) ??
+      (participant.selectedFranchise as string);
+    return {
+      auctionSessionId: createdSession.id,
+      franchiseId,
+      participantId: participant.id,
+      initialPurse: room.virtualPurse.toFixed(2),
+      initialPurseInr,
+      remainingPurse: room.virtualPurse.toFixed(2),
+      remainingPurseInr: initialPurseInr,
+      spentInr: 0,
+      playersPurchased: 0,
+      remainingSquadSlots: room.maxSquadSize,
+    };
+  });
 
   await tx.insert(auctionFranchiseStates).values(franchiseRows);
 
@@ -343,8 +370,10 @@ export async function initializeAuctionSessionInTx(
     playerId: player.id,
     sequenceNumber: index + 1,
     basePrice: player.basePrice,
+    basePriceInr: player.basePriceInr || croresToInr(Number(player.basePrice)),
     status: (index === 0 ? 'active' : 'upcoming') as AuctionPlayerStatus,
     finalSellingPrice: null,
+    finalSellingPriceInr: null,
     winningFranchiseId: null,
   }));
 
@@ -447,6 +476,7 @@ async function buildSessionSnapshot(
         auctionPlayer.finalSellingPrice !== null
           ? Number(auctionPlayer.finalSellingPrice)
           : null,
+      finalSellingPriceInr: auctionPlayer.finalSellingPriceInr ?? null,
       winningFranchiseId: auctionPlayer.winningFranchiseId ?? null,
       fullName: player.fullName,
       nationality: player.nationality,
@@ -465,19 +495,36 @@ async function buildSessionSnapshot(
     })
   );
 
+  const participantNameById = new Map(
+    franchiseEntries.map(({ participant }) => [
+      participant.id,
+      participant.displayName,
+    ])
+  );
+
   const serializedFranchises: SerializedAuctionFranchiseState[] = franchiseEntries
     .map(({ state, participant }) => {
       const meta = getFranchiseById(state.franchiseId);
       if (!meta) return null;
+      const initialPurseInr =
+        state.initialPurseInr || croresToInr(Number(state.initialPurse));
+      const remainingPurseInr = Math.min(
+        state.remainingPurseInr,
+        croresToInr(Number(state.remainingPurse))
+      );
+      const spentInr = Math.max(0, initialPurseInr - remainingPurseInr);
       return {
         id: state.id,
         auctionSessionId: state.auctionSessionId,
-        franchiseId: state.franchiseId,
+        franchiseId: meta.id,
         participantId: state.participantId,
         managerName: participant.displayName,
         isOnline: participant.isOnline,
-        initialPurse: Number(state.initialPurse),
-        remainingPurse: Number(state.remainingPurse),
+        initialPurse: inrToCrores(initialPurseInr),
+        initialPurseInr,
+        remainingPurse: inrToCrores(remainingPurseInr),
+        remainingPurseInr,
+        spentInr,
         playersPurchased: state.playersPurchased,
         remainingSquadSlots: state.remainingSquadSlots,
         name: meta.name,
@@ -488,6 +535,7 @@ async function buildSessionSnapshot(
         primaryColor: meta.primaryColor,
         secondaryColor: meta.secondaryColor,
         textColor: meta.textColor,
+        secondaryTextColor: meta.secondaryTextColor,
         accentColor: meta.accentColor,
       };
     })
@@ -587,12 +635,15 @@ async function buildSessionSnapshot(
     currentLotSequence: session.currentLotSequence,
     totalPlayers: session.totalPlayers,
     initialPurse: session.initialPurse,
+    initialPurseInr: session.initialPurseInr || croresToInr(session.initialPurse),
     minSquadSize: session.minSquadSize,
     maxSquadSize: session.maxSquadSize,
     auctionTimerDuration: session.auctionTimerDuration,
     bidIncrement: Number(session.bidIncrement),
     currentBid: session.currentBid !== null ? Number(session.currentBid) : null,
+    currentBidInr: session.currentBidInr ?? null,
     previousBid: session.previousBid !== null ? Number(session.previousBid) : null,
+    previousBidInr: session.previousBidInr ?? null,
     leadingFranchiseId: session.leadingFranchiseId ?? null,
     leadingParticipantId: session.leadingParticipantId ?? null,
     passedFranchiseIds: session.passedFranchiseIds ?? [],
@@ -607,7 +658,10 @@ async function buildSessionSnapshot(
       playerId: b.playerId,
       franchiseId: b.franchiseId,
       participantId: b.participantId,
+      bidderUsername:
+        participantNameById.get(b.participantId) ?? b.franchiseId,
       bidAmount: Number(b.bidAmount),
+      bidAmountInr: b.bidAmountInr,
       previousBidAmount:
         b.previousBidAmount !== null ? Number(b.previousBidAmount) : null,
       sequenceInLot: b.sequenceInLot,
@@ -724,7 +778,31 @@ async function resolveCurrentLotInTx(
   const { auctionPlayer, player } = lotRow;
 
   if (session.leadingFranchiseId && session.currentBid !== null) {
-    const finalPrice = Number(session.currentBid);
+    const finalPriceInr =
+      session.currentBidInr ?? croresToInr(Number(session.currentBid));
+    const finalPrice = inrToCrores(finalPriceInr);
+
+    // Atomic transition guard prevents duplicate purse deductions if retried
+    const transitioned = await tx
+      .update(auctionPlayers)
+      .set({
+        status: 'sold',
+        finalSellingPrice: finalPrice.toFixed(2),
+        finalSellingPriceInr: finalPriceInr,
+        winningFranchiseId: session.leadingFranchiseId,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(auctionPlayers.id, auctionPlayer.id),
+          eq(auctionPlayers.status, 'active')
+        )
+      )
+      .returning({ id: auctionPlayers.id });
+
+    if (transitioned.length === 0) {
+      return undefined;
+    }
 
     const [winnerState] = await tx
       .select()
@@ -738,30 +816,35 @@ async function resolveCurrentLotInTx(
       .for('update');
 
     if (winnerState) {
-      const remainingPurse = Number(winnerState.remainingPurse);
-      const nextPurse = lakhsToCrores(
-        Math.max(0, croresToLakhs(remainingPurse) - croresToLakhs(finalPrice))
+      const currentRemainingInr = Math.min(
+        winnerState.remainingPurseInr,
+        croresToInr(Number(winnerState.remainingPurse))
       );
+      if (currentRemainingInr < finalPriceInr) {
+        throw new RoomServiceError(
+          'INSUFFICIENT_PURSE',
+          'Winning franchise does not have sufficient purse for this sale.',
+          409
+        );
+      }
+      const nextRemainingInr = currentRemainingInr - finalPriceInr;
+      const nextSpentInr = Math.max(
+        0,
+        winnerState.initialPurseInr - nextRemainingInr
+      );
+      const nextPurseCrores = inrToCrores(nextRemainingInr);
       await tx
         .update(auctionFranchiseStates)
         .set({
-          remainingPurse: nextPurse.toFixed(2),
+          remainingPurse: nextPurseCrores.toFixed(2),
+          remainingPurseInr: nextRemainingInr,
+          spentInr: nextSpentInr,
           playersPurchased: winnerState.playersPurchased + 1,
           remainingSquadSlots: Math.max(0, winnerState.remainingSquadSlots - 1),
           updatedAt: new Date(),
         })
         .where(eq(auctionFranchiseStates.id, winnerState.id));
     }
-
-    await tx
-      .update(auctionPlayers)
-      .set({
-        status: 'sold',
-        finalSellingPrice: finalPrice.toFixed(2),
-        winningFranchiseId: session.leadingFranchiseId,
-        updatedAt: new Date(),
-      })
-      .where(eq(auctionPlayers.id, auctionPlayer.id));
 
     await tx
       .update(auctionSessions)
@@ -777,16 +860,27 @@ async function resolveCurrentLotInTx(
     };
   }
 
-  // Unsold outcome
-  await tx
+  // Unsold outcome (atomic transition guard, zero purse deduction)
+  const unsoldTransitioned = await tx
     .update(auctionPlayers)
     .set({
       status: 'unsold',
       finalSellingPrice: null,
+      finalSellingPriceInr: null,
       winningFranchiseId: null,
       updatedAt: new Date(),
     })
-    .where(eq(auctionPlayers.id, auctionPlayer.id));
+    .where(
+      and(
+        eq(auctionPlayers.id, auctionPlayer.id),
+        eq(auctionPlayers.status, 'active')
+      )
+    )
+    .returning({ id: auctionPlayers.id });
+
+  if (unsoldTransitioned.length === 0) {
+    return undefined;
+  }
 
   let addedToSetO = false;
   // PDF Rule: Record only main-pool CAPPED players marked Unsold; exclude uncapped players.
@@ -996,8 +1090,13 @@ export async function placeBidInSession(
       };
     }
 
-    const remainingPurseNum = Number(franchiseState.remainingPurse);
-    if (croresToLakhs(remainingPurseNum) < croresToLakhs(requiredBid)) {
+    const requiredBidInr = croresToInr(requiredBid);
+    const availablePurseInr = Math.min(
+      franchiseState.remainingPurseInr,
+      croresToInr(Number(franchiseState.remainingPurse))
+    );
+    if (availablePurseInr < requiredBidInr) {
+      const remainingPurseNum = inrToCrores(availablePurseInr);
       return {
         ok: false,
         code: 'INSUFFICIENT_PURSE',
@@ -1021,7 +1120,7 @@ export async function placeBidInSession(
       franchiseId: franchiseState.franchiseId,
       participantId,
       bidAmount: requiredBid.toFixed(2),
-      bidAmountInr: croresToLakhs(requiredBid) * 100_000,
+      bidAmountInr: requiredBidInr,
       previousBidAmount: session.currentBid,
       sequenceInLot: nextSeqInLot,
     });
@@ -1030,7 +1129,9 @@ export async function placeBidInSession(
       .update(auctionSessions)
       .set({
         previousBid: session.currentBid,
+        previousBidInr: session.currentBidInr,
         currentBid: requiredBid.toFixed(2),
+        currentBidInr: requiredBidInr,
         leadingFranchiseId: franchiseState.franchiseId,
         leadingParticipantId: participantId,
         updatedAt: new Date(),
@@ -1432,7 +1533,9 @@ export async function advanceNextPlayerInSession(
           currentSetCode: activeSetCode,
           currentLotSequence: nextInSet.auctionPlayer.sequenceNumber,
           currentBid: null,
+          currentBidInr: null,
           previousBid: null,
+          previousBidInr: null,
           leadingFranchiseId: null,
           leadingParticipantId: null,
           passedFranchiseIds: [],
@@ -1470,7 +1573,9 @@ export async function advanceNextPlayerInSession(
             currentSetCode: activeSetCode,
             completedAt: new Date(),
             currentBid: null,
+            currentBidInr: null,
             previousBid: null,
+            previousBidInr: null,
             leadingFranchiseId: null,
             leadingParticipantId: null,
             passedFranchiseIds: [],
@@ -1490,7 +1595,9 @@ export async function advanceNextPlayerInSession(
             status: 'set_completed',
             currentSetCode: activeSetCode,
             currentBid: null,
+            currentBidInr: null,
             previousBid: null,
+            previousBidInr: null,
             leadingFranchiseId: null,
             leadingParticipantId: null,
             passedFranchiseIds: [],
@@ -1577,7 +1684,9 @@ export async function reauctionLotInSession(
       .set({
         status: 'active',
         currentBid: null,
+        currentBidInr: null,
         previousBid: null,
+        previousBidInr: null,
         leadingFranchiseId: null,
         leadingParticipantId: null,
         passedFranchiseIds: [],
@@ -1835,7 +1944,9 @@ export async function enterSetInSession(
         currentSetCode: setCode,
         currentLotSequence: chosenLot.auctionPlayer.sequenceNumber,
         currentBid: null,
+        currentBidInr: null,
         previousBid: null,
+        previousBidInr: null,
         leadingFranchiseId: null,
         leadingParticipantId: null,
         passedFranchiseIds: [],

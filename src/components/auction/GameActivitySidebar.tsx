@@ -135,8 +135,10 @@ export function GameActivitySidebar({
               return (
                 <div
                   key={evt.id}
-                  className={`p-2.5 rounded-xl border text-left transition-colors ${
-                    isLatestBid
+                  className={`p-2.5 rounded-xl border-2 text-left transition-colors ${
+                    isLatestBid && franchise
+                      ? 'bg-[#0C213E]'
+                      : isLatestBid
                       ? 'bg-[#B8F34A]/15 border-[#B8F34A] shadow-[0_0_12px_rgba(184,243,74,0.2)]'
                       : isSold
                       ? 'bg-[#B8F34A]/15 border-[#B8F34A]/50'
@@ -148,6 +150,16 @@ export function GameActivitySidebar({
                       ? 'bg-[#35C5E8]/10 border-[#35C5E8]/35'
                       : 'bg-[#071B35]/85 border-white/10'
                   }`}
+                  style={
+                    isLatestBid && franchise
+                      ? {
+                          borderColor: franchise.primaryColor,
+                          boxShadow: `0 0 14px ${franchise.primaryColor}45`,
+                        }
+                      : franchise && evt.type === 'BID'
+                      ? { borderColor: `${franchise.primaryColor}45` }
+                      : undefined
+                  }
                 >
                   <div className="flex items-center justify-between gap-2 mb-1">
                     <div className="flex items-center gap-1.5 min-w-0">
@@ -156,21 +168,32 @@ export function GameActivitySidebar({
                           shortName={franchise.shortName}
                           primaryColor={franchise.primaryColor}
                           secondaryColor={franchise.secondaryColor}
+                          textColor={franchise.textColor}
                           size="xs"
                         />
                       )}
                       <span className="font-game font-black text-xs text-white truncate">
-                        {franchise
-                          ? franchise.shortName
-                          : evt.actorName || 'AUCTIONEER'}
+                        {evt.actorName || franchise?.managerName || franchise?.shortName || 'AUCTIONEER'}
                       </span>
+                      {franchise && (
+                        <span
+                          className="text-[9px] font-game font-black px-1.5 py-0.2 rounded shrink-0"
+                          style={{
+                            backgroundColor: franchise.primaryColor,
+                            color: franchise.textColor,
+                          }}
+                        >
+                          {franchise.shortName}
+                        </span>
+                      )}
                       {isLatestBid && (
                         <span className="text-[8px] font-game font-black uppercase px-1.5 py-0.2 rounded bg-[#B8F34A] text-[#071B35]">
-                          LATEST
+                          HIGHEST
                         </span>
                       )}
                     </div>
-                    <span className="font-numbers text-[10px] text-white/45 shrink-0">
+                    <span className="font-numbers text-[10px] text-white/50 shrink-0">
+                      {evt.sequenceInLot ? `#${evt.sequenceInLot} • ` : ''}
                       {evt.timestamp}
                     </span>
                   </div>

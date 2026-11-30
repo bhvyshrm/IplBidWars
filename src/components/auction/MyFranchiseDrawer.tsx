@@ -75,24 +75,42 @@ export function MyFranchiseDrawer({
 
       <aside
         aria-label={isOwnFranchise ? 'My Franchise' : `${franchise.name} Squad`}
-        className="relative z-50 pointer-events-auto w-full max-w-sm h-full bg-[#071B35]/95 backdrop-blur-xl border-r-2 border-[#35C5E8]/50 shadow-[20px_0_60px_rgba(0,0,0,0.85)] flex flex-col animate-in slide-in-from-left duration-200"
+        className="relative z-50 pointer-events-auto w-full max-w-sm h-full bg-[#071B35]/95 backdrop-blur-xl border-r-4 shadow-[20px_0_60px_rgba(0,0,0,0.85)] flex flex-col animate-in slide-in-from-left duration-200"
+        style={{ borderColor: franchise.primaryColor }}
       >
         {/* Header */}
-        <div className="p-4 border-b border-white/15 flex items-center justify-between gap-2 bg-[#051225]">
-          <div className="flex items-center gap-3 min-w-0">
+        <div
+          className="p-4 border-b border-white/15 flex items-center justify-between gap-2 bg-[#051225] relative overflow-hidden"
+        >
+          <div
+            aria-hidden="true"
+            className="absolute top-0 inset-x-0 h-1.5"
+            style={{
+              background: `linear-gradient(90deg, ${franchise.primaryColor}, ${franchise.secondaryColor})`,
+            }}
+          />
+          <div className="flex items-center gap-3 min-w-0 mt-0.5">
             <FranchiseBadge
               shortName={franchise.shortName}
               primaryColor={franchise.primaryColor}
               secondaryColor={franchise.secondaryColor}
+              textColor={franchise.textColor}
               size="md"
             />
             <div className="min-w-0">
               <div className="flex items-center gap-1.5">
-                <span className="font-game font-black text-[10px] uppercase px-1.5 py-0.5 rounded bg-[#35C5E8]/20 text-[#35C5E8] border border-[#35C5E8]/40">
+                <span
+                  className="font-game font-black text-[10px] uppercase px-1.5 py-0.5 rounded border"
+                  style={{
+                    backgroundColor: franchise.primaryColor,
+                    borderColor: franchise.secondaryColor,
+                    color: franchise.textColor,
+                  }}
+                >
                   {isOwnFranchise ? 'MY FRANCHISE' : 'FRANCHISE VIEW'}
                 </span>
                 {franchise.managerName && (
-                  <span className="text-[10px] text-white/60 truncate">
+                  <span className="text-[10px] text-white/80 font-bold truncate">
                     • {franchise.managerName}
                   </span>
                 )}
@@ -133,8 +151,8 @@ export function MyFranchiseDrawer({
             <div className="font-numbers font-black text-xl text-[#B8F34A]">
               {formatCrores(franchise.purse)}
             </div>
-            <span className="text-[10px] font-numbers text-white/50">
-              Spent: {formatCrores(franchise.spent)}
+            <span className="text-[10px] font-numbers text-white/60 block">
+              Start: {formatCrores(franchise.initialPurse)} • Spent: {formatCrores(franchise.spent)}
             </span>
           </div>
 

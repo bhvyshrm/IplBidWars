@@ -37,6 +37,7 @@ export interface RoomEventPayload {
   participantId?: string;
   franchiseId?: string;
   isReady?: boolean;
+  rulesAcknowledged?: boolean;
   isOnline?: boolean;
   removedParticipantId?: string;
   newHostParticipantId?: string | null;
@@ -52,6 +53,7 @@ export interface ServerToClientEvents {
   'participant:removed': (payload: RoomEventPayload) => void;
   'franchise:updated': (payload: RoomEventPayload) => void;
   'ready:updated': (payload: RoomEventPayload) => void;
+  'rules:acknowledged': (payload: RoomEventPayload) => void;
   'room:settings_updated': (payload: RoomEventPayload) => void;
   'room:starting': (payload: RoomEventPayload) => void;
   'room:error': (payload: { code: string; error: string }) => void;
@@ -67,6 +69,10 @@ export interface ClientToServerEvents {
   ) => void;
   'room:toggle_ready': (
     payload: { isReady?: boolean },
+    ack?: (res: SocketAck) => void
+  ) => void;
+  'room:acknowledge_rules': (
+    payload: { acknowledged: boolean },
     ack?: (res: SocketAck) => void
   ) => void;
   'room:update_settings': (

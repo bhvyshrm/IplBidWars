@@ -1,8 +1,10 @@
 import type { AuctionPlayerStatus, PlayerCategoryRole } from '@/db/schema';
 import {
   calculateNextValidBid,
+  croresToInr,
   getNextBidIncrement,
   getPriceTierFromBasePrice,
+  inrToCrores,
 } from '@/lib/auction-rules';
 import { generateDeterministicAvatarConfig } from '@/lib/avatar-system';
 import type {
@@ -158,6 +160,9 @@ export function mapSessionToAuctionStateSnapshot(
   const franchises: AuctionFranchiseState[] = session.franchises.map((f) => {
     const purchases = purchasedByFranchise.get(f.franchiseId) ?? [];
     const overseasFilled = purchases.filter((item) => item.isOverseas).length;
+    const initialPurseInr = f.initialPurseInr || croresToInr(f.initialPurse);
+    const purseInr = f.remainingPurseInr ?? croresToInr(f.remainingPurse);
+    const spentInr = f.spentInr ?? Math.max(0, initialPurseInr - purseInr);
     return {
       id: f.franchiseId,
       name: f.name,
@@ -168,9 +173,14 @@ export function mapSessionToAuctionStateSnapshot(
       primaryColor: f.primaryColor,
       secondaryColor: f.secondaryColor,
       textColor: f.textColor,
+      secondaryTextColor: f.secondaryTextColor,
       accentColor: f.accentColor,
-      purse: f.remainingPurse,
-      spent: Number((f.initialPurse - f.remainingPurse).toFixed(2)),
+      initialPurse: inrToCrores(initialPurseInr),
+      initialPurseInr,
+      purse: inrToCrores(purseInr),
+      purseInr,
+      spent: inrToCrores(spentInr),
+      spentInr,
       totalSlots: session.maxSquadSize,
       minSquad: session.minSquadSize,
       maxOverseas: 8,
@@ -221,6 +231,7 @@ export function mapSessionToAuctionStateSnapshot(
   const bidActivities: AuctionActivityItem[] = session.recentBids.map((b) => {
     const f = franchiseById.get(b.franchiseId);
     const p = playerById.get(b.playerId);
+    const bidder = b.bidderUsername || f?.managerName || f?.shortName || b.franchiseId;
     return {
       id: b.id,
       timestamp: new Date(b.createdAt).toTimeString().slice(0, 8),
@@ -228,13 +239,14 @@ export function mapSessionToAuctionStateSnapshot(
       playerId: b.playerId,
       playerName: p?.fullName ?? 'Player',
       franchiseId: b.franchiseId,
-      actorName: f?.managerName ?? f?.shortName ?? b.franchiseId,
+      actorName: bidder,
       previousAmount: b.previousBidAmount,
       amount: b.bidAmount,
+      sequenceInLot: b.sequenceInLot,
       message:
         b.previousBidAmount === null
-          ? `${f?.shortName ?? b.franchiseId} opened bidding on ${p?.fullName ?? 'player'} at ${formatCroresShort(b.bidAmount)}`
-          : `${f?.shortName ?? b.franchiseId} bid ${formatCroresShort(b.bidAmount)} on ${p?.fullName ?? 'player'} (from ${formatCroresShort(b.previousBidAmount)})`,
+          ? `${bidder} (${f?.shortName ?? b.franchiseId}) opened bidding on ${p?.fullName ?? 'player'} at ${formatCroresShort(b.bidAmount)}`
+          : `${bidder} (${f?.shortName ?? b.franchiseId}) bid ${formatCroresShort(b.bidAmount)} on ${p?.fullName ?? 'player'} (from ${formatCroresShort(b.previousBidAmount)})`,
     };
   });
 

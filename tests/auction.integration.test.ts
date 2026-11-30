@@ -14,6 +14,7 @@ import {
   unsoldPlayersLog,
 } from '@/db/schema';
 import {
+  acknowledgeRules,
   createRoom,
   joinRoom,
   selectFranchise,
@@ -124,14 +125,16 @@ describe('Authoritative Live Auction Socket & Increment Integration', () => {
       maxSquad: 20,
       timerSeconds: 20,
       bidIncrement: 0.1,
-      franchiseId: 'blr-titans',
+      franchiseId: 'rcb',
     });
 
     const guest = await joinRoom({
       code: host.room.code,
       displayName: 'GuestBidder',
     });
-    await selectFranchise(host.room.id, guest.participantId, 'mum-strikers');
+    await selectFranchise(host.room.id, guest.participantId, 'mi');
+    await acknowledgeRules(host.room.id, host.participantId, true);
+    await acknowledgeRules(host.room.id, guest.participantId, true);
     await toggleReady(host.room.id, host.participantId, true);
     await toggleReady(host.room.id, guest.participantId, true);
 
@@ -191,7 +194,7 @@ describe('Authoritative Live Auction Socket & Increment Integration', () => {
     });
     expect(openAck.ok).toBe(true);
     const afterOpen = await guestSeesOpen;
-    expect(afterOpen.auction.leadingFranchiseId).toBe('blr-titans');
+    expect(afterOpen.auction.leadingFranchiseId).toBe('rcb');
     const secondExpected = calculateNextValidBid(openingAmount, openingAmount);
     expect(afterOpen.auction.nextValidBid).toBe(secondExpected);
 
@@ -234,7 +237,7 @@ describe('Authoritative Live Auction Socket & Increment Integration', () => {
     const hostSeesBid = waitForEvent<{ auction: AuctionStateSnapshot }>(
       hostSocket,
       'auction:state',
-      (p) => p.auction.leadingFranchiseId === 'mum-strikers'
+      (p) => p.auction.leadingFranchiseId === 'mi'
     );
     const bidAck = await new Promise<AuctionSocketAck>((resolve) => {
       guestSocket.emit('auction:place_bid', { expectedAmount: openingAmount }, resolve);
@@ -248,7 +251,7 @@ describe('Authoritative Live Auction Socket & Increment Integration', () => {
     });
     expect(badPassAck.ok).toBe(false);
 
-    // Host passes -> since only 2 franchises, player immediately sells to mum-strikers
+    // Host passes -> since only 2 franchises, player immediately sells to mi
     const soldPromise = waitForEvent<{ auction: AuctionStateSnapshot }>(
       guestSocket,
       'auction:state',
@@ -261,7 +264,7 @@ describe('Authoritative Live Auction Socket & Increment Integration', () => {
 
     const { auction: soldAuction } = await soldPromise;
     expect(soldAuction.status).toBe('SOLD');
-    const mum = soldAuction.franchises.find((f) => f.id === 'mum-strikers')!;
+    const mum = soldAuction.franchises.find((f) => f.id === 'mi')!;
     const expectedRemainingPurse = Number((50 - openingAmount).toFixed(2));
     expect(mum.purse).toBe(expectedRemainingPurse);
     expect(mum.slotsFilled).toBe(1);
@@ -276,7 +279,7 @@ describe('Authoritative Live Auction Socket & Increment Integration', () => {
       .select()
       .from(auctionFranchiseStates)
       .where(eq(auctionFranchiseStates.auctionSessionId, sessionRow.id));
-    const mumDb = franchiseRows.find((f) => f.franchiseId === 'mum-strikers')!;
+    const mumDb = franchiseRows.find((f) => f.franchiseId === 'mi')!;
     expect(Number(mumDb.remainingPurse)).toBe(expectedRemainingPurse);
     expect(mumDb.playersPurchased).toBe(1);
 

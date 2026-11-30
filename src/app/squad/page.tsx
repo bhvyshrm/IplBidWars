@@ -20,7 +20,7 @@ import {
 } from 'lucide-react';
 
 export default function SquadManagementPage() {
-  const [selectedFranchiseId, setSelectedFranchiseId] = useState('blr-titans');
+  const [selectedFranchiseId, setSelectedFranchiseId] = useState('rcb');
   const squadPlayers = MOCK_SQUAD_PLAYERS;
 
   const selectedFranchise =

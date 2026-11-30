@@ -110,6 +110,19 @@ export function toggleReadyApi(
   );
 }
 
+export function acknowledgeRulesApi(
+  code: string,
+  acknowledged: boolean
+): Promise<RoomApiResponse> {
+  return requestJson<RoomApiResponse>(
+    `/api/rooms/${encodeURIComponent(code.toUpperCase())}/rules-ack`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ acknowledged }),
+    }
+  );
+}
+
 export function updateRoomSettingsApi(
   code: string,
   updates: UpdateRoomSettingsInput

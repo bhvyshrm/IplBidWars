@@ -6,6 +6,113 @@
 export const OFFICIAL_BASE_PRICES_CRORES = [2.0, 1.0, 0.5] as const;
 export type OfficialBasePriceCrores = (typeof OFFICIAL_BASE_PRICES_CRORES)[number];
 
+export const INITIAL_PURSE_CRORES = 100;
+export const INR_PER_CRORE = 10_000_000;
+export const INR_PER_LAKH = 100_000;
+export const INITIAL_PURSE_INR = INITIAL_PURSE_CRORES * INR_PER_CRORE; // 1,000,000,000 (₹100 Crore)
+
+export const CURRENT_AUCTION_RULES_VERSION = 'ipl-rules-v1';
+
+export interface PreAuctionRuleItem {
+  number: number;
+  title: string;
+  summary: string;
+  details: string[];
+}
+
+export const PRE_AUCTION_RULES: readonly PreAuctionRuleItem[] = [
+  {
+    number: 1,
+    title: 'Starting Purse',
+    summary: 'Every franchise begins with ₹100 Crore.',
+    details: [
+      'Each of the 10 franchises starts with an identical virtual purse of ₹100 Crore (₹100.00 Cr).',
+      'Teams must manage their budget carefully throughout the auction. Negative purses are never permitted.',
+    ],
+  },
+  {
+    number: 2,
+    title: 'Player Base Prices',
+    summary: 'Official base prices: ₹50 Lakh, ₹1 Crore, and ₹2 Crore.',
+    details: [
+      'Every player in the pool starts at one of three predefined tiers: ₹50 Lakh, ₹1 Crore, or ₹2 Crore.',
+      'Base prices are locked from the player database and cannot change during an active auction.',
+    ],
+  },
+  {
+    number: 3,
+    title: 'Bid Increments',
+    summary: '+₹10 Lakh below ₹1 Crore • +₹25 Lakh at or above ₹1 Crore.',
+    details: [
+      'When the current bid is below ₹1 Crore, the next bid increases by ₹10 Lakh (e.g., ₹50 L → ₹60 L, ₹90 L → ₹1 Cr).',
+      'When the current bid is ₹1 Crore or above, the next bid increases by ₹25 Lakh (e.g., ₹1 Cr → ₹1.25 Cr, ₹1.75 Cr → ₹2 Cr, ₹2 Cr → ₹2.25 Cr).',
+    ],
+  },
+  {
+    number: 4,
+    title: 'Bidding',
+    summary: 'Server-validated bids synchronized for all participants.',
+    details: [
+      'Participants can bid only using their selected franchise and must exceed the current valid bid.',
+      'A team cannot bid beyond its available remaining purse. The auction timer is synchronized across all participants and the server determines the winning bid.',
+    ],
+  },
+  {
+    number: 5,
+    title: 'Player Sold',
+    summary: 'Highest valid bidder wins when the gavel countdown expires.',
+    details: [
+      'When the timer reaches zero (or all rival franchises pass), the highest valid bidder wins the player.',
+      'The final sold price is deducted from the winning franchise’s purse only, and the player joins their squad.',
+    ],
+  },
+  {
+    number: 6,
+    title: 'Unsold Players',
+    summary: 'Zero-bid players become Unsold with no purse deduction.',
+    details: [
+      'If nobody places a valid bid, the player is marked Unsold and no money is deducted from any team.',
+      'Eligible capped main-pool unsold players are recorded in the separate Dynamic Unsold Players list (Set O).',
+    ],
+  },
+  {
+    number: 7,
+    title: 'Auction Sets',
+    summary: 'Official progression A → B → C → D → E → F → G → H → I → J → K → L → M → N → P.',
+    details: [
+      'Main auction sets progress strictly from A through P (skipping Set O), with each set’s player order randomized by the server.',
+      'Set O remains a separate dynamic unsold-player stage outside the main sequence.',
+    ],
+  },
+  {
+    number: 8,
+    title: 'Fair Play',
+    summary: 'Authoritative server rules — no client overrides or duplicate bids.',
+    details: [
+      'No participant can bid on behalf of another franchise, manipulate the timer, or modify purses client-side.',
+      'Duplicate bids and duplicate player allocations are blocked atomically by database transactions.',
+    ],
+  },
+  {
+    number: 9,
+    title: 'Host Controls',
+    summary: 'The room host controls auction start, pause/resume, and set transitions.',
+    details: [
+      'Only the room host may start the auction once all readiness and rules acknowledgement checks pass.',
+      'The host also manages progression between completed sets and advancing to the next player lot.',
+    ],
+  },
+  {
+    number: 10,
+    title: 'Final Squads',
+    summary: 'Complete post-auction squad breakdown and team comparison.',
+    details: [
+      'At the conclusion of the auction, participants can review their complete squad, players purchased, total spending, and remaining purse.',
+      'Compare squad balance and purse utilization across every participating franchise.',
+    ],
+  },
+] as const;
+
 export const OFFICIAL_BASE_PRICE_INR: Record<number, number> = {
   2.0: 20_000_000,
   1.0: 10_000_000,
@@ -93,6 +200,22 @@ export function croresToLakhs(amountCrores: number): number {
 
 export function lakhsToCrores(lakhs: number): number {
   return Number((lakhs / 100).toFixed(2));
+}
+
+/**
+ * Convert Crores to exact integer Indian Rupees (INR).
+ * Steps through integer Lakhs so 0.10 Cr = ₹10,00,000 and 100 Cr = ₹1,00,00,00,000.
+ */
+export function croresToInr(amountCrores: number): number {
+  return croresToLakhs(amountCrores) * INR_PER_LAKH;
+}
+
+export function inrToLakhs(amountInr: number): number {
+  return Math.round(amountInr / INR_PER_LAKH);
+}
+
+export function inrToCrores(amountInr: number): number {
+  return lakhsToCrores(inrToLakhs(amountInr));
 }
 
 /**

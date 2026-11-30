@@ -4,6 +4,7 @@ import {
   uuid,
   varchar,
   integer,
+  bigint,
   boolean,
   numeric,
   jsonb,
@@ -69,7 +70,13 @@ export const rooms = pgTable(
     hostParticipantId: uuid('host_participant_id'),
     status: roomStatusEnum('status').default('waiting').notNull(),
     maxParticipants: integer('max_participants').default(10).notNull(),
-    virtualPurse: integer('virtual_purse').default(120).notNull(),
+    virtualPurse: integer('virtual_purse').default(100).notNull(),
+    virtualPurseInr: bigint('virtual_purse_inr', { mode: 'number' })
+      .default(1000000000)
+      .notNull(),
+    rulesVersion: varchar('rules_version', { length: 64 })
+      .default('ipl-rules-v1')
+      .notNull(),
     minSquadSize: integer('min_squad_size').default(15).notNull(),
     maxSquadSize: integer('max_squad_size').default(25).notNull(),
     auctionTimerDuration: integer('auction_timer_duration').default(15).notNull(),
@@ -95,6 +102,10 @@ export const rooms = pgTable(
       sql`${table.virtualPurse} >= 50 AND ${table.virtualPurse} <= 300`
     ),
     check(
+      'rooms_virtual_purse_inr_check',
+      sql`${table.virtualPurseInr} > 0`
+    ),
+    check(
       'rooms_squad_bounds_check',
       sql`${table.minSquadSize} >= 11 AND ${table.maxSquadSize} <= 30 AND ${table.minSquadSize} < ${table.maxSquadSize}`
     ),
@@ -118,6 +129,9 @@ export const participants = pgTable(
     }).notNull(),
     selectedFranchise: varchar('selected_franchise', { length: 32 }),
     isReady: boolean('is_ready').default(false).notNull(),
+    rulesAcknowledged: boolean('rules_acknowledged').default(false).notNull(),
+    rulesAcknowledgedAt: timestamp('rules_acknowledged_at', { withTimezone: true }),
+    acknowledgedRulesVersion: varchar('acknowledged_rules_version', { length: 64 }),
     isHost: boolean('is_host').default(false).notNull(),
     isOnline: boolean('is_online').default(true).notNull(),
     sessionTokenHash: varchar('session_token_hash', { length: 128 }).notNull(),
@@ -222,12 +236,17 @@ export const auctionSessions = pgTable(
     currentLotSequence: integer('current_lot_sequence').default(1).notNull(),
     totalPlayers: integer('total_players').notNull(),
     initialPurse: integer('initial_purse').notNull(),
+    initialPurseInr: bigint('initial_purse_inr', { mode: 'number' })
+      .default(1000000000)
+      .notNull(),
     minSquadSize: integer('min_squad_size').notNull(),
     maxSquadSize: integer('max_squad_size').notNull(),
     auctionTimerDuration: integer('auction_timer_duration').notNull(),
     bidIncrement: numeric('bid_increment', { precision: 6, scale: 2 }).notNull(),
     currentBid: numeric('current_bid', { precision: 6, scale: 2 }),
+    currentBidInr: bigint('current_bid_inr', { mode: 'number' }),
     previousBid: numeric('previous_bid', { precision: 6, scale: 2 }),
+    previousBidInr: bigint('previous_bid_inr', { mode: 'number' }),
     leadingFranchiseId: varchar('leading_franchise_id', { length: 32 }),
     leadingParticipantId: uuid('leading_participant_id'),
     passedFranchiseIds: jsonb('passed_franchise_ids')
@@ -275,11 +294,15 @@ export const auctionPlayers = pgTable(
       .references(() => players.id, { onDelete: 'restrict' }),
     sequenceNumber: integer('sequence_number').notNull(),
     basePrice: numeric('base_price', { precision: 6, scale: 2 }).notNull(),
+    basePriceInr: bigint('base_price_inr', { mode: 'number' })
+      .default(10000000)
+      .notNull(),
     status: auctionPlayerStatusEnum('status').default('upcoming').notNull(),
     finalSellingPrice: numeric('final_selling_price', {
       precision: 6,
       scale: 2,
     }),
+    finalSellingPriceInr: bigint('final_selling_price_inr', { mode: 'number' }),
     winningFranchiseId: varchar('winning_franchise_id', { length: 32 }),
     createdAt: timestamp('created_at', { withTimezone: true })
       .defaultNow()
@@ -328,10 +351,17 @@ export const auctionFranchiseStates = pgTable(
       .notNull()
       .references(() => participants.id, { onDelete: 'cascade' }),
     initialPurse: numeric('initial_purse', { precision: 8, scale: 2 }).notNull(),
+    initialPurseInr: bigint('initial_purse_inr', { mode: 'number' })
+      .default(1000000000)
+      .notNull(),
     remainingPurse: numeric('remaining_purse', {
       precision: 8,
       scale: 2,
     }).notNull(),
+    remainingPurseInr: bigint('remaining_purse_inr', { mode: 'number' })
+      .default(1000000000)
+      .notNull(),
+    spentInr: bigint('spent_inr', { mode: 'number' }).default(0).notNull(),
     playersPurchased: integer('players_purchased').default(0).notNull(),
     remainingSquadSlots: integer('remaining_squad_slots').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true })
@@ -354,6 +384,10 @@ export const auctionFranchiseStates = pgTable(
     check(
       'auction_franchise_purse_check',
       sql`${table.initialPurse} > 0 AND ${table.remainingPurse} >= 0 AND ${table.remainingPurse} <= ${table.initialPurse}`
+    ),
+    check(
+      'auction_franchise_purse_inr_check',
+      sql`${table.initialPurseInr} > 0 AND ${table.remainingPurseInr} >= 0 AND ${table.remainingPurseInr} <= ${table.initialPurseInr} AND ${table.spentInr} >= 0 AND ${table.remainingPurseInr} + ${table.spentInr} = ${table.initialPurseInr}`
     ),
     check(
       'auction_franchise_slots_check',
@@ -380,7 +414,7 @@ export const auctionBids = pgTable(
       .notNull()
       .references(() => participants.id, { onDelete: 'cascade' }),
     bidAmount: numeric('bid_amount', { precision: 6, scale: 2 }).notNull(),
-    bidAmountInr: integer('bid_amount_inr').notNull(),
+    bidAmountInr: bigint('bid_amount_inr', { mode: 'number' }).notNull(),
     previousBidAmount: numeric('previous_bid_amount', { precision: 6, scale: 2 }),
     sequenceInLot: integer('sequence_in_lot').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true })

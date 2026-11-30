@@ -4,6 +4,7 @@ import { Server as SocketIOServer, type Socket } from 'socket.io';
 import { z } from 'zod';
 import { verifySocketToken } from '@/lib/auth/guest-session';
 import {
+  acknowledgeRules,
   getRoomByCode,
   removeParticipant,
   RoomServiceError,
@@ -16,6 +17,7 @@ import {
 } from '@/lib/services/room-service';
 import { getAuctionSessionByRoomId } from '@/lib/services/auction-service';
 import {
+  acknowledgeRulesSchema,
   selectFranchiseSchema,
   toggleReadySchema,
   updateRoomSettingsSchema,
@@ -64,6 +66,7 @@ const internalEmitSchema = z.object({
     'participant:removed',
     'franchise:updated',
     'ready:updated',
+    'rules:acknowledged',
     'room:settings_updated',
     'room:starting',
   ]),
@@ -421,6 +424,25 @@ export function createRoomSocketServer(
         const updated = room.participants.find((p) => p.id === participantId);
         io.to(channel).emit('ready:updated', {
           participantId,
+          isReady: updated?.isReady ?? false,
+          room,
+        });
+        return { ok: true, room };
+      });
+    });
+
+    socket.on('room:acknowledge_rules', async (payload, ack) => {
+      await runAction(socket, ack, async () => {
+        const parsed = acknowledgeRulesSchema.parse(payload ?? {});
+        const room = await acknowledgeRules(
+          roomId,
+          participantId,
+          parsed.acknowledged
+        );
+        const updated = room.participants.find((p) => p.id === participantId);
+        io.to(channel).emit('rules:acknowledged', {
+          participantId,
+          rulesAcknowledged: updated?.rulesAcknowledged ?? false,
           isReady: updated?.isReady ?? false,
           room,
         });

@@ -47,7 +47,7 @@ export default function DashboardPage() {
     {
       id: 'COMPL02',
       name: 'Premier Season 18 Replay',
-      type: 'Mega Auction (₹120 Cr)',
+      type: 'Mega Auction (₹100 Cr)',
       status: 'COMPLETED',
       participants: 10,
       maxParticipants: 10,

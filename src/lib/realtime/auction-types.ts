@@ -52,9 +52,14 @@ export interface AuctionFranchiseState {
   primaryColor: string;
   secondaryColor: string;
   textColor: string;
+  secondaryTextColor?: string;
   accentColor: string;
+  initialPurse: number;
+  initialPurseInr: number;
   purse: number;
+  purseInr: number;
   spent: number;
+  spentInr: number;
   totalSlots: number;
   minSquad: number;
   maxOverseas: number;
@@ -83,6 +88,7 @@ export interface AuctionActivityItem {
   actorName?: string;
   previousAmount?: number | null;
   amount?: number | null;
+  sequenceInLot?: number;
   message: string;
 }
 

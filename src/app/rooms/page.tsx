@@ -7,7 +7,8 @@ import { TopNavigation } from '@/components/layout/TopNavigation';
 import { Footer } from '@/components/layout/Footer';
 import { FranchiseBadge } from '@/components/game/FranchiseBadge';
 import { StadiumIllustration } from '@/components/game/StadiumIllustration';
-import { FRANCHISE_CATALOG } from '@/lib/franchises';
+import { FRANCHISE_CATALOG, getFranchiseById } from '@/lib/franchises';
+import { INITIAL_PURSE_CRORES } from '@/lib/auction-rules';
 import { formatCrores } from '@/lib/utils';
 import { useAudio } from '@/context/AudioContext';
 import { createRoomApi, joinRoomApi } from '@/lib/api/rooms-client';
@@ -44,12 +45,12 @@ function RoomsContent() {
   const [hostName, setHostName] = useState('');
   const [roomName, setRoomName] = useState('Premier Clash 2026');
   const [maxParticipants, setMaxParticipants] = useState<number>(10);
-  const [purse, setPurse] = useState<number>(120);
+  const purse = INITIAL_PURSE_CRORES;
   const [minSquad, setMinSquad] = useState<number>(15);
   const [maxSquad, setMaxSquad] = useState<number>(25);
   const [auctionTimer, setAuctionTimer] = useState<number>(15);
   const bidIncrement = 0.1;
-  const [selectedFranchiseId, setSelectedFranchiseId] = useState<string>('blr-titans');
+  const [selectedFranchiseId, setSelectedFranchiseId] = useState<string>('');
 
   // Join Room Form State
   const [joinCode, setJoinCode] = useState(initialCode);
@@ -87,9 +88,7 @@ function RoomsContent() {
     setSelectedFranchiseId(id);
   };
 
-  const selectedFranchise =
-    FRANCHISE_CATALOG.find((f) => f.id === selectedFranchiseId) ||
-    FRANCHISE_CATALOG[0];
+  const selectedFranchise = getFranchiseById(selectedFranchiseId);
 
   const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -128,7 +127,7 @@ function RoomsContent() {
         maxSquad,
         timerSeconds: auctionTimer,
         bidIncrement,
-        franchiseId: selectedFranchiseId,
+        ...(selectedFranchiseId ? { franchiseId: selectedFranchiseId } : {}),
       });
 
       playSound('room-created');
@@ -311,7 +310,7 @@ function RoomsContent() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block font-game text-[11px] font-black uppercase text-white/80 mb-1.5 tracking-wider">
-                    YOUR HOST GAMERTAG
+                    YOUR USERNAME (HOST)
                   </label>
                   <input
                     type="text"
@@ -343,30 +342,24 @@ function RoomsContent() {
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                {/* Virtual Purse */}
-                <div className="bg-[#071B35]/80 border border-white/15 rounded-2xl p-4">
+                {/* Virtual Purse (Official ₹100 Cr Per Team) */}
+                <div className="bg-[#071B35]/80 border border-[#B8F34A]/30 rounded-2xl p-4 flex flex-col justify-between">
                   <div className="flex items-center justify-between mb-2">
                     <span className="font-game text-xs font-black uppercase text-white/80 flex items-center gap-1.5">
                       <Coins className="w-4 h-4 text-[#FFC94A]" />
-                      <span>VIRTUAL PURSE</span>
+                      <span>STARTING PURSE</span>
                     </span>
-                    <span className="font-numbers font-black text-sm text-[#B8F34A]">
+                    <span className="font-numbers font-black text-base text-[#B8F34A]">
                       ₹{purse} Cr
                     </span>
                   </div>
-                  <input
-                    type="range"
-                    min="60"
-                    max="200"
-                    step="10"
-                    value={purse}
-                    onChange={(e) => setPurse(Number(e.target.value))}
-                    className="w-full accent-[#B8F34A] bg-white/10 h-2 rounded-lg cursor-pointer"
-                  />
-                  <div className="flex justify-between text-[10px] font-game text-white/40 mt-1">
-                    <span>₹60 Cr</span>
-                    <span className="text-[#B8F34A] font-bold">DEFAULT: ₹120 Cr</span>
-                    <span>₹200 Cr</span>
+                  <p className="text-[11px] font-game text-white/65 leading-snug">
+                    Official IPL Auction Purse: Every franchise starts with an identical{' '}
+                    <strong className="text-white">₹100 Crore</strong> budget.
+                  </p>
+                  <div className="flex justify-between text-[10px] font-game text-[#B8F34A] mt-2 font-bold">
+                    <span>PER FRANCHISE: ₹100 CR</span>
+                    <span>SERVER LOCKED</span>
                   </div>
                 </div>
 
@@ -553,36 +546,46 @@ function RoomsContent() {
                 </div>
               </div>
 
-              {/* Host Franchise Selection */}
+              {/* Host Franchise Selection (Optional here, required in Lobby) */}
               <div>
-                <div className="flex items-center justify-between mb-2">
+                <div className="flex items-center justify-between mb-2 flex-wrap gap-2">
                   <label className="font-game text-xs font-black uppercase text-white/90 tracking-wider">
-                    CLAIM YOUR HOST FRANCHISE (10 AVAILABLE)
+                    SELECT YOUR FRANCHISE NOW OR IN LOBBY (10 CLUBS)
                   </label>
                   <span className="font-game text-xs font-black text-[#B8F34A]">
-                    SELECTED: {selectedFranchise.name}
+                    {selectedFranchise
+                      ? `SELECTED: ${selectedFranchise.name} (${selectedFranchise.shortName})`
+                      : 'PICK IN LOBBY (UNSELECTED)'}
                   </span>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 max-h-48 overflow-y-auto p-1.5 bg-[#071B35]/80 rounded-2xl border border-white/15">
+                <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 max-h-52 overflow-y-auto p-1.5 bg-[#071B35]/80 rounded-2xl border border-white/15">
                   {FRANCHISE_CATALOG.map((f) => {
                     const isSelected = f.id === selectedFranchiseId;
                     return (
                       <button
                         key={f.id}
                         type="button"
-                        onClick={() => handleSelectFranchise(f.id)}
+                        onClick={() =>
+                          handleSelectFranchise(isSelected ? '' : f.id)
+                        }
                         onMouseEnter={handleHover}
                         className={`p-2.5 rounded-xl border-2 transition-all flex flex-col items-center text-center cursor-pointer relative ${
                           isSelected
-                            ? 'border-[#B8F34A] bg-[#B8F34A]/15 shadow-[0_0_15px_rgba(184,243,74,0.3)] scale-[1.02]'
+                            ? 'bg-white/10 shadow-[0_0_15px_rgba(184,243,74,0.25)] scale-[1.02]'
                             : 'border-white/10 hover:border-white/30 bg-[#071B35]'
                         }`}
+                        style={
+                          isSelected
+                            ? { borderColor: f.primaryColor }
+                            : undefined
+                        }
                       >
                         <FranchiseBadge
                           shortName={f.shortName}
                           primaryColor={f.primaryColor}
                           secondaryColor={f.secondaryColor}
+                          textColor={f.textColor}
                           size="sm"
                           isActive={isSelected}
                         />
@@ -645,7 +648,7 @@ function RoomsContent() {
             <form onSubmit={handleJoinSubmit} className="space-y-5">
               <div>
                 <label className="block font-game text-[11px] font-black uppercase text-white/80 mb-1.5 tracking-wider">
-                  YOUR PLAYER MANAGER NAME
+                  ENTER YOUR USERNAME
                 </label>
                 <input
                   type="text"
@@ -654,7 +657,7 @@ function RoomsContent() {
                   maxLength={30}
                   value={joinPlayerName}
                   onChange={(e) => setJoinPlayerName(e.target.value)}
-                  placeholder="Enter your manager name"
+                  placeholder="Enter your display username"
                   className="w-full bg-[#071B35] border-2 border-white/20 rounded-xl px-4 py-2.5 font-game font-bold text-white text-sm focus:border-[#35C5E8] outline-none transition-colors"
                 />
               </div>

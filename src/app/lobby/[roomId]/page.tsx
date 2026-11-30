@@ -8,6 +8,8 @@ import { Footer } from '@/components/layout/Footer';
 import { FranchiseBadge } from '@/components/game/FranchiseBadge';
 import { StadiumIllustration } from '@/components/game/StadiumIllustration';
 import { RoomSettingsModal } from '@/components/lobby/RoomSettingsModal';
+import { PreAuctionRulesScreen } from '@/components/lobby/PreAuctionRulesScreen';
+import { HostPreAuctionPanel } from '@/components/lobby/HostPreAuctionPanel';
 import { SetOverviewBrowser } from '@/components/sets/SetOverviewBrowser';
 import { FRANCHISE_CATALOG, getFranchiseById, type FranchiseMetadata } from '@/lib/franchises';
 import { useAudio } from '@/context/AudioContext';
@@ -18,6 +20,7 @@ import type {
   SetOverviewSummary,
 } from '@/lib/set-overview';
 import {
+  acknowledgeRulesApi,
   fetchRoomApi,
   fetchSocketTokenApi,
   joinRoomApi,
@@ -56,6 +59,8 @@ import {
   LogOut,
   ArrowRight,
   Layers,
+  BookOpen,
+  CheckCircle2,
 } from 'lucide-react';
 
 function WaitingLobbyContent() {
@@ -78,10 +83,13 @@ function WaitingLobbyContent() {
   const [wasRemoved, setWasRemoved] = useState(false);
 
   const [copied, setCopied] = useState(false);
-  const [activeTab, setActiveTab] = useState<'lobby' | 'franchises' | 'sets'>(
-    searchParams?.get('tab') === 'franchises'
+  const explicitTab = searchParams?.get('tab');
+  const [activeTab, setActiveTab] = useState<'lobby' | 'franchises' | 'rules' | 'sets'>(
+    explicitTab === 'franchises'
       ? 'franchises'
-      : searchParams?.get('tab') === 'sets'
+      : explicitTab === 'rules'
+      ? 'rules'
+      : explicitTab === 'sets'
       ? 'sets'
       : 'lobby'
   );
@@ -104,6 +112,7 @@ function WaitingLobbyContent() {
 
   // Action loading states
   const [pendingFranchiseId, setPendingFranchiseId] = useState<string | null>(null);
+  const [isAcknowledgingRules, setIsAcknowledgingRules] = useState(false);
   const [isTogglingReady, setIsTogglingReady] = useState(false);
   const [isStartingAuction, setIsStartingAuction] = useState(false);
   const [isSavingSettings, setIsSavingSettings] = useState(false);
@@ -141,6 +150,13 @@ function WaitingLobbyContent() {
       if (data.room.status === 'starting' && data.currentParticipantId) {
         saveAuctionLaunchContext(data.room, data.currentParticipantId);
         router.replace(`/auction/${data.room.code}`);
+      } else if (!explicitTab && data.currentParticipantId) {
+        const me = data.room.participants.find(
+          (p) => p.id === data.currentParticipantId
+        );
+        if (me && !me.selectedFranchise) {
+          setActiveTab('franchises');
+        }
       }
     } catch (err) {
       setLoadError(
@@ -149,7 +165,7 @@ function WaitingLobbyContent() {
     } finally {
       setIsLoading(false);
     }
-  }, [roomCode, router]);
+  }, [roomCode, router, explicitTab]);
 
   useEffect(() => {
     loadRoom();
@@ -200,6 +216,7 @@ function WaitingLobbyContent() {
     connectionStatus,
     emitSelectFranchise,
     emitToggleReady,
+    emitAcknowledgeRules,
     emitUpdateSettings,
     emitRemoveParticipant,
     emitStartAuction,
@@ -334,6 +351,12 @@ function WaitingLobbyContent() {
         setRoom(res.room);
         setCurrentParticipantId(res.currentParticipantId);
         setSocketToken(res.socketToken);
+        const me = res.room.participants.find(
+          (p) => p.id === res.currentParticipantId
+        );
+        if (me && !me.selectedFranchise) {
+          setActiveTab('franchises');
+        }
       } catch (err) {
         playSound('error');
         setActionError(
@@ -423,15 +446,23 @@ function WaitingLobbyContent() {
   // Derived lobby state
   const isHost = currentParticipant.isHost;
   const isUserReady = currentParticipant.isReady;
+  const hasAcknowledgedRules =
+    currentParticipant.rulesAcknowledged &&
+    currentParticipant.acknowledgedRulesVersion === room.rulesVersion;
   const userFranchise = getFranchiseById(currentParticipant.selectedFranchise);
   const hostParticipant = room.participants.find((p) => p.isHost);
 
   const readyCount = room.participants.filter((p) => p.isReady).length;
+  const acknowledgedCount = room.participants.filter(
+    (p) =>
+      p.rulesAcknowledged && p.acknowledgedRulesVersion === room.rulesVersion
+  ).length;
   const totalCount = room.participants.length;
   const allHaveFranchise = room.participants.every((p) => !!p.selectedFranchise);
   const uniqueFranchises =
     new Set(room.participants.map((p) => p.selectedFranchise).filter(Boolean))
       .size === totalCount;
+  const allAcknowledged = totalCount > 0 && acknowledgedCount === totalCount;
   const allReady = totalCount > 0 && readyCount === totalCount;
   const hasEligiblePlayers =
     eligiblePlayerCount === null || eligiblePlayerCount > 0;
@@ -441,6 +472,7 @@ function WaitingLobbyContent() {
     totalCount >= 2 &&
     allHaveFranchise &&
     uniqueFranchises &&
+    allAcknowledged &&
     allReady &&
     hasEligiblePlayers;
 
@@ -449,11 +481,13 @@ function WaitingLobbyContent() {
     startDisabledReason =
       'Cannot start: no eligible players are available in the player pool.';
   } else if (totalCount < 2) {
-    startDisabledReason = 'Requires at least 2 managers in the lobby';
+    startDisabledReason = 'Requires at least 2 participants in the lobby';
   } else if (!allHaveFranchise) {
-    startDisabledReason = 'Every manager must select a franchise first';
+    startDisabledReason = 'Every participant must select a franchise first';
+  } else if (!allAcknowledged) {
+    startDisabledReason = `Waiting for rules acknowledgement (${acknowledgedCount}/${totalCount})`;
   } else if (!allReady) {
-    startDisabledReason = `Waiting for all managers to be ready (${readyCount}/${totalCount})`;
+    startDisabledReason = `Waiting for all participants to be ready (${readyCount}/${totalCount})`;
   }
 
   const claimedFranchiseMap = new Map<string, PublicParticipant>();
@@ -480,6 +514,38 @@ function WaitingLobbyContent() {
     }
   };
 
+  const handleAcknowledgeRules = async (acknowledged: boolean) => {
+    if (isAcknowledgingRules) return;
+    unlockAudio();
+    setActionError(null);
+    setIsAcknowledgingRules(true);
+
+    try {
+      const ack = await emitAcknowledgeRules(acknowledged);
+      if (ack) {
+        if (!ack.ok) {
+          playSound('error');
+          setActionError(ack.error);
+        } else {
+          playSound('selection');
+        }
+      } else {
+        const res = await acknowledgeRulesApi(room.code, acknowledged);
+        setRoom(res.room);
+        playSound('selection');
+      }
+    } catch (err) {
+      playSound('error');
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : 'Failed to save rules acknowledgement.'
+      );
+    } finally {
+      setIsAcknowledgingRules(false);
+    }
+  };
+
   const handleToggleReady = async () => {
     if (isTogglingReady) return;
     unlockAudio();
@@ -489,6 +555,15 @@ function WaitingLobbyContent() {
       playSound('error');
       setActionError('Select a franchise before marking yourself ready.');
       setActiveTab('franchises');
+      return;
+    }
+
+    if (!hasAcknowledgedRules && !isUserReady) {
+      playSound('error');
+      setActionError(
+        'Please read and acknowledge the Auction Rules before marking ready.'
+      );
+      setActiveTab('rules');
       return;
     }
 
@@ -913,6 +988,80 @@ function WaitingLobbyContent() {
           </div>
         </div>
 
+        {/* Pre-Auction Guided Flow Stepper */}
+        <div className="mb-5 grid grid-cols-2 sm:grid-cols-5 gap-2">
+          {[
+            {
+              num: 1,
+              label: `Username: ${currentParticipant.displayName}`,
+              done: true,
+              active: false,
+              onClick: () => setActiveTab('lobby'),
+            },
+            {
+              num: 2,
+              label: userFranchise
+                ? `Team: ${userFranchise.shortName}`
+                : 'Select Franchise',
+              done: Boolean(userFranchise),
+              active: activeTab === 'franchises',
+              onClick: () => setActiveTab('franchises'),
+            },
+            {
+              num: 3,
+              label: `Participants (${totalCount})`,
+              done: totalCount >= 2 && allHaveFranchise,
+              active: activeTab === 'lobby',
+              onClick: () => setActiveTab('lobby'),
+            },
+            {
+              num: 4,
+              label: hasAcknowledgedRules ? 'Rules Accepted' : 'Read Rules',
+              done: hasAcknowledgedRules,
+              active: activeTab === 'rules',
+              onClick: () => setActiveTab('rules'),
+            },
+            {
+              num: 5,
+              label: isUserReady ? 'Ready for Auction' : 'Ready & Start',
+              done: isUserReady && allReady,
+              active: false,
+              onClick: () => setActiveTab(hasAcknowledgedRules ? 'lobby' : 'rules'),
+            },
+          ].map((step) => (
+            <button
+              key={step.num}
+              type="button"
+              onClick={() => {
+                playSound('button-click');
+                step.onClick();
+              }}
+              className={`px-3 py-2 rounded-xl border text-left transition-all cursor-pointer flex items-center gap-2 ${
+                step.active
+                  ? 'bg-[#35C5E8]/15 border-[#35C5E8] text-white'
+                  : step.done
+                  ? 'bg-[#B8F34A]/10 border-[#B8F34A]/40 text-white'
+                  : 'bg-[#071B35]/80 border-white/12 text-white/65 hover:border-white/30'
+              }`}
+            >
+              <span
+                className={`w-5 h-5 rounded-full text-[10px] font-numbers font-black flex items-center justify-center shrink-0 ${
+                  step.done
+                    ? 'bg-[#B8F34A] text-[#071B35]'
+                    : step.active
+                    ? 'bg-[#35C5E8] text-[#071B35]'
+                    : 'bg-white/10 text-white/70'
+                }`}
+              >
+                {step.done ? <Check className="w-3 h-3 stroke-[3]" /> : step.num}
+              </span>
+              <span className="font-game font-bold text-[11px] truncate">
+                {step.label}
+              </span>
+            </button>
+          ))}
+        </div>
+
         {/* Mode Navigation Tabs */}
         <div className="flex items-center gap-2 mb-6 border-b border-white/10 pb-3 flex-wrap">
           <button
@@ -930,7 +1079,7 @@ function WaitingLobbyContent() {
           >
             <Users className="w-4 h-4" />
             <span>
-              MANAGERS LOBBY ({totalCount}/{room.maxParticipants})
+              AUCTION PARTICIPANTS ({totalCount}/{room.maxParticipants})
             </span>
           </button>
 
@@ -958,6 +1107,26 @@ function WaitingLobbyContent() {
             type="button"
             onClick={() => {
               playSound('button-click');
+              setActiveTab('rules');
+            }}
+            onMouseEnter={handleHover}
+            data-testid="lobby-rules-tab"
+            className={`py-2 px-4 rounded-xl font-game font-black text-xs sm:text-sm uppercase tracking-wider transition-all cursor-pointer flex items-center gap-2 ${
+              activeTab === 'rules'
+                ? 'bg-[#FF8138] text-[#071B35] shadow-md'
+                : 'text-white/60 hover:text-white bg-[#071B35]'
+            }`}
+          >
+            <BookOpen className="w-4 h-4" />
+            <span>
+              AUCTION RULES ({acknowledgedCount}/{totalCount})
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              playSound('button-click');
               setActiveTab('sets');
             }}
             onMouseEnter={handleHover}
@@ -977,322 +1146,505 @@ function WaitingLobbyContent() {
 
         {/* VIEW 1: LOBBY & PARTICIPANTS */}
         {activeTab === 'lobby' && (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* Left 8 Cols: Participants Roster */}
-            <div className="lg:col-span-8 space-y-4">
-              <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <span className="w-2.5 h-2.5 rounded-full bg-[#B8F34A] animate-pulse" />
-                  <h2 className="font-game font-black text-xs sm:text-sm text-white uppercase tracking-wider">
-                    CONNECTED MANAGERS ({totalCount}/{room.maxParticipants})
-                  </h2>
+          <div className="space-y-6">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              {/* Left 8 Cols: AUCTION PARTICIPANTS Section */}
+              <div className="lg:col-span-8 space-y-4">
+                <div className="flex items-center justify-between flex-wrap gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="w-2.5 h-2.5 rounded-full bg-[#B8F34A] animate-pulse" />
+                    <h2 className="font-display text-2xl sm:text-3xl text-white uppercase tracking-wide">
+                      AUCTION PARTICIPANTS
+                    </h2>
+                    <span className="px-2 py-0.5 rounded-full bg-[#071B35] border border-white/15 font-numbers font-black text-xs text-[#35C5E8]">
+                      {totalCount}/{room.maxParticipants}
+                    </span>
+                  </div>
+                  {totalCount < 2 && (
+                    <span className="text-[11px] font-game text-[#FFC94A]">
+                      Share code #{room.code} to invite rivals
+                    </span>
+                  )}
                 </div>
-                {totalCount < 2 && (
-                  <span className="text-[11px] font-game text-[#FFC94A]">
-                    Share code #{room.code} to invite rivals
-                  </span>
-                )}
-              </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                {room.participants.map((p) => {
-                  const pFranchise = getFranchiseById(p.selectedFranchise);
-                  const isCurrent = p.id === currentParticipant.id;
+                {/* Structured Live Participant & Team Table */}
+                <div className="game-card overflow-hidden border border-white/15 bg-[#071B35]/85">
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left border-collapse text-xs font-game">
+                      <thead>
+                        <tr className="border-b border-white/10 bg-[#051225] text-[10px] uppercase tracking-wider text-white/60">
+                          <th className="py-2.5 px-3.5">Username</th>
+                          <th className="py-2.5 px-3.5">Selected Franchise</th>
+                          <th className="py-2.5 px-3.5">Status</th>
+                          <th className="py-2.5 px-3.5 text-right">Purse</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-white/10">
+                        {room.participants.map((p) => {
+                          const pFranchise = getFranchiseById(p.selectedFranchise);
+                          const pAcked =
+                            p.rulesAcknowledged &&
+                            p.acknowledgedRulesVersion === room.rulesVersion;
+                          return (
+                            <tr key={`row-${p.id}`} className="hover:bg-white/5">
+                              <td className="py-2.5 px-3.5">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span className="font-black text-white">
+                                    {p.displayName}
+                                  </span>
+                                  {p.isHost && (
+                                    <span className="px-1.5 py-0.2 rounded bg-[#FFC94A] text-[#071B35] text-[9px] font-black">
+                                      HOST
+                                    </span>
+                                  )}
+                                  {p.id === currentParticipant.id && (
+                                    <span className="px-1.5 py-0.2 rounded bg-[#B8F34A] text-[#071B35] text-[9px] font-black">
+                                      YOU
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="py-2.5 px-3.5">
+                                {pFranchise ? (
+                                  <div className="flex items-center gap-2">
+                                    <span
+                                      className="px-2 py-0.5 rounded font-black text-[10px] border"
+                                      style={{
+                                        backgroundColor: pFranchise.primaryColor,
+                                        borderColor: pFranchise.secondaryColor,
+                                        color: pFranchise.textColor,
+                                      }}
+                                    >
+                                      {pFranchise.shortName}
+                                    </span>
+                                    <span className="text-white/85 truncate max-w-[170px]">
+                                      {pFranchise.name}
+                                    </span>
+                                  </div>
+                                ) : (
+                                  <span className="text-[#FFC94A]/80 italic">
+                                    Selecting...
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-3.5">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                  <span
+                                    className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                                      p.isReady
+                                        ? 'bg-[#B8F34A]/20 text-[#B8F34A]'
+                                        : 'bg-[#FF8138]/20 text-[#FF8138]'
+                                    }`}
+                                  >
+                                    {p.isReady ? 'Ready' : 'Waiting'}
+                                  </span>
+                                  {!pAcked && (
+                                    <span className="text-[10px] text-white/50">
+                                      (Rules Pending)
+                                    </span>
+                                  )}
+                                  {!p.isOnline && (
+                                    <span className="text-[10px] text-[#FF8138]">
+                                      • Reconnecting
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
+                              <td className="py-2.5 px-3.5 text-right font-numbers font-black text-[#B8F34A]">
+                                ₹{room.purse} Cr
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
 
-                  return (
-                    <div
-                      key={p.id}
-                      className={`game-card p-4 flex flex-col justify-between border-2 transition-all relative ${
-                        isCurrent
-                          ? 'border-[#B8F34A] bg-[#071B35]/95 shadow-[0_0_20px_rgba(184,243,74,0.25)]'
-                          : 'border-white/15 bg-[#071B35]/80'
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-2.5 mb-3">
-                        <div className="flex items-center gap-3 min-w-0">
+                {/* Participant Cards with Franchise Identity */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  {room.participants.map((p) => {
+                    const pFranchise = getFranchiseById(p.selectedFranchise);
+                    const isCurrent = p.id === currentParticipant.id;
+                    const pAcked =
+                      p.rulesAcknowledged &&
+                      p.acknowledgedRulesVersion === room.rulesVersion;
+
+                    return (
+                      <div
+                        key={p.id}
+                        className={`game-card p-4 flex flex-col justify-between border-2 transition-all relative overflow-hidden ${
+                          isCurrent
+                            ? 'bg-[#071B35]/95 shadow-[0_0_20px_rgba(184,243,74,0.2)]'
+                            : 'bg-[#071B35]/80'
+                        }`}
+                        style={{
+                          borderColor: pFranchise
+                            ? pFranchise.primaryColor
+                            : isCurrent
+                            ? '#B8F34A'
+                            : 'rgba(255,255,255,0.15)',
+                        }}
+                      >
+                        {pFranchise && (
                           <div
-                            className="w-11 h-11 rounded-2xl flex items-center justify-center font-display text-xl text-white font-black shadow-md shrink-0 border-2"
+                            className="absolute top-0 inset-x-0 h-1"
                             style={{
-                              backgroundColor:
-                                pFranchise?.primaryColor || '#2563EB',
-                              borderColor: pFranchise?.accentColor || '#35C5E8',
+                              background: `linear-gradient(90deg, ${pFranchise.primaryColor}, ${pFranchise.secondaryColor})`,
                             }}
-                          >
-                            {p.displayName.charAt(0).toUpperCase()}
-                          </div>
+                          />
+                        )}
 
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className="font-game font-black text-sm text-white truncate max-w-[130px]">
-                                {p.displayName}
-                              </span>
-                              {p.isHost && (
-                                <span
-                                  title="Room Host"
-                                  className="px-1.5 py-0.5 rounded bg-[#FFC94A] text-[#071B35] text-[9px] font-game font-bold flex items-center gap-0.5"
-                                >
-                                  <Crown className="w-2.5 h-2.5" />
-                                  <span>HOST</span>
+                        <div className="flex items-start justify-between gap-2.5 mb-3 mt-0.5">
+                          <div className="flex items-center gap-3 min-w-0">
+                            {pFranchise ? (
+                              <FranchiseBadge
+                                shortName={pFranchise.shortName}
+                                primaryColor={pFranchise.primaryColor}
+                                secondaryColor={pFranchise.secondaryColor}
+                                textColor={pFranchise.textColor}
+                                size="md"
+                                isActive={p.isReady}
+                              />
+                            ) : (
+                              <div className="w-10 h-10 rounded-xl flex items-center justify-center font-display text-lg text-white font-black bg-[#101C32] border-2 border-white/20 shrink-0">
+                                {p.displayName.charAt(0).toUpperCase()}
+                              </div>
+                            )}
+
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className="font-game font-black text-sm text-white truncate max-w-[130px]">
+                                  {p.displayName}
                                 </span>
-                              )}
-                              {isCurrent && (
-                                <span className="px-1.5 py-0.5 rounded bg-[#B8F34A] text-[#071B35] text-[9px] font-game font-bold">
-                                  YOU
+                                {p.isHost && (
+                                  <span
+                                    title="Room Host"
+                                    className="px-1.5 py-0.5 rounded bg-[#FFC94A] text-[#071B35] text-[9px] font-game font-bold flex items-center gap-0.5"
+                                  >
+                                    <Crown className="w-2.5 h-2.5" />
+                                    <span>HOST</span>
+                                  </span>
+                                )}
+                                {isCurrent && (
+                                  <span className="px-1.5 py-0.5 rounded bg-[#B8F34A] text-[#071B35] text-[9px] font-game font-bold">
+                                    YOU
+                                  </span>
+                                )}
+                              </div>
+
+                              {pFranchise ? (
+                                <div className="flex items-center gap-1.5 mt-0.5 text-xs text-white/80 truncate">
+                                  <span className="font-game font-bold truncate">
+                                    {pFranchise.name} ({pFranchise.shortName})
+                                  </span>
+                                </div>
+                              ) : (
+                                <span className="text-[11px] text-[#FFC94A]/80 italic block mt-0.5">
+                                  Picking franchise...
                                 </span>
                               )}
                             </div>
+                          </div>
 
-                            {pFranchise ? (
-                              <div className="flex items-center gap-1.5 mt-0.5 text-xs text-white/70 truncate">
-                                <span
-                                  className="w-2 h-2 rounded-full shrink-0"
-                                  style={{
-                                    backgroundColor: pFranchise.primaryColor,
-                                  }}
-                                />
-                                <span className="font-game font-bold truncate">
-                                  {pFranchise.name} ({pFranchise.shortName})
-                                </span>
-                              </div>
+                          <div className="text-right shrink-0">
+                            {p.isReady ? (
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-game font-black bg-[#B8F34A]/20 text-[#B8F34A] border border-[#B8F34A]/50">
+                                <Check className="w-3 h-3 stroke-[3]" />
+                                <span>READY</span>
+                              </span>
                             ) : (
-                              <span className="text-[11px] text-[#FFC94A]/80 italic block mt-0.5">
-                                Picking franchise...
+                              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-game font-black bg-[#FF8138]/20 text-[#FF8138] border border-[#FF8138]/50">
+                                <span>WAITING</span>
                               </span>
                             )}
                           </div>
                         </div>
 
-                        <div className="text-right shrink-0">
-                          {p.isReady ? (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-game font-black bg-[#B8F34A]/20 text-[#B8F34A] border border-[#B8F34A]/50">
-                              <Check className="w-3 h-3 stroke-[3]" />
-                              <span>READY</span>
+                        <div className="flex items-center justify-between pt-2.5 border-t border-white/10 text-[10px] font-game gap-2 flex-wrap">
+                          <span
+                            className={`inline-flex items-center gap-1.5 ${
+                              p.isOnline ? 'text-[#B8F34A]' : 'text-[#FFC94A]'
+                            }`}
+                          >
+                            <span
+                              className={`w-2 h-2 rounded-full ${
+                                p.isOnline
+                                  ? 'bg-[#B8F34A] animate-pulse'
+                                  : 'bg-[#FFC94A]'
+                              }`}
+                            />
+                            <span>
+                              {p.isOnline ? 'ONLINE' : 'DISCONNECTED (CAN RECONNECT)'}
                             </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-game font-black bg-[#FF8138]/20 text-[#FF8138] border border-[#FF8138]/50">
-                              <span>WAITING</span>
+                          </span>
+
+                          <div className="flex items-center gap-2">
+                            <span className="font-numbers font-black text-[#B8F34A]">
+                              ₹{room.purse} Cr
                             </span>
+                            <span
+                              className={
+                                pAcked ? 'text-[#35C5E8]' : 'text-white/45'
+                              }
+                            >
+                              {pAcked ? 'Rules ✓' : 'Rules Pending'}
+                            </span>
+                          </div>
+
+                          {isHost && !p.isHost && room.status === 'waiting' && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                playSound('modal-open');
+                                setConfirmRemoveParticipant(p);
+                              }}
+                              className="inline-flex items-center gap-1 text-[#FF5D68] hover:text-white transition-colors cursor-pointer"
+                            >
+                              <UserX className="w-3 h-3" />
+                              <span>REMOVE</span>
+                            </button>
                           )}
                         </div>
                       </div>
+                    );
+                  })}
 
-                      <div className="flex items-center justify-between pt-2.5 border-t border-white/10 text-[10px] font-game">
-                        <span
-                          className={`inline-flex items-center gap-1.5 ${
-                            p.isOnline ? 'text-[#B8F34A]' : 'text-white/40'
-                          }`}
-                        >
-                          <span
-                            className={`w-2 h-2 rounded-full ${
-                              p.isOnline
-                                ? 'bg-[#B8F34A] animate-pulse'
-                                : 'bg-white/30'
-                            }`}
-                          />
-                          <span>{p.isOnline ? 'ONLINE' : 'OFFLINE'}</span>
-                        </span>
-
-                        {isHost && !p.isHost && room.status === 'waiting' && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              playSound('modal-open');
-                              setConfirmRemoveParticipant(p);
-                            }}
-                            className="inline-flex items-center gap-1 text-[#FF5D68] hover:text-white transition-colors cursor-pointer"
-                          >
-                            <UserX className="w-3 h-3" />
-                            <span>REMOVE</span>
-                          </button>
-                        )}
-                      </div>
+                  {/* Open Slots */}
+                  {Array.from({
+                    length: Math.max(0, room.maxParticipants - totalCount),
+                  }).map((_, i) => (
+                    <div
+                      key={`empty-${i}`}
+                      className="game-card p-4 border-2 border-dashed border-white/15 bg-[#071B35]/40 flex flex-col items-center justify-center text-center py-6"
+                    >
+                      <Users className="w-6 h-6 text-white/20 mb-1" />
+                      <span className="font-game font-black text-xs text-white/40 uppercase">
+                        SLOT #{totalCount + i + 1} OPEN
+                      </span>
+                      <span className="text-[10px] font-mono text-white/30 mt-0.5">
+                        Share Code: #{room.code}
+                      </span>
                     </div>
-                  );
-                })}
-
-                {/* Open Slots */}
-                {Array.from({
-                  length: Math.max(0, room.maxParticipants - totalCount),
-                }).map((_, i) => (
-                  <div
-                    key={`empty-${i}`}
-                    className="game-card p-4 border-2 border-dashed border-white/15 bg-[#071B35]/40 flex flex-col items-center justify-center text-center py-6"
-                  >
-                    <Users className="w-6 h-6 text-white/20 mb-1" />
-                    <span className="font-game font-black text-xs text-white/40 uppercase">
-                      SLOT #{totalCount + i + 1} OPEN
-                    </span>
-                    <span className="text-[10px] font-mono text-white/30 mt-0.5">
-                      Share Code: #{room.code}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* Right 4 Cols: Current User Control Console */}
-            <div className="lg:col-span-4 space-y-5">
-              <div className="game-card-elevated p-5 border-2 border-[#B8F34A] shadow-[0_10px_40px_rgba(184,243,74,0.2)]">
-                <div className="flex items-center justify-between mb-3">
-                  <span className="text-[10px] font-game font-black uppercase text-[#B8F34A] tracking-wider">
-                    YOUR MANAGER CONTROL
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      playSound('button-click');
-                      setActiveTab('franchises');
-                    }}
-                    onMouseEnter={handleHover}
-                    className="text-xs font-game font-bold text-[#35C5E8] hover:underline flex items-center gap-0.5 cursor-pointer"
-                  >
-                    <span>{userFranchise ? 'Change Club' : 'Pick Club'}</span>
-                    <ChevronRight className="w-3.5 h-3.5" />
-                  </button>
+                  ))}
                 </div>
+              </div>
 
-                {userFranchise ? (
-                  <div className="flex items-center gap-3.5 mb-4 bg-[#071B35] p-3 rounded-2xl border border-white/15">
-                    <FranchiseBadge
-                      shortName={userFranchise.shortName}
-                      primaryColor={userFranchise.primaryColor}
-                      secondaryColor={userFranchise.secondaryColor}
-                      size="md"
-                      isActive={true}
-                    />
-                    <div>
-                      <h3 className="font-game font-black text-sm text-white uppercase">
-                        {userFranchise.name}
-                      </h3>
-                      <p className="text-[11px] text-white/60">
-                        Purse:{' '}
-                        <strong className="text-[#B8F34A] font-numbers font-bold">
-                          ₹{room.purse} Cr
-                        </strong>
-                      </p>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="mb-4 bg-[#071B35] p-4 rounded-2xl border border-dashed border-[#FFC94A]/50 text-center">
-                    <p className="font-game text-xs font-bold text-[#FFC94A] mb-2">
-                      No franchise selected yet
-                    </p>
+              {/* Right 4 Cols: Current User Control Console */}
+              <div className="lg:col-span-4 space-y-5">
+                <div
+                  className="game-card-elevated p-5 border-2 shadow-[0_10px_40px_rgba(0,0,0,0.5)]"
+                  style={{
+                    borderColor: userFranchise
+                      ? userFranchise.primaryColor
+                      : '#B8F34A',
+                  }}
+                >
+                  <div className="flex items-center justify-between mb-3">
+                    <span className="text-[10px] font-game font-black uppercase text-[#B8F34A] tracking-wider">
+                      YOUR PROFILE: {currentParticipant.displayName}
+                    </span>
                     <button
                       type="button"
                       onClick={() => {
                         playSound('button-click');
                         setActiveTab('franchises');
                       }}
-                      className="arcade-btn arcade-btn-dark px-4 py-1.5 text-xs text-[#35C5E8] border-[#35C5E8]/40"
+                      onMouseEnter={handleHover}
+                      className="text-xs font-game font-bold text-[#35C5E8] hover:underline flex items-center gap-0.5 cursor-pointer"
                     >
-                      SELECT YOUR FRANCHISE
+                      <span>{userFranchise ? 'Change Team' : 'Select Team'}</span>
+                      <ChevronRight className="w-3.5 h-3.5" />
                     </button>
                   </div>
-                )}
 
-                <button
-                  type="button"
-                  disabled={isTogglingReady || (!userFranchise && !isUserReady)}
-                  onClick={handleToggleReady}
-                  onMouseEnter={handleHover}
-                  className={`arcade-btn w-full py-3.5 text-sm font-black uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer shadow-md disabled:opacity-50 disabled:cursor-not-allowed ${
-                    isUserReady
-                      ? 'arcade-btn-dark border-[#FF8138]/50 text-[#FF8138] hover:border-[#FF8138]'
-                      : 'arcade-btn-green'
-                  }`}
-                >
-                  {isTogglingReady ? (
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                  ) : isUserReady ? (
-                    <span>NOT READY (EDIT SQUAD)</span>
+                  {userFranchise ? (
+                    <div
+                      className="flex items-center gap-3.5 mb-4 bg-[#071B35] p-3 rounded-2xl border-2"
+                      style={{ borderColor: userFranchise.secondaryColor }}
+                    >
+                      <FranchiseBadge
+                        shortName={userFranchise.shortName}
+                        primaryColor={userFranchise.primaryColor}
+                        secondaryColor={userFranchise.secondaryColor}
+                        textColor={userFranchise.textColor}
+                        size="md"
+                        isActive={true}
+                      />
+                      <div className="min-w-0">
+                        <h3 className="font-game font-black text-sm text-white uppercase truncate">
+                          {userFranchise.name}
+                        </h3>
+                        <p className="text-[11px] text-white/70">
+                          Starting Purse:{' '}
+                          <strong className="text-[#B8F34A] font-numbers font-bold">
+                            ₹{room.purse} Cr
+                          </strong>
+                        </p>
+                      </div>
+                    </div>
                   ) : (
-                    <>
-                      <Check className="w-4 h-4 stroke-[3]" />
-                      <span>I AM READY TO BID!</span>
-                    </>
+                    <div className="mb-4 bg-[#071B35] p-4 rounded-2xl border border-dashed border-[#FFC94A]/50 text-center">
+                      <p className="font-game text-xs font-bold text-[#FFC94A] mb-2">
+                        No franchise selected yet
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playSound('button-click');
+                          setActiveTab('franchises');
+                        }}
+                        className="arcade-btn arcade-btn-dark px-4 py-1.5 text-xs text-[#35C5E8] border-[#35C5E8]/40"
+                      >
+                        SELECT YOUR FRANCHISE
+                      </button>
+                    </div>
                   )}
-                </button>
 
-                {!userFranchise && (
-                  <p className="text-[10px] text-center font-game text-[#FFC94A] mt-2">
-                    Pick an available franchise before marking ready.
-                  </p>
-                )}
-
-                {isUserReady && (
-                  <p className="text-[10px] text-center font-game text-[#B8F34A] mt-2">
-                    ✓ You are locked in and ready for the hammer!
-                  </p>
-                )}
-              </div>
-
-              {/* Tournament Guidelines */}
-              <div className="game-card p-5 border border-white/15">
-                <div className="flex items-center justify-between mb-3">
-                  <h3 className="font-game font-black text-xs text-white uppercase tracking-wider flex items-center gap-1.5">
-                    <Shield className="w-4 h-4 text-[#FFC94A]" />
-                    <span>TOURNAMENT REGULATIONS</span>
-                  </h3>
-                  {isHost && (
+                  {/* Step 4: Rules Acknowledgement Status */}
+                  <div className="mb-4 p-3 rounded-2xl bg-[#071B35] border border-white/15 flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs font-game">
+                      {hasAcknowledgedRules ? (
+                        <CheckCircle2 className="w-4 h-4 text-[#B8F34A] shrink-0" />
+                      ) : (
+                        <BookOpen className="w-4 h-4 text-[#FF8138] shrink-0" />
+                      )}
+                      <div>
+                        <span className="font-bold text-white block leading-tight">
+                          {hasAcknowledgedRules
+                            ? 'Auction Rules Acknowledged'
+                            : 'Rules Acknowledgement Required'}
+                        </span>
+                        <span className="text-[10px] text-white/55">
+                          {acknowledgedCount}/{totalCount} participants acknowledged
+                        </span>
+                      </div>
+                    </div>
                     <button
                       type="button"
-                      onClick={() => setShowSettingsModal(true)}
-                      className="text-[10px] font-game font-bold text-[#35C5E8] hover:underline cursor-pointer"
+                      onClick={() => {
+                        playSound('button-click');
+                        setActiveTab('rules');
+                      }}
+                      className="arcade-btn arcade-btn-dark px-3 py-1.5 text-[11px] text-[#FFC94A] border-[#FFC94A]/40 shrink-0"
                     >
-                      Edit
+                      {hasAcknowledgedRules ? 'View' : 'Read Rules'}
                     </button>
-                  )}
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={
+                      isTogglingReady ||
+                      ((!userFranchise || !hasAcknowledgedRules) && !isUserReady)
+                    }
+                    onClick={handleToggleReady}
+                    onMouseEnter={handleHover}
+                    className={`arcade-btn w-full py-3.5 text-sm font-black uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer shadow-md disabled:opacity-50 disabled:cursor-not-allowed ${
+                      isUserReady
+                        ? 'arcade-btn-dark border-[#FF8138]/50 text-[#FF8138] hover:border-[#FF8138]'
+                        : 'arcade-btn-green'
+                    }`}
+                  >
+                    {isTogglingReady ? (
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                    ) : isUserReady ? (
+                      <span>NOT READY (EDIT SELECTION)</span>
+                    ) : (
+                      <>
+                        <Check className="w-4 h-4 stroke-[3]" />
+                        <span>READY FOR AUCTION</span>
+                      </>
+                    )}
+                  </button>
+
+                  {!userFranchise ? (
+                    <p className="text-[10px] text-center font-game text-[#FFC94A] mt-2">
+                      Step 2: Select an available franchise first.
+                    </p>
+                  ) : !hasAcknowledgedRules ? (
+                    <p className="text-[10px] text-center font-game text-[#FF8138] mt-2">
+                      Step 4: Read and acknowledge the Auction Rules to enable Ready.
+                    </p>
+                  ) : isUserReady ? (
+                    <p className="text-[10px] text-center font-game text-[#B8F34A] mt-2">
+                      ✓ You are locked in and ready for the hammer!
+                    </p>
+                  ) : null}
                 </div>
 
-                <div className="space-y-2 text-xs font-game text-white/70 divide-y divide-white/10">
-                  <div className="pt-2 flex justify-between">
-                    <span className="text-white/50">Virtual Purse:</span>
-                    <span className="font-numbers font-black text-[#B8F34A]">
-                      ₹{room.purse} Cr
-                    </span>
+                {/* Tournament Guidelines */}
+                <div className="game-card p-5 border border-white/15">
+                  <div className="flex items-center justify-between mb-3">
+                    <h3 className="font-game font-black text-xs text-white uppercase tracking-wider flex items-center gap-1.5">
+                      <Shield className="w-4 h-4 text-[#FFC94A]" />
+                      <span>TOURNAMENT REGULATIONS</span>
+                    </h3>
+                    {isHost && (
+                      <button
+                        type="button"
+                        onClick={() => setShowSettingsModal(true)}
+                        className="text-[10px] font-game font-bold text-[#35C5E8] hover:underline cursor-pointer"
+                      >
+                        Edit
+                      </button>
+                    )}
                   </div>
-                  <div className="pt-2 flex justify-between">
-                    <span className="text-white/50">Gavel Countdown:</span>
-                    <span className="font-numbers font-black text-[#35C5E8]">
-                      {room.timerSeconds}s
-                    </span>
-                  </div>
-                  <div className="pt-2 flex justify-between">
-                    <span className="text-white/50">Squad Capacity:</span>
-                    <span className="font-numbers font-black text-[#FFC94A]">
-                      {room.minSquad} – {room.maxSquad} Players
-                    </span>
-                  </div>
-                  <div className="pt-2 flex justify-between">
-                    <span className="text-white/50">Bid Stepping:</span>
-                    <span className="font-numbers font-black text-white">
-                      +₹10 L (&lt;₹1 Cr) • +₹25 L (≥₹1 Cr)
-                    </span>
-                  </div>
-                  <div className="pt-2 flex justify-between">
-                    <span className="text-white/50">Base Prices:</span>
-                    <span className="font-numbers font-black text-[#FFC94A]">
-                      ₹50 L • ₹1 Cr • ₹2 Cr
-                    </span>
-                  </div>
-                  <div className="pt-2 flex justify-between">
-                    <span className="text-white/50">Max Managers:</span>
-                    <span className="font-numbers font-black text-[#35C5E8]">
-                      {room.maxParticipants} Teams
-                    </span>
-                  </div>
-                </div>
 
-                <div className="mt-4 pt-3 border-t border-white/10 space-y-1.5 text-[11px] font-game text-white/70">
-                  <div className="font-black uppercase text-[10px] tracking-wider text-[#B8F34A]">
-                    OFFICIAL AUCTION RULES
+                  <div className="space-y-2 text-xs font-game text-white/70 divide-y divide-white/10">
+                    <div className="pt-2 flex justify-between">
+                      <span className="text-white/50">Starting Purse:</span>
+                      <span className="font-numbers font-black text-[#B8F34A]">
+                        ₹{room.purse} Cr
+                      </span>
+                    </div>
+                    <div className="pt-2 flex justify-between">
+                      <span className="text-white/50">Gavel Countdown:</span>
+                      <span className="font-numbers font-black text-[#35C5E8]">
+                        {room.timerSeconds}s
+                      </span>
+                    </div>
+                    <div className="pt-2 flex justify-between">
+                      <span className="text-white/50">Squad Capacity:</span>
+                      <span className="font-numbers font-black text-[#FFC94A]">
+                        {room.minSquad} – {room.maxSquad} Players
+                      </span>
+                    </div>
+                    <div className="pt-2 flex justify-between">
+                      <span className="text-white/50">Bid Stepping:</span>
+                      <span className="font-numbers font-black text-white">
+                        +₹10 L (&lt;₹1 Cr) • +₹25 L (≥₹1 Cr)
+                      </span>
+                    </div>
+                    <div className="pt-2 flex justify-between">
+                      <span className="text-white/50">Base Prices:</span>
+                      <span className="font-numbers font-black text-[#FFC94A]">
+                        ₹50 L • ₹1 Cr • ₹2 Cr
+                      </span>
+                    </div>
+                    <div className="pt-2 flex justify-between">
+                      <span className="text-white/50">Max Managers:</span>
+                      <span className="font-numbers font-black text-[#35C5E8]">
+                        {room.maxParticipants} Teams
+                      </span>
+                    </div>
                   </div>
-                  <p>• 300-player pool across Sets A–N &amp; P (₹50 L, ₹1 Cr, ₹2 Cr base prices).</p>
-                  <p>• Highest valid bid at timer end wins; franchises cannot exceed remaining purse.</p>
-                  <p>• Unsold capped players are logged to Set O; uncapped unsold players are excluded.</p>
                 </div>
               </div>
             </div>
+
+            {/* Host Pre-Auction Control Panel */}
+            {isHost && (
+              <HostPreAuctionPanel
+                room={room}
+                eligiblePlayerCount={eligiblePlayerCount}
+                firstSetSummary={setsOverview.find((s) => s.code === 'A')}
+                canStartAuction={canStartAuction}
+                startDisabledReason={startDisabledReason}
+                isStartingAuction={isStartingAuction}
+                onStartAuction={() => handleStartAuction()}
+              />
+            )}
           </div>
         )}
 
@@ -1302,26 +1654,38 @@ function WaitingLobbyContent() {
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
               <div>
                 <h2 className="font-display text-3xl sm:text-4xl text-white uppercase tracking-wide">
-                  CLAIM YOUR FRANCHISE IDENTITY
+                  SELECT YOUR FRANCHISE
                 </h2>
                 <p className="text-xs sm:text-sm text-white/70 font-medium mt-1">
-                  Pick an available franchise for room{' '}
-                  <strong className="text-[#FFC94A]">#{room.code}</strong>. Two
-                  managers cannot claim the same club.
+                  Pick one of the 10 franchises for room{' '}
+                  <strong className="text-[#FFC94A]">#{room.code}</strong>. Each team begins with{' '}
+                  <strong className="text-[#B8F34A]">₹{room.purse} Cr</strong> and can belong to only one participant.
                 </p>
               </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  playSound('button-click');
-                  setActiveTab('lobby');
-                }}
-                onMouseEnter={handleHover}
-                className="arcade-btn arcade-btn-dark px-4 py-2 text-xs uppercase"
-              >
-                Back to Lobby Roster
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    playSound('button-click');
+                    setActiveTab('rules');
+                  }}
+                  className="arcade-btn arcade-btn-dark px-4 py-2 text-xs uppercase text-[#FFC94A] border-[#FFC94A]/40"
+                >
+                  Read Auction Rules
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playSound('button-click');
+                    setActiveTab('lobby');
+                  }}
+                  onMouseEnter={handleHover}
+                  className="arcade-btn arcade-btn-dark px-4 py-2 text-xs uppercase"
+                >
+                  Back to Participants
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -1338,67 +1702,101 @@ function WaitingLobbyContent() {
                     key={f.id}
                     className={`game-card p-5 border-2 transition-all flex flex-col justify-between relative overflow-hidden ${
                       isSelected
-                        ? 'border-[#B8F34A] bg-[#071B35] shadow-[0_0_25px_rgba(184,243,74,0.3)]'
+                        ? 'bg-[#071B35] shadow-[0_0_25px_rgba(184,243,74,0.28)]'
                         : isClaimedByOther
-                        ? 'border-white/10 opacity-50 bg-[#071B35]/50'
-                        : 'border-white/15 hover:border-white/35 bg-[#071B35]'
+                        ? 'border-white/10 opacity-65 bg-[#071B35]/60'
+                        : 'border-white/15 hover:border-white/40 bg-[#071B35]'
                     }`}
+                    style={
+                      isSelected
+                        ? {
+                            borderColor: f.primaryColor,
+                            boxShadow: `0 0 24px ${f.primaryColor}45`,
+                          }
+                        : undefined
+                    }
                   >
                     <div
-                      className="absolute top-0 left-0 right-0 h-1.5"
+                      className="absolute top-0 left-0 right-0 h-2"
                       style={{
                         background: `linear-gradient(90deg, ${f.primaryColor}, ${f.secondaryColor})`,
                       }}
                     />
 
                     <div>
-                      <div className="flex items-start justify-between gap-3 mb-3 mt-1">
-                        <div className="flex items-center gap-3">
+                      <div className="flex items-start justify-between gap-3 mb-3 mt-1.5">
+                        <div className="flex items-center gap-3 min-w-0">
                           <FranchiseBadge
                             shortName={f.shortName}
                             primaryColor={f.primaryColor}
                             secondaryColor={f.secondaryColor}
+                            textColor={f.textColor}
                             size="md"
                             isActive={isSelected}
                           />
-                          <div>
-                            <h3 className="font-game font-black text-sm sm:text-base text-white uppercase">
+                          <div className="min-w-0">
+                            <h3 className="font-game font-black text-sm sm:text-base text-white uppercase leading-tight">
                               {f.name}
                             </h3>
-                            <span className="text-[10px] font-game text-white/50 block">
-                              {f.city} • {f.homeGround}
+                            <span className="text-[10px] font-game text-white/60 block mt-0.5">
+                              {f.shortName} • {f.city}
                             </span>
                           </div>
                         </div>
 
-                        {isSelected && (
-                          <span className="px-2 py-0.5 rounded-full bg-[#B8F34A] text-[#071B35] text-[10px] font-game font-black">
-                            YOUR CLUB
+                        {isSelected ? (
+                          <span className="px-2 py-0.5 rounded-full bg-[#B8F34A] text-[#071B35] text-[10px] font-game font-black shrink-0">
+                            SELECTED
                           </span>
-                        )}
-                        {isClaimedByOther && (
-                          <span className="px-2 py-0.5 rounded-full bg-[#FF5D68]/20 border border-[#FF5D68]/40 text-[#FF5D68] text-[9px] font-game font-bold flex items-center gap-1">
+                        ) : isClaimedByOther ? (
+                          <span className="px-2 py-0.5 rounded-full bg-[#FF5D68]/20 border border-[#FF5D68]/40 text-[#FF5D68] text-[9px] font-game font-bold flex items-center gap-1 shrink-0">
                             <Lock className="w-2.5 h-2.5" />
-                            <span>TAKEN</span>
+                            <span>SELECTED</span>
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-full bg-[#B8F34A]/15 border border-[#B8F34A]/40 text-[#B8F34A] text-[9px] font-game font-bold shrink-0">
+                            AVAILABLE
                           </span>
                         )}
                       </div>
 
-                      <p className="text-xs text-white/60 italic mb-4 font-medium">
-                        &quot;{f.motto}&quot;
-                      </p>
+                      {/* Primary & Secondary Colour Swatches */}
+                      <div className="flex items-center gap-2 mb-3 text-[10px] font-game text-white/65">
+                        <span className="inline-flex items-center gap-1 bg-[#101C32] px-2 py-0.5 rounded border border-white/10">
+                          <span
+                            className="w-2.5 h-2.5 rounded-full border border-white/30"
+                            style={{ backgroundColor: f.primaryColor }}
+                          />
+                          Primary
+                        </span>
+                        <span className="inline-flex items-center gap-1 bg-[#101C32] px-2 py-0.5 rounded border border-white/10">
+                          <span
+                            className="w-2.5 h-2.5 rounded-full border border-white/30"
+                            style={{ backgroundColor: f.secondaryColor }}
+                          />
+                          Secondary
+                        </span>
+                      </div>
 
                       <div className="bg-[#101C32] p-2.5 rounded-xl border border-white/10 text-xs font-game space-y-1 mb-4">
                         <div className="flex justify-between">
-                          <span className="text-white/50">Allocated Purse:</span>
+                          <span className="text-white/50">Starting Purse:</span>
                           <span className="font-numbers font-black text-[#B8F34A]">
                             ₹{room.purse} Cr
                           </span>
                         </div>
                         <div className="flex justify-between">
-                          <span className="text-white/50">Squad Slots:</span>
-                          <span className="font-numbers text-white">
-                            {room.minSquad}–{room.maxSquad} Players
+                          <span className="text-white/50">Status:</span>
+                          <span
+                            className={`font-bold ${
+                              claimedParticipant
+                                ? 'text-[#FFC94A]'
+                                : 'text-[#35C5E8]'
+                            }`}
+                          >
+                            {claimedParticipant
+                              ? `Selected by ${claimedParticipant.displayName}`
+                              : 'Available'}
                           </span>
                         </div>
                       </div>
@@ -1413,27 +1811,27 @@ function WaitingLobbyContent() {
                         isSelected
                           ? 'arcade-btn-green'
                           : isClaimedByOther
-                          ? 'bg-white/5 text-white/30 border-white/10 cursor-not-allowed shadow-none'
+                          ? 'bg-white/5 text-white/40 border-white/10 cursor-not-allowed shadow-none'
                           : 'arcade-btn-dark border-white/25 hover:border-[#35C5E8]'
                       }`}
                     >
                       {isPending ? (
                         <>
                           <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          <span>CLAIMING...</span>
+                          <span>SELECTING...</span>
                         </>
                       ) : isSelected ? (
                         <>
                           <Check className="w-3.5 h-3.5 stroke-[3]" />
-                          <span>CURRENTLY SELECTED</span>
+                          <span>SELECTED ({f.shortName})</span>
                         </>
                       ) : isClaimedByOther ? (
                         <>
                           <Lock className="w-3.5 h-3.5" />
-                          <span>CLAIMED BY {claimedParticipant?.displayName}</span>
+                          <span>SELECTED BY {claimedParticipant?.displayName}</span>
                         </>
                       ) : (
-                        <span>CLAIM THIS FRANCHISE</span>
+                        <span>SELECT {f.shortName}</span>
                       )}
                     </button>
                   </div>
@@ -1443,7 +1841,21 @@ function WaitingLobbyContent() {
           </div>
         )}
 
-        {/* VIEW 3: AUCTION SETS OVERVIEW & PREVIEW */}
+        {/* VIEW 3: PRE-AUCTION RULES & ACKNOWLEDGEMENT */}
+        {activeTab === 'rules' && (
+          <PreAuctionRulesScreen
+            room={room}
+            currentParticipant={currentParticipant}
+            isAcknowledging={isAcknowledgingRules}
+            isTogglingReady={isTogglingReady}
+            onAcknowledgeChange={handleAcknowledgeRules}
+            onToggleReady={handleToggleReady}
+            onGoToFranchises={() => setActiveTab('franchises')}
+            onBackToLobby={() => setActiveTab('lobby')}
+          />
+        )}
+
+        {/* VIEW 4: AUCTION SETS OVERVIEW & PREVIEW */}
         {activeTab === 'sets' && (
           <SetOverviewBrowser
             sets={setsOverview}

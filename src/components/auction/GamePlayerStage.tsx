@@ -278,9 +278,17 @@ export function GamePlayerStage({
           <div
             className={`flex-1 rounded-2xl p-3 border-2 flex flex-col justify-center items-center text-center transition-colors ${
               currentBid !== null
-                ? 'bg-gradient-to-b from-[#133827] to-[#071B35] border-[#B8F34A] shadow-[0_0_20px_rgba(184,243,74,0.25)]'
+                ? 'bg-gradient-to-b from-[#0E2647] to-[#071B35]'
                 : 'bg-[#071B35]/90 border-white/15'
             }`}
+            style={
+              currentBid !== null && leadingFranchise
+                ? {
+                    borderColor: leadingFranchise.primaryColor,
+                    boxShadow: `0 0 22px ${leadingFranchise.primaryColor}45`,
+                  }
+                : undefined
+            }
           >
             <span className="font-game font-black text-[10px] uppercase tracking-wider text-[#B8F34A] mb-0.5">
               {currentBid !== null ? 'CURRENT BID' : 'AWAITING OPENING BID'}
@@ -301,11 +309,19 @@ export function GamePlayerStage({
                   shortName={leadingFranchise.shortName}
                   primaryColor={leadingFranchise.primaryColor}
                   secondaryColor={leadingFranchise.secondaryColor}
+                  textColor={leadingFranchise.textColor}
                   size="xs"
                 />
-                <span className="font-game font-black text-[11px] text-white truncate max-w-[125px]">
-                  {leadingFranchise.name}
-                </span>
+                <div className="text-left min-w-0">
+                  <span className="font-game font-black text-[11px] text-white truncate max-w-[125px] block leading-tight">
+                    {leadingFranchise.shortName} • {leadingFranchise.name}
+                  </span>
+                  {leadingFranchise.managerName && (
+                    <span className="font-game text-[9px] text-white/65 truncate max-w-[125px] block leading-tight">
+                      {leadingFranchise.managerName}
+                    </span>
+                  )}
+                </div>
               </div>
             )}
           </div>

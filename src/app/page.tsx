@@ -109,25 +109,25 @@ export default function HomePage() {
         {/* Floating Cartoon Franchise Shields on Left & Right for Depth */}
         <div className="hidden lg:flex flex-col gap-3 absolute left-0 top-1/2 -translate-y-1/2 opacity-75 animate-float-bob">
           <div className="game-card p-2 border-white/20 shadow-lg">
-            <FranchiseBadge shortName="BLR" primaryColor="#DC2626" secondaryColor="#071B35" size="md" />
+            <FranchiseBadge shortName="RCB" primaryColor="#EC2028" secondaryColor="#2B2A29" size="md" />
           </div>
           <div className="game-card p-2 border-white/20 shadow-lg translate-x-4">
-            <FranchiseBadge shortName="MUM" primaryColor="#2563EB" secondaryColor="#071B35" size="md" />
+            <FranchiseBadge shortName="MI" primaryColor="#004B8D" secondaryColor="#FFD141" size="md" />
           </div>
           <div className="game-card p-2 border-white/20 shadow-lg">
-            <FranchiseBadge shortName="CHE" primaryColor="#EAB308" secondaryColor="#071B35" size="md" />
+            <FranchiseBadge shortName="CSK" primaryColor="#F9CD05" secondaryColor="#1D418C" textColor="#0F172A" size="md" />
           </div>
         </div>
 
         <div className="hidden lg:flex flex-col gap-3 absolute right-0 top-1/2 -translate-y-1/2 opacity-75 animate-float-bob" style={{ animationDelay: '1.2s' }}>
           <div className="game-card p-2 border-white/20 shadow-lg">
-            <FranchiseBadge shortName="KOL" primaryColor="#7C3AED" secondaryColor="#071B35" size="md" />
+            <FranchiseBadge shortName="KKR" primaryColor="#3A225D" secondaryColor="#F7D54E" size="md" />
           </div>
           <div className="game-card p-2 border-white/20 shadow-lg -translate-x-4">
-            <FranchiseBadge shortName="DEL" primaryColor="#0284C7" secondaryColor="#071B35" size="md" />
+            <FranchiseBadge shortName="DC" primaryColor="#2561AE" secondaryColor="#D71921" size="md" />
           </div>
           <div className="game-card p-2 border-white/20 shadow-lg">
-            <FranchiseBadge shortName="HYD" primaryColor="#EA580C" secondaryColor="#071B35" size="md" />
+            <FranchiseBadge shortName="SRH" primaryColor="#EE7429" secondaryColor="#221F21" size="md" />
           </div>
         </div>
 
@@ -192,7 +192,7 @@ export default function HomePage() {
             <span className="text-[10px] text-white/60 uppercase font-game">Official Slots</span>
           </div>
           <div className="bg-[#071B35]/80 border border-white/15 rounded-xl p-2 sm:p-2.5 text-center">
-            <span className="font-numbers font-black text-xs sm:text-sm text-[#FFC94A] block">₹120 CR</span>
+            <span className="font-numbers font-black text-xs sm:text-sm text-[#FFC94A] block">₹100 CR</span>
             <span className="text-[10px] text-white/60 uppercase font-game">Virtual Purse</span>
           </div>
           <div className="bg-[#071B35]/80 border border-white/15 rounded-xl p-2 sm:p-2.5 text-center">

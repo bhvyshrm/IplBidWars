@@ -43,6 +43,7 @@ interface SetCompletionOverlayProps {
   onPreviewNextSet: (setCode: string) => void;
   onViewAllSets: () => void;
   onViewMySquad: () => void;
+  onViewTeamComparison?: () => void;
 }
 
 const CONFETTI_PIECES = Array.from({ length: 22 }, (_, i) => ({
@@ -124,6 +125,7 @@ export function SetCompletionOverlay({
   onPreviewNextSet,
   onViewAllSets,
   onViewMySquad,
+  onViewTeamComparison,
 }: SetCompletionOverlayProps) {
   const { playSound } = useAudio();
   const reducedMotion = usePrefersReducedMotion();
@@ -461,6 +463,20 @@ export function SetCompletionOverlay({
                   >
                     <Shield className="w-4 h-4 text-[#071B35]" />
                     <span>VIEW MY SQUAD</span>
+                  </button>
+                )}
+
+                {onViewTeamComparison && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      playSound('button-click');
+                      onViewTeamComparison();
+                    }}
+                    className="arcade-btn arcade-btn-orange px-5 py-2.5 text-xs sm:text-sm flex items-center gap-1.5"
+                  >
+                    <Trophy className="w-4 h-4 text-[#071B35]" />
+                    <span>TEAM COMPARISON</span>
                   </button>
                 )}
 

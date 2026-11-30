@@ -13,6 +13,7 @@ import { buildSetOverviewsFromPlayers, getSetNavigation, sortSetPlayers, toSetOv
 import { getSetDetailByCode, getSetOverviewCatalog } from '@/lib/services/set-service';
 import { mapSessionPlayerToUiPlayer } from '@/lib/auction-mappers';
 import {
+  acknowledgeRules,
   createRoom,
   joinRoom,
   selectFranchise,
@@ -129,6 +130,8 @@ describe('Set Overview, Preview Navigation & Synchronized Progress Integration',
       displayName: 'GuestScout',
     });
     await selectFranchise(host.room.id, guest.participantId, 'mum-strikers');
+    await acknowledgeRules(host.room.id, host.participantId, true);
+    await acknowledgeRules(host.room.id, guest.participantId, true);
     await toggleReady(host.room.id, host.participantId, true);
     await toggleReady(host.room.id, guest.participantId, true);
     return { host, guest };
@@ -407,6 +410,8 @@ describe('Set Overview, Preview Navigation & Synchronized Progress Integration',
     });
     const g2 = await joinRoom({ code: room2.room.code, displayName: 'GuestTwo' });
     await selectFranchise(room2.room.id, g2.participantId, 'kol-knights');
+    await acknowledgeRules(room2.room.id, room2.participantId, true);
+    await acknowledgeRules(room2.room.id, g2.participantId, true);
     await toggleReady(room2.room.id, room2.participantId, true);
     await toggleReady(room2.room.id, g2.participantId, true);
     await startAuction(room2.room.id, room2.participantId, { initialSetCode: 'C' });

@@ -1,6 +1,7 @@
 import { AUCTION_PLAYER_CATALOG } from '@/lib/player-catalog';
 import {
   calculateNextValidBid,
+  croresToInr,
   croresToLakhs,
   getNextBidIncrement,
   isMainSetCode,
@@ -95,9 +96,14 @@ export function createInitialFranchisesFromRoom(
       primaryColor: meta.primaryColor,
       secondaryColor: meta.secondaryColor,
       textColor: meta.textColor,
+      secondaryTextColor: meta.secondaryTextColor,
       accentColor: meta.accentColor,
+      initialPurse: room.purse,
+      initialPurseInr: room.purseInr || croresToInr(room.purse),
       purse: room.purse,
+      purseInr: room.purseInr || croresToInr(room.purse),
       spent: 0,
+      spentInr: 0,
       totalSlots: room.maxSquad,
       minSquad: room.minSquad,
       maxOverseas: 8,
@@ -268,9 +274,14 @@ export class AuctionEngineManager {
         primaryColor: meta.primaryColor,
         secondaryColor: meta.secondaryColor,
         textColor: meta.textColor,
+        secondaryTextColor: meta.secondaryTextColor,
         accentColor: meta.accentColor,
+        initialPurse: room.purse,
+        initialPurseInr: room.purseInr || croresToInr(room.purse),
         purse: room.purse,
+        purseInr: room.purseInr || croresToInr(room.purse),
         spent: 0,
+        spentInr: 0,
         totalSlots: room.maxSquad,
         minSquad: room.minSquad,
         maxOverseas: 8,
@@ -466,6 +477,11 @@ export class AuctionEngineManager {
           resetTimer: true,
           preserveActivity: true,
         });
+        const latestBidRecord = dbRes.session.recentBids[0];
+        const bidderName =
+          latestBidRecord?.bidderUsername ??
+          franchise.managerName ??
+          franchise.shortName;
         this.pushActivity(entry.state, {
           id: `evt-bid-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           timestamp: formatTimeNow(),
@@ -473,13 +489,14 @@ export class AuctionEngineManager {
           playerId: player.id,
           playerName: player.name,
           franchiseId: franchise.id,
-          actorName: franchise.managerName ?? franchise.shortName,
+          actorName: bidderName,
           previousAmount: prevBid,
           amount: requiredBid,
+          sequenceInLot: latestBidRecord?.sequenceInLot,
           message:
             prevBid === null
-              ? `${franchise.shortName} opened bidding at ${formatCrShort(requiredBid)}`
-              : `${franchise.shortName} bid ${formatCrShort(requiredBid)} (from ${formatCrShort(prevBid)})`,
+              ? `${bidderName} (${franchise.shortName}) opened bidding at ${formatCrShort(requiredBid)}`
+              : `${bidderName} (${franchise.shortName}) bid ${formatCrShort(requiredBid)} (from ${formatCrShort(prevBid)})`,
         });
         return { ok: true, auction: this.cloneState(entry.state) };
       }

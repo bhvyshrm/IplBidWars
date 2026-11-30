@@ -201,6 +201,7 @@ export function useRoomSocket({
     });
     socket.on('franchise:updated', handlePayload);
     socket.on('ready:updated', handlePayload);
+    socket.on('rules:acknowledged', handlePayload);
 
     socket.on('auction:state', (payload) => {
       if (payload?.auction) {
@@ -308,6 +309,16 @@ export function useRoomSocket({
       emitWithAck(
         (s, cb, ready?: boolean) => s.emit('room:toggle_ready', { isReady: ready }, cb),
         isReady
+      ),
+    [emitWithAck]
+  );
+
+  const emitAcknowledgeRules = useCallback(
+    (acknowledged: boolean) =>
+      emitWithAck(
+        (s, cb, ackVal: boolean) =>
+          s.emit('room:acknowledge_rules', { acknowledged: ackVal }, cb),
+        acknowledged
       ),
     [emitWithAck]
   );
@@ -437,6 +448,7 @@ export function useRoomSocket({
     connectionStatus,
     emitSelectFranchise,
     emitToggleReady,
+    emitAcknowledgeRules,
     emitUpdateSettings,
     emitRemoveParticipant,
     emitStartAuction,

@@ -21,7 +21,7 @@ export function saveAuctionLaunchContext(
         code: room.code,
         roomName: room.name,
         playerName: participant?.displayName || '',
-        selectedFranchiseId: participant?.selectedFranchise || 'blr-titans',
+        selectedFranchiseId: participant?.selectedFranchise || null,
         purse: room.purse,
         timer: room.timerSeconds,
         minSquad: room.minSquad,

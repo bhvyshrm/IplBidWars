@@ -174,19 +174,19 @@ export function GameRulesModal({ isOpen, onClose }: GameRulesModalProps) {
     {
       badge: 'PURSE',
       title: 'VIRTUAL PURSE ALLOCATION',
-      desc: 'Each franchise starts with ₹120.0 Crore virtual purse. You cannot place bids that exceed your remaining funds.',
+      desc: 'Each franchise starts with ₹100.0 Crore virtual purse. You cannot place bids that exceed your remaining funds.',
       color: '#FFC94A',
     },
     {
       badge: 'TIERS',
       title: 'PLAYER BASE PRICES',
-      desc: 'Players start at base prices: ₹2.00 Cr (Marquee / Star), ₹1.50 Cr, or ₹1.00 Cr. Bidding begins at base price.',
+      desc: 'Players start at official base prices: ₹50 Lakh, ₹1 Crore, or ₹2 Crore. Bidding begins at the player’s base price.',
       color: '#35C5E8',
     },
     {
       badge: 'INCREMENTS',
-      title: 'DYNAMIC BID INCREMENTS',
-      desc: 'Bids increase by +₹25 Lakh up to ₹5 Cr, +₹50 Lakh up to ₹10 Cr, and +₹1.00 Cr above ₹10 Cr.',
+      title: 'OFFICIAL BID INCREMENTS',
+      desc: 'Bids increase by +₹10 Lakh below ₹1 Crore (e.g. ₹90 L → ₹1 Cr), and +₹25 Lakh at or above ₹1 Crore (e.g. ₹1 Cr → ₹1.25 Cr).',
       color: '#B8F34A',
     },
     {
@@ -297,7 +297,7 @@ export function SetupRoomModal({ isOpen, onClose }: SetupRoomModalProps) {
   const [mode, setMode] = useState<'create' | 'join'>('create');
   const [playerName, setPlayerName] = useState('AuctioneerPro');
   const [roomCode, setRoomCode] = useState('BID2026');
-  const [selectedFranchiseId, setSelectedFranchiseId] = useState('blr-titans');
+  const [selectedFranchiseId, setSelectedFranchiseId] = useState('rcb');
 
   if (!isOpen) return null;
 

@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import type { PublicRoomSnapshot } from '@/lib/services/room-service';
 import type { UpdateRoomSettingsInput } from '@/lib/validation/rooms';
+import { INITIAL_PURSE_CRORES } from '@/lib/auction-rules';
 import { useAudio } from '@/context/AudioContext';
 
 interface RoomSettingsModalProps {
@@ -35,7 +36,7 @@ export function RoomSettingsModal({
   const { playSound } = useAudio();
   const [name, setName] = useState(room.name);
   const [maxParticipants, setMaxParticipants] = useState(room.maxParticipants);
-  const [purse, setPurse] = useState(room.purse);
+  const purse = INITIAL_PURSE_CRORES;
   const [minSquad, setMinSquad] = useState(room.minSquad);
   const [maxSquad, setMaxSquad] = useState(room.maxSquad);
   const [timerSeconds, setTimerSeconds] = useState(room.timerSeconds);
@@ -45,7 +46,6 @@ export function RoomSettingsModal({
     if (isOpen) {
       setName(room.name);
       setMaxParticipants(room.maxParticipants);
-      setPurse(room.purse);
       setMinSquad(room.minSquad);
       setMaxSquad(room.maxSquad);
       setTimerSeconds(room.timerSeconds);
@@ -125,7 +125,7 @@ export function RoomSettingsModal({
           UPDATE ROOM SETTINGS
         </h3>
         <p className="text-xs text-white/60 mb-5">
-          Changes apply live for all managers. Updating rules resets non-host ready flags for review.
+          Changes apply live for all managers. Updating rules resets readiness and requires everyone to re-acknowledge the auction rules.
         </p>
 
         {localError && (
@@ -152,25 +152,19 @@ export function RoomSettingsModal({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-            <div className="bg-[#071B35]/80 border border-white/15 rounded-2xl p-3.5">
-              <div className="flex items-center justify-between mb-2">
+            <div className="bg-[#071B35]/80 border border-[#B8F34A]/30 rounded-2xl p-3.5 flex flex-col justify-between">
+              <div className="flex items-center justify-between mb-1">
                 <span className="font-game text-xs font-black uppercase text-white/80 flex items-center gap-1.5">
                   <Coins className="w-4 h-4 text-[#FFC94A]" />
-                  <span>PURSE</span>
+                  <span>STARTING PURSE</span>
                 </span>
                 <span className="font-numbers font-black text-sm text-[#B8F34A]">
                   ₹{purse} Cr
                 </span>
               </div>
-              <input
-                type="range"
-                min="60"
-                max="200"
-                step="10"
-                value={purse}
-                onChange={(e) => setPurse(Number(e.target.value))}
-                className="w-full accent-[#B8F34A] bg-white/10 h-2 rounded-lg cursor-pointer"
-              />
+              <p className="text-[10px] font-game text-white/60">
+                Fixed at ₹100 Crore per franchise per official auction rules.
+              </p>
             </div>
 
             <div className="bg-[#071B35]/80 border border-white/15 rounded-2xl p-3.5">

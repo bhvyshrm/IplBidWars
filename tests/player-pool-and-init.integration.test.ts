@@ -24,6 +24,7 @@ import {
 } from '@/lib/services/player-service';
 import { getAuctionSessionByRoomCode } from '@/lib/services/auction-service';
 import {
+  acknowledgeRules,
   createRoom,
   joinRoom,
   selectFranchise,
@@ -71,6 +72,8 @@ describe('Player Database, Seed Pool, Admin Auth & Auction Initialization', () =
       displayName: 'RivalManager',
     });
     await selectFranchise(host.room.id, guest.participantId, 'mum-strikers');
+    await acknowledgeRules(host.room.id, host.participantId, true);
+    await acknowledgeRules(host.room.id, guest.participantId, true);
     await toggleReady(host.room.id, host.participantId, true);
     await toggleReady(host.room.id, guest.participantId, true);
 

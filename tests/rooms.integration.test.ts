@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { NextRequest } from 'next/server';
 import { setupTestDatabase } from './helpers/test-db';
 import {
+  acknowledgeRules,
   createRoom,
   joinRoom,
   getRoomByCode,
@@ -59,7 +60,7 @@ describe('Rooms DB & API Validation Integration', () => {
     expect(body.room.status).toBe('waiting');
     expect(body.room.participants).toHaveLength(1);
     expect(body.room.participants[0].isHost).toBe(true);
-    expect(body.room.participants[0].selectedFranchise).toBe('blr-titans');
+    expect(body.room.participants[0].selectedFranchise).toBe('rcb');
     // Never leak sessionTokenHash
     expect(body.room.participants[0].sessionTokenHash).toBeUndefined();
 
@@ -149,10 +150,11 @@ describe('Rooms DB & API Validation Integration', () => {
     );
   });
 
-  it('7, 8, 9. Enforces host-only start, min 2 participants, franchise selection, and all ready', async () => {
+  it('7, 8, 9. Enforces host-only start, min 2 participants, franchise selection, rules acknowledgement, and all ready', async () => {
     const created = await createRoom(validHostInput);
 
     // 8. Cannot start with only 1 participant
+    await acknowledgeRules(created.room.id, created.participantId, true);
     await toggleReady(created.room.id, created.participantId, true);
     await expect(
       startAuction(created.room.id, created.participantId)
@@ -173,10 +175,17 @@ describe('Rooms DB & API Validation Integration', () => {
       toggleReady(created.room.id, player2.participantId, true)
     ).rejects.toMatchObject({ code: 'FRANCHISE_REQUIRED' });
 
-    // Player 2 picks franchise -> still not ready
+    // Player 2 picks franchise -> cannot mark ready or start without acknowledging rules
     await selectFranchise(created.room.id, player2.participantId, 'che-royals');
+    await expect(
+      toggleReady(created.room.id, player2.participantId, true)
+    ).rejects.toMatchObject({ code: 'RULES_NOT_ACKNOWLEDGED' });
+    await expect(
+      startAuction(created.room.id, created.participantId)
+    ).rejects.toMatchObject({ code: 'RULES_NOT_ACKNOWLEDGED' });
 
-    // 9b. Cannot start while player2 is not ready
+    // Player 2 acknowledges rules -> still not ready
+    await acknowledgeRules(created.room.id, player2.participantId, true);
     await expect(
       startAuction(created.room.id, created.participantId)
     ).rejects.toMatchObject({ code: 'PARTICIPANTS_NOT_READY' });
@@ -251,6 +260,7 @@ describe('Rooms DB & API Validation Integration', () => {
       displayName: 'ManagerTwo',
     });
     await selectFranchise(created.room.id, p2.participantId, 'kol-knights');
+    await acknowledgeRules(created.room.id, p2.participantId, true);
     await toggleReady(created.room.id, p2.participantId, true);
 
     // Non-host cannot update settings

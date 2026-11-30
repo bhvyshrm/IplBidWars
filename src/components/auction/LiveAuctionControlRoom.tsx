@@ -17,6 +17,7 @@ import {
   WifiOff,
   X,
   Layers,
+  BarChart3,
 } from 'lucide-react';
 import { StadiumIllustration } from '@/components/game/StadiumIllustration';
 import { GameFranchiseBar } from '@/components/auction/GameFranchiseBar';
@@ -29,13 +30,15 @@ import { GameUnsoldOverlay } from '@/components/auction/GameUnsoldOverlay';
 import { SetCompletionOverlay } from '@/components/auction/SetCompletionOverlay';
 import { PlayerProfileModal } from '@/components/auction/PlayerProfileModal';
 import { MyFranchiseDrawer } from '@/components/auction/MyFranchiseDrawer';
+import { MyFranchisePanel } from '@/components/auction/MyFranchisePanel';
+import { FinalAuctionSummaryModal } from '@/components/auction/FinalAuctionSummaryModal';
 import { ParticipantsDrawer } from '@/components/auction/ParticipantsDrawer';
 import { AuctionHowToPlayModal } from '@/components/auction/AuctionHowToPlayModal';
 import { SetOverviewBrowser } from '@/components/sets/SetOverviewBrowser';
 import { FranchiseBadge } from '@/components/game/FranchiseBadge';
 import { AudioControlPill } from '@/components/audio/AudioControlPill';
 import { useAudio } from '@/context/AudioContext';
-import { FRANCHISE_CATALOG } from '@/lib/franchises';
+import { FRANCHISE_CATALOG, normalizeFranchiseId } from '@/lib/franchises';
 import { AUCTION_PLAYER_CATALOG } from '@/lib/player-catalog';
 import {
   calculateNextValidBid,
@@ -44,6 +47,8 @@ import {
   fisherYatesShuffle,
   getNextBidIncrement,
   getSetMeta,
+  INITIAL_PURSE_CRORES,
+  INITIAL_PURSE_INR,
   isMainSetCode,
   lakhsToCrores,
   MAIN_SET_CODES,
@@ -139,8 +144,12 @@ function buildInitialDemoAuction(
   const firstPlayer = catalog[0] ?? AUCTION_PLAYER_CATALOG[0];
   const franchises: AuctionFranchiseState[] = FRANCHISE_CATALOG.map((meta) => ({
     ...meta,
-    purse: 120,
+    initialPurse: INITIAL_PURSE_CRORES,
+    initialPurseInr: INITIAL_PURSE_INR,
+    purse: INITIAL_PURSE_CRORES,
+    purseInr: INITIAL_PURSE_INR,
     spent: 0,
+    spentInr: 0,
     totalSlots: 25,
     minSquad: 15,
     maxOverseas: 8,
@@ -224,10 +233,10 @@ export function LiveAuctionControlRoom({
   const [roomLoadError, setRoomLoadError] = useState<string | null>(null);
 
   // Authoritative / Demo Auction State
-  const [demoUserFranchiseId, setDemoUserFranchiseId] = useState<string>('blr-titans');
+  const [demoUserFranchiseId, setDemoUserFranchiseId] = useState<string>('rcb');
   const [initialDemoBundle] = useState(() =>
     isDemo
-      ? buildInitialDemoAuction(normalizedCode, 'blr-titans', initialSetCode)
+      ? buildInitialDemoAuction(normalizedCode, 'rcb', initialSetCode)
       : null
   );
   const [sessionPlayers, setSessionPlayers] = useState<Player[]>(() =>
@@ -245,6 +254,7 @@ export function LiveAuctionControlRoom({
   const [showMobileActivity, setShowMobileActivity] = useState<boolean>(false);
   const [showGuideModal, setShowGuideModal] = useState<boolean>(false);
   const [showSetsModal, setShowSetsModal] = useState<boolean>(false);
+  const [showComparisonModal, setShowComparisonModal] = useState<boolean>(false);
   const [setsModalInitialCode, setSetsModalInitialCode] = useState<string | null>(null);
   const [isEnteringSet, setIsEnteringSet] = useState<boolean>(false);
   const [overlayDismissedLotId, setOverlayDismissedLotId] = useState<string | null>(null);
@@ -275,7 +285,9 @@ export function LiveAuctionControlRoom({
       if (saved) {
         const parsed = JSON.parse(saved);
         if (parsed.selectedFranchiseId) {
-          setDemoUserFranchiseId(parsed.selectedFranchiseId);
+          const normalizedFranchise =
+            normalizeFranchiseId(parsed.selectedFranchiseId) ?? 'rcb';
+          setDemoUserFranchiseId(normalizedFranchise);
           setAuction((prev) =>
             prev
               ? {
@@ -284,9 +296,11 @@ export function LiveAuctionControlRoom({
                   franchises: prev.franchises.map((f) => ({
                     ...f,
                     participantId:
-                      f.id === parsed.selectedFranchiseId ? 'demo-user' : null,
+                      f.id === normalizedFranchise ? 'demo-user' : null,
                     managerName:
-                      f.id === parsed.selectedFranchiseId ? 'You (Demo)' : null,
+                      f.id === normalizedFranchise
+                        ? parsed.playerName || 'You (Demo)'
+                        : null,
                   })),
                 }
               : prev
@@ -1503,17 +1517,19 @@ export function LiveAuctionControlRoom({
                   playSound('button-click');
                   setInspectedFranchiseId(userFranchise.id);
                 }}
-                className="flex items-center gap-2 px-2.5 py-1 rounded-xl bg-[#102847] border border-[#B8F34A]/50 hover:border-[#B8F34A] transition-colors cursor-pointer min-w-0"
+                className="flex items-center gap-2 px-2.5 py-1 rounded-xl bg-[#102847] border-2 hover:brightness-110 transition-all cursor-pointer min-w-0"
+                style={{ borderColor: userFranchise.primaryColor }}
               >
                 <FranchiseBadge
                   shortName={userFranchise.shortName}
                   primaryColor={userFranchise.primaryColor}
                   secondaryColor={userFranchise.secondaryColor}
+                  textColor={userFranchise.textColor}
                   size="xs"
                 />
                 <div className="text-left leading-none min-w-0">
-                  <span className="text-[9px] font-game font-bold text-white/60 uppercase block">
-                    MY TEAM
+                  <span className="text-[9px] font-game font-bold text-white/75 uppercase block truncate max-w-[110px]">
+                    {currentParticipant?.displayName || userFranchise.managerName || 'MY TEAM'} • {userFranchise.shortName}
                   </span>
                   <span className="font-numbers font-black text-xs text-[#B8F34A] truncate block">
                     {formatCrores(userFranchise.purse)} • {userFranchise.slotsFilled}/{userFranchise.totalSlots}
@@ -1544,6 +1560,21 @@ export function LiveAuctionControlRoom({
                   </span>
                 </button>
               )}
+
+            {/* Team Comparison & Final Squads Toggle */}
+            <button
+              type="button"
+              onClick={() => {
+                playSound('button-click');
+                setShowComparisonModal(true);
+              }}
+              data-testid="live-team-comparison-btn"
+              className="arcade-btn arcade-btn-dark px-2.5 py-1.5 text-xs flex items-center gap-1.5 border-[#B8F34A]/45 hover:border-[#B8F34A] text-[#B8F34A]"
+              title="Team Comparison & Squad Summary"
+            >
+              <BarChart3 className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">TEAMS</span>
+            </button>
 
             {/* Sets Overview & Preview Toggle */}
             <button
@@ -1693,16 +1724,30 @@ export function LiveAuctionControlRoom({
             />
           </div>
 
-          {/* Area D: Compact Live Activity Panel (Desktop) */}
-          <div className="hidden lg:block lg:col-span-4 xl:col-span-3">
-            <GameActivitySidebar
-              activity={auction.activity}
-              franchises={auction.franchises}
-              playersCatalog={catalogPlayers}
-              setOUnSoldLog={auction.setOUnSoldLog}
-              isDemo={isDemo}
-              onInspectPlayer={(p) => setProfilePlayer(p)}
-            />
+          {/* Area D: My Franchise Panel + Live Activity Panel (Desktop) */}
+          <div className="lg:col-span-4 xl:col-span-3 space-y-3">
+            {userFranchise && (
+              <MyFranchisePanel
+                franchise={userFranchise}
+                username={
+                  currentParticipant?.displayName ?? userFranchise.managerName
+                }
+                onInspectSquad={() => {
+                  playSound('button-click');
+                  setInspectedFranchiseId(userFranchise.id);
+                }}
+              />
+            )}
+            <div className="hidden lg:block">
+              <GameActivitySidebar
+                activity={auction.activity}
+                franchises={auction.franchises}
+                playersCatalog={catalogPlayers}
+                setOUnSoldLog={auction.setOUnSoldLog}
+                isDemo={isDemo}
+                onInspectPlayer={(p) => setProfilePlayer(p)}
+              />
+            </div>
           </div>
         </div>
 
@@ -1787,6 +1832,7 @@ export function LiveAuctionControlRoom({
               setInspectedFranchiseId(userFranchise.id);
             }
           }}
+          onViewTeamComparison={() => setShowComparisonModal(true)}
         />
       )}
 
@@ -1828,6 +1874,16 @@ export function LiveAuctionControlRoom({
       <AuctionHowToPlayModal
         isOpen={showGuideModal}
         onClose={() => setShowGuideModal(false)}
+      />
+
+      <FinalAuctionSummaryModal
+        isOpen={showComparisonModal}
+        onClose={() => setShowComparisonModal(false)}
+        roomCode={normalizedCode}
+        franchises={auction.franchises}
+        playersCatalog={catalogPlayers}
+        userFranchiseId={userFranchiseId}
+        isFinalCompleted={auction.status === 'COMPLETED'}
       />
 
       {/* Set Overview & Preview Modal (Synchronized with Live Auction State) */}

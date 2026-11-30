@@ -14,6 +14,7 @@ import {
   rooms,
 } from '@/db/schema';
 import {
+  acknowledgeRules,
   createRoom,
   joinRoom,
   selectFranchise,
@@ -136,6 +137,8 @@ describe('Player List Overview, Randomization Within Sets & Set Completion Accep
       displayName: 'GuestScout',
     });
     await selectFranchise(host.room.id, guest.participantId, 'mum-strikers');
+    await acknowledgeRules(host.room.id, host.participantId, true);
+    await acknowledgeRules(host.room.id, guest.participantId, true);
     await toggleReady(host.room.id, host.participantId, true);
     await toggleReady(host.room.id, guest.participantId, true);
     return { host, guest };
