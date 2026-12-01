@@ -27,6 +27,7 @@ import {
   croresToLakhs,
   findNextMainSetCode,
   fisherYatesShuffle,
+  getEffectiveRoomRulesVersion,
   getSetMeta,
   inrToCrores,
   isMainSetCode,
@@ -236,6 +237,7 @@ export interface PublicAuctionSessionSnapshot {
   totalPlayers: number;
   initialPurse: number;
   initialPurseInr: number;
+  rulesVersion: string;
   minSquadSize: number;
   maxSquadSize: number;
   auctionTimerDuration: number;
@@ -330,6 +332,7 @@ export async function initializeAuctionSessionInTx(
       totalPlayers: orderedPlayers.length,
       initialPurse: room.virtualPurse,
       initialPurseInr,
+      rulesVersion: getEffectiveRoomRulesVersion(room.rulesVersion),
       minSquadSize: room.minSquadSize,
       maxSquadSize: room.maxSquadSize,
       auctionTimerDuration: room.auctionTimerDuration,
@@ -636,6 +639,7 @@ async function buildSessionSnapshot(
     totalPlayers: session.totalPlayers,
     initialPurse: session.initialPurse,
     initialPurseInr: session.initialPurseInr || croresToInr(session.initialPurse),
+    rulesVersion: session.rulesVersion,
     minSquadSize: session.minSquadSize,
     maxSquadSize: session.maxSquadSize,
     auctionTimerDuration: session.auctionTimerDuration,

@@ -1,0 +1,1 @@
+ALTER TABLE "auction_sessions" ADD COLUMN "rules_version" varchar(64) DEFAULT 'ipl-rules-v1' NOT NULL;

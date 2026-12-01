@@ -13,6 +13,34 @@ export const INITIAL_PURSE_INR = INITIAL_PURSE_CRORES * INR_PER_CRORE; // 1,000,
 
 export const CURRENT_AUCTION_RULES_VERSION = 'ipl-rules-v1';
 
+/**
+ * Resolves the authoritative rules version for a room.
+ * If the application's base rules version has advanced beyond the stored room prefix,
+ * participants must acknowledge the updated rules version.
+ */
+export function getEffectiveRoomRulesVersion(roomRulesVersion: string): string {
+  if (roomRulesVersion.startsWith(CURRENT_AUCTION_RULES_VERSION)) {
+    return roomRulesVersion;
+  }
+  return CURRENT_AUCTION_RULES_VERSION;
+}
+
+/**
+ * Validates that a participant's stored acknowledgement matches the room's current
+ * active rules version AND the application's current rules version.
+ */
+export function isRulesVersionCurrent(
+  acknowledgedRulesVersion: string | null | undefined,
+  roomRulesVersion: string
+): boolean {
+  if (!acknowledgedRulesVersion) return false;
+  const effectiveRoomVersion = getEffectiveRoomRulesVersion(roomRulesVersion);
+  return (
+    acknowledgedRulesVersion === effectiveRoomVersion &&
+    acknowledgedRulesVersion.startsWith(CURRENT_AUCTION_RULES_VERSION)
+  );
+}
+
 export interface PreAuctionRuleItem {
   number: number;
   title: string;

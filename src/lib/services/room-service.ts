@@ -29,6 +29,8 @@ import {
 import {
   croresToInr,
   CURRENT_AUCTION_RULES_VERSION,
+  getEffectiveRoomRulesVersion,
+  isRulesVersionCurrent,
 } from '@/lib/auction-rules';
 import { normalizeFranchiseId } from '@/lib/franchises';
 
@@ -82,18 +84,27 @@ export interface PublicRoomSnapshot {
   participants: PublicParticipant[];
 }
 
-function serializeParticipant(row: ParticipantRow): PublicParticipant {
+function serializeParticipant(
+  row: ParticipantRow,
+  effectiveRulesVersion: string
+): PublicParticipant {
+  const ackCurrent =
+    row.rulesAcknowledged &&
+    isRulesVersionCurrent(row.acknowledgedRulesVersion, effectiveRulesVersion);
+
   return {
     id: row.id,
     roomId: row.roomId,
     displayName: row.displayName,
     selectedFranchise: row.selectedFranchise,
-    isReady: row.isReady,
-    rulesAcknowledged: row.rulesAcknowledged,
-    rulesAcknowledgedAt: row.rulesAcknowledgedAt
+    isReady: ackCurrent ? row.isReady : false,
+    rulesAcknowledged: ackCurrent,
+    rulesAcknowledgedAt: ackCurrent && row.rulesAcknowledgedAt
       ? row.rulesAcknowledgedAt.toISOString()
       : null,
-    acknowledgedRulesVersion: row.acknowledgedRulesVersion ?? null,
+    acknowledgedRulesVersion: ackCurrent
+      ? row.acknowledgedRulesVersion ?? null
+      : null,
     isHost: row.isHost,
     isOnline: row.isOnline,
     joinedAt: row.joinedAt.toISOString(),
@@ -105,6 +116,7 @@ function serializeRoom(
   room: RoomRow,
   participantRows: ParticipantRow[]
 ): PublicRoomSnapshot {
+  const effectiveRulesVersion = getEffectiveRoomRulesVersion(room.rulesVersion);
   return {
     id: room.id,
     code: room.code,
@@ -114,14 +126,16 @@ function serializeRoom(
     maxParticipants: room.maxParticipants,
     purse: room.virtualPurse,
     purseInr: room.virtualPurseInr,
-    rulesVersion: room.rulesVersion,
+    rulesVersion: effectiveRulesVersion,
     minSquad: room.minSquadSize,
     maxSquad: room.maxSquadSize,
     timerSeconds: room.auctionTimerDuration,
     bidIncrement: Number(room.bidIncrement),
     createdAt: room.createdAt.toISOString(),
     updatedAt: room.updatedAt.toISOString(),
-    participants: participantRows.map(serializeParticipant),
+    participants: participantRows.map((row) =>
+      serializeParticipant(row, effectiveRulesVersion)
+    ),
   };
 }
 
@@ -632,12 +646,14 @@ export async function acknowledgeRules(
       );
     }
 
+    const effectiveRulesVersion = getEffectiveRoomRulesVersion(room.rulesVersion);
+
     await tx
       .update(participants)
       .set({
         rulesAcknowledged: acknowledged,
         rulesAcknowledgedAt: acknowledged ? new Date() : null,
-        acknowledgedRulesVersion: acknowledged ? room.rulesVersion : null,
+        acknowledgedRulesVersion: acknowledged ? effectiveRulesVersion : null,
         isReady: acknowledged ? actor.isReady : false,
         lastSeenAt: new Date(),
       })
@@ -645,7 +661,10 @@ export async function acknowledgeRules(
 
     await tx
       .update(rooms)
-      .set({ updatedAt: new Date() })
+      .set({
+        rulesVersion: effectiveRulesVersion,
+        updatedAt: new Date(),
+      })
       .where(eq(rooms.id, room.id));
 
     return fetchRoomAndParticipants(tx, room.id);
@@ -698,7 +717,7 @@ export async function toggleReady(
     if (
       nextReady &&
       (!actor.rulesAcknowledged ||
-        actor.acknowledgedRulesVersion !== room.rulesVersion)
+        !isRulesVersionCurrent(actor.acknowledgedRulesVersion, room.rulesVersion))
     ) {
       throw new RoomServiceError(
         'RULES_NOT_ACKNOWLEDGED',
@@ -1004,6 +1023,17 @@ export async function startAuction(
       );
     }
 
+    const invalidUsername = roomParticipants.find(
+      (p) => p.displayName.trim().length < 2
+    );
+    if (invalidUsername) {
+      throw new RoomServiceError(
+        'INVALID_USERNAME',
+        'All participants must have a valid display username before starting.',
+        400
+      );
+    }
+
     const missingFranchise = roomParticipants.find((p) => !p.selectedFranchise);
     if (missingFranchise) {
       throw new RoomServiceError(
@@ -1027,7 +1057,7 @@ export async function startAuction(
     const notAcknowledged = roomParticipants.filter(
       (p) =>
         !p.rulesAcknowledged ||
-        p.acknowledgedRulesVersion !== room.rulesVersion
+        !isRulesVersionCurrent(p.acknowledgedRulesVersion, room.rulesVersion)
     );
     if (notAcknowledged.length > 0) {
       throw new RoomServiceError(

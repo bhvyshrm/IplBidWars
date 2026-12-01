@@ -239,6 +239,9 @@ export const auctionSessions = pgTable(
     initialPurseInr: bigint('initial_purse_inr', { mode: 'number' })
       .default(1000000000)
       .notNull(),
+    rulesVersion: varchar('rules_version', { length: 64 })
+      .default('ipl-rules-v1')
+      .notNull(),
     minSquadSize: integer('min_squad_size').notNull(),
     maxSquadSize: integer('max_squad_size').notNull(),
     auctionTimerDuration: integer('auction_timer_duration').notNull(),
