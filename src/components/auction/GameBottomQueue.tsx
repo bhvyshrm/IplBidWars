@@ -31,14 +31,24 @@ export function GameBottomQueue({
     [playerStates]
   );
 
-  // Windowed slice around current player so 300-player catalogs render smoothly at 60fps
+  // Scope live horizontal queue strictly to the active set so sets are never mixed
+  const activeSetQueue = useMemo(() => {
+    if (!currentSetCode) return playersCatalog;
+    const normalized = currentSetCode.trim().toUpperCase();
+    const filtered = playersCatalog.filter(
+      (p) => (p.setCode ?? '').toUpperCase() === normalized
+    );
+    return filtered.length > 0 ? filtered : playersCatalog;
+  }, [playersCatalog, currentSetCode]);
+
+  // Windowed slice around current player so catalogs render smoothly at 60fps
   const activeIdx = Math.max(
     0,
-    playersCatalog.findIndex((p) => p.id === activePlayerId)
+    activeSetQueue.findIndex((p) => p.id === activePlayerId)
   );
-  const windowStart = Math.max(0, activeIdx - 3);
-  const windowEnd = Math.min(playersCatalog.length, activeIdx + 18);
-  const visibleSlice = playersCatalog.slice(windowStart, windowEnd);
+  const windowStart = Math.max(0, activeIdx - 2);
+  const windowEnd = Math.min(activeSetQueue.length, activeIdx + 20);
+  const visibleSlice = activeSetQueue.slice(windowStart, windowEnd);
 
   const filteredPool = useMemo(() => {
     const q = poolSearch.trim().toLowerCase();

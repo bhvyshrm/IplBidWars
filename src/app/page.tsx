@@ -90,7 +90,18 @@ export default function HomePage() {
           </button>
 
           <Link
-            href="/auction/demo"
+            href="/sets"
+            onClick={() => {
+              playSound('button-click');
+            }}
+            onMouseEnter={handleHover}
+            className="arcade-btn arcade-btn-dark px-3 py-1.5 text-xs hidden sm:flex items-center gap-1.5"
+          >
+            <span>PLAYER SETS</span>
+          </Link>
+
+          <Link
+            href="/rooms"
             onClick={() => {
               unlockAudio();
               playSound('button-click');
@@ -99,7 +110,7 @@ export default function HomePage() {
             className="arcade-btn arcade-btn-orange px-3.5 py-1.5 text-xs flex items-center gap-1.5 font-black shadow-none"
           >
             <Gavel className="w-3.5 h-3.5" />
-            <span>LIVE ARENA</span>
+            <span>ROOMS &amp; LOBBY</span>
           </Link>
         </div>
       </header>

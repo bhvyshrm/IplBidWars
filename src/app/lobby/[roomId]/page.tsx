@@ -12,6 +12,7 @@ import { PreAuctionRulesScreen } from '@/components/lobby/PreAuctionRulesScreen'
 import { HostPreAuctionPanel } from '@/components/lobby/HostPreAuctionPanel';
 import { SetOverviewBrowser } from '@/components/sets/SetOverviewBrowser';
 import { FRANCHISE_CATALOG, getFranchiseById, type FranchiseMetadata } from '@/lib/franchises';
+import { isRulesVersionCurrent } from '@/lib/auction-rules';
 import { useAudio } from '@/context/AudioContext';
 import { fetchSetsOverviewApi } from '@/lib/api/sets-client';
 import type {
@@ -39,7 +40,6 @@ import {
   Users,
   Copy,
   Check,
-  Play,
   Shield,
   Crown,
   ChevronRight,
@@ -49,7 +49,6 @@ import {
   TrendingUp,
   Lock,
   RefreshCw,
-  AlertTriangle,
   AlertCircle,
   Sliders,
   UserX,
@@ -93,6 +92,15 @@ function WaitingLobbyContent() {
       ? 'sets'
       : 'lobby'
   );
+  const [hasViewedSets, setHasViewedSets] = useState<boolean>(
+    explicitTab === 'sets' || explicitTab === 'rules'
+  );
+
+  useEffect(() => {
+    if (activeTab === 'sets') {
+      setHasViewedSets(true);
+    }
+  }, [activeTab]);
 
   // Set Overview & Preview state (read-only DB catalog)
   const [setsOverview, setSetsOverview] = useState<SetOverviewSummary[]>([]);
@@ -147,14 +155,31 @@ function WaitingLobbyContent() {
         setEligiblePlayerCount(data.eligiblePlayerCount);
       }
 
-      if (data.room.status === 'starting' && data.currentParticipantId) {
+      const me = data.currentParticipantId
+        ? data.room.participants.find((p) => p.id === data.currentParticipantId)
+        : undefined;
+      const meCanEnterAuction = Boolean(
+        me &&
+          me.selectedFranchise &&
+          me.rulesAcknowledged &&
+          isRulesVersionCurrent(me.acknowledgedRulesVersion, data.room.rulesVersion)
+      );
+
+      if (data.room.status !== 'waiting' && me && meCanEnterAuction) {
         saveAuctionLaunchContext(data.room, data.currentParticipantId);
         router.replace(`/auction/${data.room.code}`);
-      } else if (!explicitTab && data.currentParticipantId) {
-        const me = data.room.participants.find(
-          (p) => p.id === data.currentParticipantId
-        );
-        if (me && !me.selectedFranchise) {
+      } else if (data.room.status !== 'waiting' && me && !meCanEnterAuction) {
+        if (!me.selectedFranchise) {
+          setActiveTab('franchises');
+          setActionError('You must select a franchise before entering the auction.');
+        } else {
+          setActiveTab('rules');
+          setActionError(
+            'You must read and acknowledge the current auction rules before entering the auction arena.'
+          );
+        }
+      } else if (!explicitTab && me) {
+        if (!me.selectedFranchise) {
           setActiveTab('franchises');
         }
       }
@@ -205,6 +230,23 @@ function WaitingLobbyContent() {
 
   const handleRoomStarting = useCallback(
     (redirectUrl: string, updatedRoom: PublicRoomSnapshot) => {
+      const me = updatedRoom.participants.find(
+        (p) => p.id === currentParticipantId
+      );
+      const canEnter = Boolean(
+        me &&
+          me.selectedFranchise &&
+          me.rulesAcknowledged &&
+          isRulesVersionCurrent(me.acknowledgedRulesVersion, updatedRoom.rulesVersion)
+      );
+      if (!canEnter) {
+        setActiveTab(me && !me.selectedFranchise ? 'franchises' : 'rules');
+        setActionError(
+          'Please acknowledge the current auction rules before entering the auction arena.'
+        );
+        setIsStartingAuction(false);
+        return;
+      }
       playSound('auction-start');
       saveAuctionLaunchContext(updatedRoom, currentParticipantId);
       router.push(redirectUrl);
@@ -448,17 +490,34 @@ function WaitingLobbyContent() {
   const isUserReady = currentParticipant.isReady;
   const hasAcknowledgedRules =
     currentParticipant.rulesAcknowledged &&
-    currentParticipant.acknowledgedRulesVersion === room.rulesVersion;
+    isRulesVersionCurrent(
+      currentParticipant.acknowledgedRulesVersion,
+      room.rulesVersion
+    );
   const userFranchise = getFranchiseById(currentParticipant.selectedFranchise);
   const hostParticipant = room.participants.find((p) => p.isHost);
 
   const readyCount = room.participants.filter((p) => p.isReady).length;
   const acknowledgedCount = room.participants.filter(
     (p) =>
-      p.rulesAcknowledged && p.acknowledgedRulesVersion === room.rulesVersion
+      p.rulesAcknowledged &&
+      isRulesVersionCurrent(p.acknowledgedRulesVersion, room.rulesVersion)
   ).length;
   const totalCount = room.participants.length;
-  const allHaveFranchise = room.participants.every((p) => !!p.selectedFranchise);
+  const missingFranchiseNames = room.participants
+    .filter((p) => !p.selectedFranchise)
+    .map((p) => p.displayName);
+  const pendingRulesNames = room.participants
+    .filter(
+      (p) =>
+        !p.rulesAcknowledged ||
+        !isRulesVersionCurrent(p.acknowledgedRulesVersion, room.rulesVersion)
+    )
+    .map((p) => p.displayName);
+  const pendingReadyNames = room.participants
+    .filter((p) => !p.isReady)
+    .map((p) => p.displayName);
+  const allHaveFranchise = missingFranchiseNames.length === 0;
   const uniqueFranchises =
     new Set(room.participants.map((p) => p.selectedFranchise).filter(Boolean))
       .size === totalCount;
@@ -483,11 +542,11 @@ function WaitingLobbyContent() {
   } else if (totalCount < 2) {
     startDisabledReason = 'Requires at least 2 participants in the lobby';
   } else if (!allHaveFranchise) {
-    startDisabledReason = 'Every participant must select a franchise first';
+    startDisabledReason = `Franchise selection pending: ${missingFranchiseNames.join(', ')}`;
   } else if (!allAcknowledged) {
-    startDisabledReason = `Waiting for rules acknowledgement (${acknowledgedCount}/${totalCount})`;
+    startDisabledReason = `Rules acknowledgement pending (${acknowledgedCount}/${totalCount}): ${pendingRulesNames.join(', ')}`;
   } else if (!allReady) {
-    startDisabledReason = `Waiting for all participants to be ready (${readyCount}/${totalCount})`;
+    startDisabledReason = `Waiting for ready confirmation (${readyCount}/${totalCount}): ${pendingReadyNames.join(', ')}`;
   }
 
   const claimedFranchiseMap = new Map<string, PublicParticipant>();
@@ -915,36 +974,37 @@ function WaitingLobbyContent() {
                 </button>
               </div>
 
-              {isHost && (
-                <div className="flex flex-col items-center">
-                  <button
-                    type="button"
-                    disabled={!canStartAuction || isStartingAuction}
-                    onClick={() => handleStartAuction()}
-                    onMouseEnter={handleHover}
-                    className={`arcade-btn py-3.5 px-6 text-sm sm:text-base flex items-center justify-center gap-2.5 tracking-wider shadow-lg ${
-                      canStartAuction && !isStartingAuction
-                        ? 'arcade-btn-green cursor-pointer shadow-[0_6px_0_#5E9911,0_12px_25px_rgba(184,243,74,0.4)]'
-                        : 'bg-white/10 text-white/40 border-white/10 cursor-not-allowed shadow-none'
-                    }`}
-                  >
-                    {isStartingAuction ? (
-                      <Loader2 className="w-5 h-5 animate-spin" />
-                    ) : (
-                      <Play className="w-5 h-5 text-[#071B35]" />
-                    )}
-                    <span>
-                      {isStartingAuction ? 'STARTING...' : 'START LIVE AUCTION'}
-                    </span>
-                  </button>
-                  {startDisabledReason && (
-                    <span className="text-[10px] font-game text-[#FF8138] mt-1.5 flex items-center gap-1 text-center">
-                      <AlertTriangle className="w-3 h-3 shrink-0" />
-                      <span>{startDisabledReason}</span>
-                    </span>
-                  )}
-                </div>
-              )}
+              <button
+                type="button"
+                onClick={() => {
+                  playSound('button-click');
+                  if (!userFranchise) {
+                    setActiveTab('franchises');
+                  } else if (!hasViewedSets && !hasAcknowledgedRules) {
+                    setActiveTab('sets');
+                  } else {
+                    setActiveTab('rules');
+                  }
+                }}
+                onMouseEnter={handleHover}
+                className={`arcade-btn py-3 px-5 text-xs sm:text-sm flex items-center justify-center gap-2 tracking-wider ${
+                  canStartAuction
+                    ? 'arcade-btn-green cursor-pointer'
+                    : 'arcade-btn-dark border-[#FFC94A]/50 text-[#FFC94A] cursor-pointer'
+                }`}
+              >
+                <BookOpen className="w-4 h-4" />
+                <span>
+                  {!userFranchise
+                    ? 'SELECT FRANCHISE'
+                    : !hasAcknowledgedRules
+                    ? 'VIEW SETS & RULES'
+                    : canStartAuction
+                    ? 'GO TO LAUNCH PANEL'
+                    : 'RULES & READINESS'}
+                </span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
             </div>
           </div>
 
@@ -989,7 +1049,7 @@ function WaitingLobbyContent() {
         </div>
 
         {/* Pre-Auction Guided Flow Stepper */}
-        <div className="mb-5 grid grid-cols-2 sm:grid-cols-5 gap-2">
+        <div className="mb-5 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
           {[
             {
               num: 1,
@@ -1016,17 +1076,24 @@ function WaitingLobbyContent() {
             },
             {
               num: 4,
-              label: hasAcknowledgedRules ? 'Rules Accepted' : 'Read Rules',
-              done: hasAcknowledgedRules,
-              active: activeTab === 'rules',
-              onClick: () => setActiveTab('rules'),
+              label: 'Player Pool & Sets',
+              done: hasViewedSets || hasAcknowledgedRules,
+              active: activeTab === 'sets',
+              onClick: () => setActiveTab('sets'),
             },
             {
               num: 5,
-              label: isUserReady ? 'Ready for Auction' : 'Ready & Start',
+              label: hasAcknowledgedRules ? 'Rules Accepted' : 'Auction Rules',
+              done: hasAcknowledgedRules,
+              active: activeTab === 'rules' && !hasAcknowledgedRules,
+              onClick: () => setActiveTab('rules'),
+            },
+            {
+              num: 6,
+              label: isUserReady ? 'Ready for Auction' : 'Ready & Launch',
               done: isUserReady && allReady,
-              active: false,
-              onClick: () => setActiveTab(hasAcknowledgedRules ? 'lobby' : 'rules'),
+              active: activeTab === 'rules' && hasAcknowledgedRules,
+              onClick: () => setActiveTab('rules'),
             },
           ].map((step) => (
             <button
@@ -1184,7 +1251,10 @@ function WaitingLobbyContent() {
                           const pFranchise = getFranchiseById(p.selectedFranchise);
                           const pAcked =
                             p.rulesAcknowledged &&
-                            p.acknowledgedRulesVersion === room.rulesVersion;
+                            isRulesVersionCurrent(
+                              p.acknowledgedRulesVersion,
+                              room.rulesVersion
+                            );
                           return (
                             <tr key={`row-${p.id}`} className="hover:bg-white/5">
                               <td className="py-2.5 px-3.5">
@@ -1268,7 +1338,10 @@ function WaitingLobbyContent() {
                     const isCurrent = p.id === currentParticipant.id;
                     const pAcked =
                       p.rulesAcknowledged &&
-                      p.acknowledgedRulesVersion === room.rulesVersion;
+                      isRulesVersionCurrent(
+                        p.acknowledgedRulesVersion,
+                        room.rulesVersion
+                      );
 
                     return (
                       <div
@@ -1501,7 +1574,7 @@ function WaitingLobbyContent() {
                     </div>
                   )}
 
-                  {/* Step 4: Rules Acknowledgement Status */}
+                  {/* Step 4 & 5: Player Sets & Mandatory Rules Gate */}
                   <div className="mb-4 p-3 rounded-2xl bg-[#071B35] border border-white/15 flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2 text-xs font-game">
                       {hasAcknowledgedRules ? (
@@ -1532,45 +1605,82 @@ function WaitingLobbyContent() {
                     </button>
                   </div>
 
-                  <button
-                    type="button"
-                    disabled={
-                      isTogglingReady ||
-                      ((!userFranchise || !hasAcknowledgedRules) && !isUserReady)
-                    }
-                    onClick={handleToggleReady}
-                    onMouseEnter={handleHover}
-                    className={`arcade-btn w-full py-3.5 text-sm font-black uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer shadow-md disabled:opacity-50 disabled:cursor-not-allowed ${
-                      isUserReady
-                        ? 'arcade-btn-dark border-[#FF8138]/50 text-[#FF8138] hover:border-[#FF8138]'
-                        : 'arcade-btn-green'
-                    }`}
-                  >
-                    {isTogglingReady ? (
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                    ) : isUserReady ? (
-                      <span>NOT READY (EDIT SELECTION)</span>
-                    ) : (
-                      <>
-                        <Check className="w-4 h-4 stroke-[3]" />
-                        <span>READY FOR AUCTION</span>
-                      </>
-                    )}
-                  </button>
-
                   {!userFranchise ? (
-                    <p className="text-[10px] text-center font-game text-[#FFC94A] mt-2">
-                      Step 2: Select an available franchise first.
-                    </p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        playSound('button-click');
+                        setActiveTab('franchises');
+                      }}
+                      className="arcade-btn arcade-btn-green w-full py-3.5 text-xs sm:text-sm font-black uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <span>STEP 2: SELECT FRANCHISE</span>
+                      <ArrowRight className="w-4 h-4 text-[#071B35]" />
+                    </button>
                   ) : !hasAcknowledgedRules ? (
-                    <p className="text-[10px] text-center font-game text-[#FF8138] mt-2">
-                      Step 4: Read and acknowledge the Auction Rules to enable Ready.
-                    </p>
-                  ) : isUserReady ? (
-                    <p className="text-[10px] text-center font-game text-[#B8F34A] mt-2">
-                      ✓ You are locked in and ready for the hammer!
-                    </p>
-                  ) : null}
+                    <div className="space-y-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playSound('button-click');
+                          setActiveTab(hasViewedSets ? 'rules' : 'sets');
+                        }}
+                        className="arcade-btn arcade-btn-green w-full py-3.5 text-xs sm:text-sm font-black uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer"
+                      >
+                        <span>
+                          {hasViewedSets
+                            ? 'NEXT: READ AUCTION RULES'
+                            : 'NEXT: VIEW PLAYER POOL & SETS'}
+                        </span>
+                        <ArrowRight className="w-4 h-4 text-[#071B35]" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          playSound('button-click');
+                          setActiveTab('rules');
+                        }}
+                        className="arcade-btn arcade-btn-dark w-full py-2.5 text-xs font-bold uppercase tracking-wider text-[#FFC94A] border-[#FFC94A]/40 flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <BookOpen className="w-3.5 h-3.5" />
+                        <span>GO TO AUCTION RULES SCREEN</span>
+                      </button>
+                      <p className="text-[10px] text-center font-game text-[#FF8138]">
+                        Complete Player Sets preview &amp; Rules acknowledgement before marking Ready.
+                      </p>
+                    </div>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        disabled={isTogglingReady}
+                        onClick={handleToggleReady}
+                        onMouseEnter={handleHover}
+                        className={`arcade-btn w-full py-3.5 text-sm font-black uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer shadow-md disabled:opacity-50 disabled:cursor-not-allowed ${
+                          isUserReady
+                            ? 'arcade-btn-dark border-[#FF8138]/50 text-[#FF8138] hover:border-[#FF8138]'
+                            : 'arcade-btn-green'
+                        }`}
+                      >
+                        {isTogglingReady ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : isUserReady ? (
+                          <span>NOT READY (EDIT SELECTION)</span>
+                        ) : (
+                          <>
+                            <Check className="w-4 h-4 stroke-[3]" />
+                            <span>READY FOR AUCTION</span>
+                          </>
+                        )}
+                      </button>
+
+                      {isUserReady && (
+                        <p className="text-[10px] text-center font-game text-[#B8F34A] mt-2">
+                          ✓ You are locked in and ready for the hammer!
+                        </p>
+                      )}
+                    </>
+                  )}
                 </div>
 
                 {/* Tournament Guidelines */}
@@ -1633,8 +1743,51 @@ function WaitingLobbyContent() {
               </div>
             </div>
 
-            {/* Host Pre-Auction Control Panel */}
-            {isHost && (
+            {/* Next Pre-Auction Steps Guidance */}
+            <div className="game-card-elevated p-5 border-2 border-[#35C5E8]/45 bg-[#071B35]/95 flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div>
+                <span className="text-[10px] font-game font-black uppercase tracking-widest text-[#35C5E8] block mb-1">
+                  PRE-AUCTION JOURNEY • STEP 4 &amp; STEP 5
+                </span>
+                <h3 className="font-display text-2xl sm:text-3xl text-white uppercase tracking-wide leading-none">
+                  INSPECT PLAYER SETS &amp; ACKNOWLEDGE AUCTION RULES
+                </h3>
+                <p className="text-xs font-game text-white/70 mt-1">
+                  {startDisabledReason
+                    ? startDisabledReason
+                    : 'All participants have acknowledged the rules and are ready! Proceed to the Rules & Launch screen to start the auction.'}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    playSound('button-click');
+                    setActiveTab('sets');
+                  }}
+                  className="arcade-btn arcade-btn-dark px-4 py-3 text-xs uppercase border-[#FFC94A]/50 text-[#FFC94A] flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Layers className="w-4 h-4" />
+                  <span>View Player Pool &amp; Sets</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playSound('button-click');
+                    setActiveTab('rules');
+                  }}
+                  className="arcade-btn arcade-btn-green px-5 py-3 text-xs sm:text-sm uppercase flex items-center gap-1.5 cursor-pointer"
+                >
+                  <BookOpen className="w-4 h-4 text-[#071B35]" />
+                  <span>{isHost ? 'Open Rules & Launch' : 'Read Auction Rules'}</span>
+                  <ArrowRight className="w-4 h-4 text-[#071B35]" />
+                </button>
+              </div>
+            </div>
+
+            {/* Host Pre-Auction Control Panel (only shown on Lobby once everyone has acknowledged & readied up) */}
+            {isHost && allAcknowledged && allReady && (
               <HostPreAuctionPanel
                 room={room}
                 eligiblePlayerCount={eligiblePlayerCount}
@@ -1843,34 +1996,92 @@ function WaitingLobbyContent() {
 
         {/* VIEW 3: PRE-AUCTION RULES & ACKNOWLEDGEMENT */}
         {activeTab === 'rules' && (
-          <PreAuctionRulesScreen
-            room={room}
-            currentParticipant={currentParticipant}
-            isAcknowledging={isAcknowledgingRules}
-            isTogglingReady={isTogglingReady}
-            onAcknowledgeChange={handleAcknowledgeRules}
-            onToggleReady={handleToggleReady}
-            onGoToFranchises={() => setActiveTab('franchises')}
-            onBackToLobby={() => setActiveTab('lobby')}
-          />
+          <div className="space-y-6">
+            <PreAuctionRulesScreen
+              room={room}
+              currentParticipant={currentParticipant}
+              isAcknowledging={isAcknowledgingRules}
+              isTogglingReady={isTogglingReady}
+              onAcknowledgeChange={handleAcknowledgeRules}
+              onToggleReady={handleToggleReady}
+              onGoToFranchises={() => setActiveTab('franchises')}
+              onGoToSets={() => setActiveTab('sets')}
+              onBackToLobby={() => setActiveTab('lobby')}
+            />
+
+            {isHost && (
+              <HostPreAuctionPanel
+                room={room}
+                eligiblePlayerCount={eligiblePlayerCount}
+                firstSetSummary={setsOverview.find((s) => s.code === 'A')}
+                canStartAuction={canStartAuction}
+                startDisabledReason={startDisabledReason}
+                isStartingAuction={isStartingAuction}
+                onStartAuction={() => handleStartAuction()}
+              />
+            )}
+          </div>
         )}
 
         {/* VIEW 4: AUCTION SETS OVERVIEW & PREVIEW */}
         {activeTab === 'sets' && (
-          <SetOverviewBrowser
-            sets={setsOverview}
-            playersBySet={playersBySet}
-            setO={setOOverview}
-            mode="lobby"
-            isHost={isHost}
-            isLoading={isLoadingSets}
-            error={setsLoadError}
-            isSubmittingEnter={isStartingAuction}
-            enterDisabledReason={startDisabledReason}
-            enterButtonLabel="Enter This Set"
-            onRetry={loadLobbySets}
-            onEnterSet={(setCode) => handleStartAuction(setCode)}
-          />
+          <div className="space-y-5">
+            <div className="game-card-elevated p-4 sm:p-5 border-2 border-[#FFC94A]/45 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <span className="text-[10px] font-game font-black uppercase tracking-widest text-[#FFC94A] block">
+                  STEP 4 • PLAYER POOL &amp; SET OVERVIEW (READ-ONLY PREVIEW)
+                </span>
+                <p className="text-xs font-game text-white/75 mt-0.5">
+                  Explore Sets A → P and the separate Set O Unsold stage. After reviewing, continue to the mandatory Auction Rules screen.
+                </p>
+              </div>
+              <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => {
+                    playSound('button-click');
+                    setActiveTab('lobby');
+                  }}
+                  className="arcade-btn arcade-btn-dark px-3.5 py-2 text-xs uppercase"
+                >
+                  ← Participants
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playSound('button-click');
+                    setActiveTab('rules');
+                  }}
+                  data-testid="sets-to-rules-btn"
+                  className="arcade-btn arcade-btn-green px-4 py-2 text-xs uppercase flex items-center gap-1.5"
+                >
+                  <BookOpen className="w-3.5 h-3.5 text-[#071B35]" />
+                  <span>Next: Read Auction Rules</span>
+                  <ArrowRight className="w-3.5 h-3.5 text-[#071B35]" />
+                </button>
+              </div>
+            </div>
+
+            <SetOverviewBrowser
+              sets={setsOverview}
+              playersBySet={playersBySet}
+              setO={setOOverview}
+              mode="lobby"
+              isHost={isHost}
+              isLoading={isLoadingSets}
+              error={setsLoadError}
+              isSubmittingEnter={isStartingAuction}
+              enterDisabledReason={
+                startDisabledReason ??
+                (!allAcknowledged || !allReady
+                  ? 'All participants must acknowledge the Auction Rules and mark Ready before starting.'
+                  : null)
+              }
+              enterButtonLabel="Enter This Set"
+              onRetry={loadLobbySets}
+              onEnterSet={(setCode) => handleStartAuction(setCode)}
+            />
+          </div>
         )}
       </main>
 

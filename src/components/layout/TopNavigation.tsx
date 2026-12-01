@@ -85,11 +85,11 @@ export function TopNavigation({ showDemoBadge = true }: TopNavigationProps) {
           <Link
             href="/auction/demo"
             className={`text-xs font-bold tracking-wider uppercase transition-colors flex items-center gap-1.5 ${
-              pathname?.startsWith('/auction') ? 'text-[#C7F36B]' : 'text-[#929BAA] hover:text-[#F8FAFC]'
+              pathname === '/auction/demo' ? 'text-[#C7F36B]' : 'text-[#929BAA] hover:text-[#F8FAFC]'
             }`}
           >
             <Swords className="w-3.5 h-3.5 text-[#FF9F43]" />
-            <span>Live Auction</span>
+            <span>Practice Demo</span>
           </Link>
         </nav>
 

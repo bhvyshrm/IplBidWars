@@ -69,6 +69,7 @@ const internalEmitSchema = z.object({
     'rules:acknowledged',
     'room:settings_updated',
     'room:starting',
+    'auction:state',
   ]),
   payload: z.record(z.string(), z.unknown()),
 });

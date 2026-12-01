@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { authenticateRoomParticipant } from '@/lib/services/room-service';
 import { enterSetInSession } from '@/lib/services/auction-service';
 import { mapSessionToAuctionStateSnapshot } from '@/lib/auction-mappers';
+import { emitInternalRoomEvent } from '@/lib/realtime/internal-emit';
 import {
   getSessionTokenFromRequest,
   handleApiError,
@@ -43,10 +44,15 @@ export async function POST(
       );
     }
 
+    const auctionSnapshot = mapSessionToAuctionStateSnapshot(result.session);
+    await emitInternalRoomEvent(room.id, 'auction:state', {
+      auction: auctionSnapshot,
+    });
+
     return NextResponse.json({
       ok: true,
       session: result.session,
-      auction: mapSessionToAuctionStateSnapshot(result.session),
+      auction: auctionSnapshot,
     });
   } catch (err) {
     return handleApiError(err);

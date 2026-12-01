@@ -2,6 +2,7 @@
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
   LogOut,
   Activity,
@@ -18,6 +19,9 @@ import {
   X,
   Layers,
   BarChart3,
+  BookOpen,
+  Shield,
+  ArrowRight,
 } from 'lucide-react';
 import { StadiumIllustration } from '@/components/game/StadiumIllustration';
 import { GameFranchiseBar } from '@/components/auction/GameFranchiseBar';
@@ -50,8 +54,10 @@ import {
   INITIAL_PURSE_CRORES,
   INITIAL_PURSE_INR,
   isMainSetCode,
+  isRulesVersionCurrent,
   lakhsToCrores,
   MAIN_SET_CODES,
+  PRE_AUCTION_RULES,
 } from '@/lib/auction-rules';
 import {
   buildSetOverviewsFromPlayers,
@@ -62,6 +68,7 @@ import {
   mapSessionToAuctionStateSnapshot,
 } from '@/lib/auction-mappers';
 import {
+  enterSetApi,
   fetchAuctionSessionApi,
   fetchRoomApi,
   fetchSocketTokenApi,
@@ -222,6 +229,7 @@ export function LiveAuctionControlRoom({
 }: LiveAuctionControlRoomProps) {
   const isDemo = mode === 'demo';
   const normalizedCode = initialRoomCode.toUpperCase().replace(/^#/, '');
+  const router = useRouter();
 
   const { playSound, stopCountdown, stopMusic } = useAudio();
 
@@ -234,6 +242,9 @@ export function LiveAuctionControlRoom({
 
   // Authoritative / Demo Auction State
   const [demoUserFranchiseId, setDemoUserFranchiseId] = useState<string>('rcb');
+  const [demoUsername, setDemoUsername] = useState<string>('DemoCaptain');
+  const [demoRulesChecked, setDemoRulesChecked] = useState<boolean>(false);
+  const [demoGateCompleted, setDemoGateCompleted] = useState<boolean>(false);
   const [initialDemoBundle] = useState(() =>
     isDemo
       ? buildInitialDemoAuction(normalizedCode, 'rcb', initialSetCode)
@@ -284,6 +295,9 @@ export function LiveAuctionControlRoom({
       const saved = sessionStorage.getItem('ipl_bidwars_room');
       if (saved) {
         const parsed = JSON.parse(saved);
+        if (parsed.playerName && typeof parsed.playerName === 'string') {
+          setDemoUsername(parsed.playerName);
+        }
         if (parsed.selectedFranchiseId) {
           const normalizedFranchise =
             normalizeFranchiseId(parsed.selectedFranchiseId) ?? 'rcb';
@@ -327,20 +341,53 @@ export function LiveAuctionControlRoom({
         setCurrentParticipantId(data.currentParticipantId);
         setSocketToken(data.socketToken);
 
-        if (data.room.status !== 'waiting') {
-          const auctionRes = await fetchAuctionSessionApi(normalizedCode);
-          if (cancelled) return;
-          if (auctionRes.initialized && auctionRes.session) {
-            setSessionInitialized(true);
-            setSessionPlayers(
-              auctionRes.session.players.map(mapSessionPlayerToUiPlayer)
-            );
-            setAuction((prev) =>
-              prev ?? mapSessionToAuctionStateSnapshot(auctionRes.session!)
-            );
+        const me = data.currentParticipantId
+          ? data.room.participants.find((p) => p.id === data.currentParticipantId)
+          : undefined;
+        const canEnterAuction = Boolean(
+          me &&
+            me.selectedFranchise &&
+            me.rulesAcknowledged &&
+            isRulesVersionCurrent(me.acknowledgedRulesVersion, data.room.rulesVersion) &&
+            data.room.status !== 'waiting'
+        );
+
+        if (!me) {
+          router.replace(`/lobby/${data.room.code}`);
+          return;
+        }
+        if (data.room.status === 'waiting') {
+          if (!me.selectedFranchise) {
+            router.replace(`/lobby/${data.room.code}?tab=franchises`);
+          } else if (
+            !me.rulesAcknowledged ||
+            !isRulesVersionCurrent(me.acknowledgedRulesVersion, data.room.rulesVersion)
+          ) {
+            router.replace(`/lobby/${data.room.code}?tab=rules`);
           } else {
-            setSessionInitialized(false);
+            router.replace(`/lobby/${data.room.code}`);
           }
+          return;
+        }
+        if (!canEnterAuction) {
+          router.replace(
+            `/lobby/${data.room.code}?tab=${me.selectedFranchise ? 'rules' : 'franchises'}`
+          );
+          return;
+        }
+
+        const auctionRes = await fetchAuctionSessionApi(normalizedCode);
+        if (cancelled) return;
+        if (auctionRes.initialized && auctionRes.session) {
+          setSessionInitialized(true);
+          setSessionPlayers(
+            auctionRes.session.players.map(mapSessionPlayerToUiPlayer)
+          );
+          setAuction((prev) =>
+            prev ?? mapSessionToAuctionStateSnapshot(auctionRes.session!)
+          );
+        } else {
+          setSessionInitialized(false);
         }
       } catch (err) {
         if (cancelled) return;
@@ -358,7 +405,7 @@ export function LiveAuctionControlRoom({
     return () => {
       cancelled = true;
     };
-  }, [isDemo, normalizedCode]);
+  }, [isDemo, normalizedCode, router]);
 
   const refreshSocketToken = useCallback(async () => {
     try {
@@ -381,14 +428,58 @@ export function LiveAuctionControlRoom({
     []
   );
 
-  // Determine user's franchise ID
+  // Determine user's franchise ID & authoritative rules access
   const currentParticipant = !isDemo
     ? room?.participants.find((p) => p.id === currentParticipantId)
     : undefined;
+  const hasAcknowledgedCurrentRules = Boolean(
+    currentParticipant &&
+      room &&
+      currentParticipant.rulesAcknowledged &&
+      isRulesVersionCurrent(
+        currentParticipant.acknowledgedRulesVersion,
+        room.rulesVersion
+      )
+  );
+  const hasValidParticipantAccess =
+    isDemo ||
+    Boolean(
+      room &&
+        currentParticipant &&
+        currentParticipant.selectedFranchise &&
+        hasAcknowledgedCurrentRules &&
+        room.status !== 'waiting'
+    );
   const userFranchiseId = isDemo
     ? demoUserFranchiseId
     : currentParticipant?.selectedFranchise ?? null;
   const isHost = isDemo ? true : Boolean(currentParticipant?.isHost);
+
+  useEffect(() => {
+    if (isDemo || isLoadingRoom || !room) return;
+    if (!currentParticipant) {
+      router.replace(`/lobby/${room.code}`);
+      return;
+    }
+    if (!currentParticipant.selectedFranchise) {
+      router.replace(`/lobby/${room.code}?tab=franchises`);
+      return;
+    }
+    if (!hasAcknowledgedCurrentRules) {
+      router.replace(`/lobby/${room.code}?tab=rules`);
+      return;
+    }
+    if (room.status === 'waiting') {
+      router.replace(`/lobby/${room.code}`);
+    }
+  }, [
+    isDemo,
+    isLoadingRoom,
+    room,
+    currentParticipant,
+    hasAcknowledgedCurrentRules,
+    router,
+  ]);
 
   // Audio feedback helper when auction state changes
   const handleAuctionAudioEffects = useCallback(
@@ -524,26 +615,28 @@ export function LiveAuctionControlRoom({
 
   // Trigger initial auction sync when live socket connects
   useEffect(() => {
-    if (!isDemo && connectionStatus === 'connected') {
+    if (!isDemo && hasValidParticipantAccess && connectionStatus === 'connected') {
       emitAuctionSync();
     }
-  }, [isDemo, connectionStatus, emitAuctionSync]);
+  }, [isDemo, hasValidParticipantAccess, connectionStatus, emitAuctionSync]);
 
   // Initial audio intro
   useEffect(() => {
-    if (!hasStartedAudioRef.current) {
+    const allowed = isDemo ? demoGateCompleted : hasValidParticipantAccess;
+    if (allowed && !hasStartedAudioRef.current) {
       hasStartedAudioRef.current = true;
       playSound('auction-start');
     }
     return () => {
       stopCountdown();
     };
-  }, [playSound, stopCountdown]);
+  }, [isDemo, demoGateCompleted, hasValidParticipantAccess, playSound, stopCountdown]);
 
   // =====================================================
   // DEMO MODE LOCAL TIMER LOOP
   // =====================================================
-  const isDemoTimerActive = isDemo && auction?.status === 'ACTIVE';
+  const isDemoTimerActive =
+    isDemo && demoGateCompleted && auction?.status === 'ACTIVE';
   useEffect(() => {
     if (!isDemoTimerActive) return;
 
@@ -1033,11 +1126,34 @@ export function LiveAuctionControlRoom({
     if (!isDemo) {
       setIsEnteringSet(true);
       const res = await emitEnterSet(normalizedSet);
-      setIsEnteringSet(false);
       if (!res) {
-        playSound('error');
-        showBanner('error', 'Connection lost. Waiting for server...');
-      } else if (!res.ok) {
+        try {
+          const restRes = await enterSetApi(normalizedCode, normalizedSet);
+          setSessionPlayers(
+            restRes.session.players.map(mapSessionPlayerToUiPlayer)
+          );
+          handleServerAuctionState(
+            mapSessionToAuctionStateSnapshot(restRes.session)
+          );
+          playSound('selection');
+          setOverlayDismissedLotId(null);
+          setShowSetsModal(false);
+          showBanner('success', `Entered Set ${normalizedSet}`);
+        } catch (err) {
+          playSound('error');
+          showBanner(
+            'error',
+            err instanceof Error
+              ? err.message
+              : 'Unable to enter set. Check connection.'
+          );
+        } finally {
+          setIsEnteringSet(false);
+        }
+        return;
+      }
+      setIsEnteringSet(false);
+      if (!res.ok) {
         playSound('error');
         showBanner('error', res.error);
       } else {
@@ -1269,25 +1385,287 @@ export function LiveAuctionControlRoom({
     );
   }
 
-  if (!isDemo && room && room.status === 'waiting') {
+  if (!isDemo && (!hasValidParticipantAccess || !room)) {
+    const redirectTab =
+      currentParticipant && !currentParticipant.selectedFranchise
+        ? '?tab=franchises'
+        : currentParticipant && !hasAcknowledgedCurrentRules
+        ? '?tab=rules'
+        : '';
+    const safeCode = room?.code ?? normalizedCode;
     return (
       <div className="relative min-h-screen flex items-center justify-center bg-[#071B35] text-white p-4">
         <StadiumIllustration showCrowd={true} showPitch={true} />
-        <div className="relative z-10 game-card-elevated max-w-md w-full p-7 text-center border-2 border-[#35C5E8]/60">
+        <div className="relative z-10 game-card-elevated max-w-md w-full p-7 text-center border-2 border-[#FF8138]/60">
+          <BookOpen className="w-11 h-11 text-[#FFC94A] mx-auto mb-3" />
           <h1 className="font-display text-3xl uppercase tracking-wide mb-2">
-            AUCTION NOT STARTED YET
+            {room?.status === 'waiting'
+              ? 'PRE-AUCTION SETUP REQUIRED'
+              : !currentParticipant
+              ? 'JOIN ROOM REQUIRED'
+              : !currentParticipant.selectedFranchise
+              ? 'FRANCHISE SELECTION REQUIRED'
+              : 'AUCTION RULES ACKNOWLEDGEMENT REQUIRED'}
           </h1>
           <p className="text-xs sm:text-sm text-white/75 mb-6">
-            Managers are still in the waiting lobby for{' '}
-            <strong className="text-white">{room.name}</strong>. Return to the lobby to ready up and start!
+            {room?.status === 'waiting'
+              ? `Managers are still completing pre-auction setup for ${room.name}. Redirecting you to the lobby...`
+              : !currentParticipant
+              ? `You must join Room #${safeCode} and complete the pre-auction rules check before entering.`
+              : 'Every participant must select a franchise and acknowledge the current auction rules before entering the arena.'}
           </p>
           <Link
-            href={`/lobby/${room.code}`}
-            className="arcade-btn arcade-btn-green w-full py-3 text-sm flex items-center justify-center"
+            href={`/lobby/${safeCode}${redirectTab}`}
+            className="arcade-btn arcade-btn-green w-full py-3 text-sm flex items-center justify-center gap-2"
           >
-            RETURN TO LOBBY #{room.code}
+            <span>GO TO PRE-AUCTION LOBBY #{safeCode}</span>
+            <ArrowRight className="w-4 h-4 text-[#071B35]" />
           </Link>
         </div>
+      </div>
+    );
+  }
+
+  if (isDemo && !demoGateCompleted && auction) {
+    const cleanDemoName = demoUsername.trim();
+    const demoReady = cleanDemoName.length >= 2 && Boolean(demoUserFranchiseId) && demoRulesChecked;
+    const demoSetOverview = buildSetOverviewsFromPlayers(
+      sessionPlayers.map((p) => toSetOverviewPlayer(p)),
+      { roomStatus: 'waiting' }
+    );
+
+    const handleEnterDemoArena = () => {
+      if (!demoReady) return;
+      playSound('auction-start');
+      setAuction((prev) =>
+        prev
+          ? {
+              ...prev,
+              franchises: prev.franchises.map((f) => ({
+                ...f,
+                participantId: f.id === demoUserFranchiseId ? 'demo-user' : null,
+                managerName:
+                  f.id === demoUserFranchiseId ? cleanDemoName : null,
+              })),
+            }
+          : prev
+      );
+      setDemoGateCompleted(true);
+    };
+
+    return (
+      <div className="relative min-h-screen flex flex-col justify-between bg-[#081529] text-white select-none p-4 sm:p-6 overflow-y-auto">
+        <StadiumIllustration showCrowd={true} showPitch={true} />
+        <div className="relative z-10 max-w-5xl mx-auto w-full space-y-6 my-4">
+          <div className="game-card-elevated p-5 sm:p-7 border-2 border-[#FFC94A]/55 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <div className="flex items-center gap-2 mb-1">
+                <BookOpen className="w-4 h-4 text-[#FFC94A]" />
+                <span className="font-game text-xs font-black tracking-widest text-[#FFC94A] uppercase">
+                  SOLO PRACTICE DEMO • PRE-AUCTION BRIEFING
+                </span>
+              </div>
+              <h1 className="font-display text-3xl sm:text-5xl text-white uppercase tracking-wide leading-none">
+                SETUP &amp; AUCTION RULES
+              </h1>
+              <p className="text-xs sm:text-sm text-white/75 mt-1.5">
+                Enter your username, pick your franchise (₹100 Cr starting purse), preview the 15 player sets, and acknowledge the official rules before starting.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0 flex-wrap">
+              <button
+                type="button"
+                onClick={() => {
+                  playSound('button-click');
+                  setSetsModalInitialCode(null);
+                  setShowSetsModal(true);
+                }}
+                className="arcade-btn arcade-btn-dark px-4 py-2.5 text-xs uppercase border-[#35C5E8]/50 text-[#35C5E8] flex items-center gap-1.5"
+              >
+                <Layers className="w-4 h-4" />
+                <span>Preview Player Sets (A–P)</span>
+              </button>
+              <Link
+                href="/rooms"
+                className="arcade-btn arcade-btn-dark px-4 py-2.5 text-xs uppercase"
+              >
+                Multiplayer Rooms
+              </Link>
+            </div>
+          </div>
+
+          <div className="game-card p-5 border border-white/15 bg-[#071B35]/90 space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block font-game text-[11px] font-black uppercase text-white/80 mb-1.5">
+                  YOUR USERNAME
+                </label>
+                <input
+                  type="text"
+                  minLength={2}
+                  maxLength={30}
+                  value={demoUsername}
+                  onChange={(e) => setDemoUsername(e.target.value)}
+                  placeholder="Enter your display username"
+                  className="w-full bg-[#101C32] border-2 border-white/20 rounded-xl px-4 py-2.5 font-game font-bold text-white text-sm focus:border-[#B8F34A] outline-none"
+                />
+              </div>
+              <div className="bg-[#101C32] border border-white/12 rounded-xl px-4 py-2.5 flex items-center justify-between">
+                <div>
+                  <span className="text-[10px] font-game uppercase text-white/55 block">
+                    STARTING PURSE
+                  </span>
+                  <span className="font-numbers font-black text-xl text-[#B8F34A]">
+                    ₹{INITIAL_PURSE_CRORES} Crore
+                  </span>
+                </div>
+                <span className="text-[11px] font-game text-[#35C5E8] font-bold">
+                  300 Official Players
+                </span>
+              </div>
+            </div>
+
+            <div>
+              <span className="block font-game text-[11px] font-black uppercase text-white/80 mb-2">
+                SELECT YOUR FRANCHISE
+              </span>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                {FRANCHISE_CATALOG.map((f) => {
+                  const selected = f.id === demoUserFranchiseId;
+                  return (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => {
+                        playSound('selection');
+                        setDemoUserFranchiseId(f.id);
+                      }}
+                      className={`p-2.5 rounded-xl border-2 flex flex-col items-center text-center cursor-pointer transition-all ${
+                        selected
+                          ? 'bg-white/10 scale-[1.02]'
+                          : 'bg-[#101C32] border-white/15 hover:border-white/35'
+                      }`}
+                      style={selected ? { borderColor: f.primaryColor } : undefined}
+                    >
+                      <FranchiseBadge
+                        shortName={f.shortName}
+                        primaryColor={f.primaryColor}
+                        secondaryColor={f.secondaryColor}
+                        textColor={f.textColor}
+                        size="sm"
+                        isActive={selected}
+                      />
+                      <span className="font-game font-black text-xs text-white mt-1.5">
+                        {f.shortName}
+                      </span>
+                      <span className="text-[10px] text-white/60 truncate max-w-full">
+                        {f.name}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* 10 Official Rules */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+            {PRE_AUCTION_RULES.map((rule) => (
+              <div
+                key={rule.number}
+                className="game-card p-4 border border-white/15 bg-[#071B35]/90"
+              >
+                <span className="px-2 py-0.5 rounded bg-[#FFC94A]/15 border border-[#FFC94A]/40 font-game font-black text-[10px] text-[#FFC94A] uppercase">
+                  RULE {rule.number}
+                </span>
+                <h3 className="font-game font-black text-sm text-white uppercase mt-1.5">
+                  {rule.title}
+                </h3>
+                <p className="text-xs font-game font-bold text-[#35C5E8] mt-0.5 mb-1.5">
+                  {rule.summary}
+                </p>
+                <ul className="space-y-1 text-xs text-white/75">
+                  {rule.details.map((d, i) => (
+                    <li key={i}>• {d}</li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
+
+          <div className="game-card-elevated p-5 border-2 border-[#B8F34A]/60 bg-[#071B35]/95 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <label className="flex items-center gap-3 cursor-pointer select-none p-3 rounded-xl bg-[#101C32] border border-white/15 flex-1">
+              <input
+                type="checkbox"
+                checked={demoRulesChecked}
+                onChange={(e) => {
+                  playSound('button-click');
+                  setDemoRulesChecked(e.target.checked);
+                }}
+                className="w-5 h-5 accent-[#B8F34A] rounded cursor-pointer"
+              />
+              <span className="font-game font-bold text-xs sm:text-sm text-white">
+                I have read and understood the auction rules.
+              </span>
+            </label>
+
+            <button
+              type="button"
+              disabled={!demoReady}
+              onClick={handleEnterDemoArena}
+              className={`arcade-btn py-3.5 px-7 text-sm font-black uppercase tracking-wider flex items-center justify-center gap-2 ${
+                demoReady
+                  ? 'arcade-btn-green cursor-pointer'
+                  : 'bg-white/10 text-white/40 border-white/10 cursor-not-allowed shadow-none'
+              }`}
+            >
+              <Shield className="w-4 h-4 text-[#071B35]" />
+              <span>READY FOR AUCTION</span>
+              <ArrowRight className="w-4 h-4 text-[#071B35]" />
+            </button>
+          </div>
+        </div>
+
+        {showSetsModal && (
+          <div
+            className="fixed inset-0 z-[55] flex items-center justify-center p-2 sm:p-4"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Demo Set Overview"
+          >
+            <div
+              className="fixed inset-0 bg-[#050E1D]/85 backdrop-blur-md"
+              onClick={() => setShowSetsModal(false)}
+            />
+            <div className="relative z-10 w-full max-w-6xl game-card-elevated border-2 border-[#35C5E8]/55 overflow-hidden max-h-[92vh] flex flex-col">
+              <div className="flex items-center justify-between px-4 py-3 bg-[#071B35] border-b border-white/15">
+                <span className="font-game font-black text-xs uppercase text-white">
+                  PLAYER POOL &amp; SET OVERVIEW (A → P &amp; SET O)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowSetsModal(false)}
+                  className="w-8 h-8 rounded-xl bg-[#101C32] border border-white/20 text-white/75 hover:text-white flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="p-4 overflow-y-auto">
+                <SetOverviewBrowser
+                  sets={demoSetOverview.sets}
+                  playersBySet={demoSetOverview.playersBySet}
+                  setO={demoSetOverview.setO}
+                  franchises={auction.franchises}
+                  mode="demo"
+                  isHost={true}
+                  initialSelectedSetCode={setsModalInitialCode}
+                  enterDisabledReason="Acknowledge the Auction Rules on the briefing screen first."
+                  onEnterSet={() => setShowSetsModal(false)}
+                />
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }

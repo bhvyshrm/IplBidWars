@@ -31,7 +31,7 @@ export default function DashboardPage() {
       maxParticipants: 10,
       currentRound: 'Marquee Pool 1',
       lastActive: 'Just now',
-      actionUrl: '/auction/WARS26',
+      actionUrl: '/rooms',
     },
     {
       id: 'LOBBY01',
@@ -42,7 +42,7 @@ export default function DashboardPage() {
       maxParticipants: 8,
       currentRound: 'Waiting for Host',
       lastActive: '3 mins ago',
-      actionUrl: '/lobby/WARS26',
+      actionUrl: '/rooms',
     },
     {
       id: 'COMPL02',
@@ -249,7 +249,7 @@ export default function DashboardPage() {
               <p className="text-xs text-slate-400 mb-4 leading-relaxed">
                 Test your bidding discipline, purse conservation, and hammer tactics against automated AI franchise bots.
               </p>
-              <Link href="/auction/WARS26">
+              <Link href="/auction/demo">
                 <Button fullWidth size="sm" variant="secondary" leftIcon={<Play className="w-3.5 h-3.5 text-[#CCFF00]" />}>
                   Play Solo Demo
                 </Button>

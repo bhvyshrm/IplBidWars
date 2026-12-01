@@ -11,7 +11,7 @@ import {
   Sparkles,
   AlertTriangle,
 } from 'lucide-react';
-import { PRE_AUCTION_RULES } from '@/lib/auction-rules';
+import { isRulesVersionCurrent, PRE_AUCTION_RULES } from '@/lib/auction-rules';
 import { getFranchiseById } from '@/lib/franchises';
 import type { PublicParticipant, PublicRoomSnapshot } from '@/lib/services/room-service';
 import { FranchiseBadge } from '@/components/game/FranchiseBadge';
@@ -25,6 +25,7 @@ interface PreAuctionRulesScreenProps {
   onAcknowledgeChange: (acknowledged: boolean) => void;
   onToggleReady: () => void;
   onGoToFranchises: () => void;
+  onGoToSets?: () => void;
   onBackToLobby: () => void;
 }
 
@@ -36,21 +37,27 @@ export function PreAuctionRulesScreen({
   onAcknowledgeChange,
   onToggleReady,
   onGoToFranchises,
+  onGoToSets,
   onBackToLobby,
 }: PreAuctionRulesScreenProps) {
   const { playSound } = useAudio();
 
   const hasAcknowledgedCurrentVersion =
     currentParticipant.rulesAcknowledged &&
-    currentParticipant.acknowledgedRulesVersion === room.rulesVersion;
+    isRulesVersionCurrent(
+      currentParticipant.acknowledgedRulesVersion,
+      room.rulesVersion
+    );
 
   const acknowledgedParticipants = room.participants.filter(
     (p) =>
-      p.rulesAcknowledged && p.acknowledgedRulesVersion === room.rulesVersion
+      p.rulesAcknowledged &&
+      isRulesVersionCurrent(p.acknowledgedRulesVersion, room.rulesVersion)
   );
   const pendingParticipants = room.participants.filter(
     (p) =>
-      !p.rulesAcknowledged || p.acknowledgedRulesVersion !== room.rulesVersion
+      !p.rulesAcknowledged ||
+      !isRulesVersionCurrent(p.acknowledgedRulesVersion, room.rulesVersion)
   );
 
   const userFranchise = getFranchiseById(currentParticipant.selectedFranchise);
@@ -83,7 +90,7 @@ export function PreAuctionRulesScreen({
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5 shrink-0">
+        <div className="flex items-center gap-2.5 shrink-0 flex-wrap">
           <div className="bg-[#071B35] border border-white/15 rounded-2xl px-4 py-2.5 text-center">
             <span className="text-[10px] font-game uppercase text-white/50 block">
               ACKNOWLEDGED
@@ -92,6 +99,18 @@ export function PreAuctionRulesScreen({
               {acknowledgedParticipants.length} / {room.participants.length}
             </span>
           </div>
+          {onGoToSets && (
+            <button
+              type="button"
+              onClick={() => {
+                playSound('button-click');
+                onGoToSets();
+              }}
+              className="arcade-btn arcade-btn-dark px-3.5 py-2.5 text-xs uppercase text-[#35C5E8] border-[#35C5E8]/40"
+            >
+              ← Player Sets
+            </button>
+          )}
           <button
             type="button"
             onClick={() => {
@@ -100,7 +119,7 @@ export function PreAuctionRulesScreen({
             }}
             className="arcade-btn arcade-btn-dark px-4 py-2.5 text-xs uppercase"
           >
-            Back to Lobby
+            Participants
           </button>
         </div>
       </div>
@@ -197,6 +216,11 @@ export function PreAuctionRulesScreen({
               >
                 {pendingParticipants.length} Pending
               </strong>{' '}
+              {pendingParticipants.length > 0 && (
+                <span className="text-[#FF8138] font-bold">
+                  ({pendingParticipants.map((p) => p.displayName).join(', ')})
+                </span>
+              )}{' '}
               — Acknowledgement is saved to the room database and preserved across reconnections.
             </p>
           </div>
@@ -230,7 +254,7 @@ export function PreAuctionRulesScreen({
           {room.participants.map((p) => {
             const pAck =
               p.rulesAcknowledged &&
-              p.acknowledgedRulesVersion === room.rulesVersion;
+              isRulesVersionCurrent(p.acknowledgedRulesVersion, room.rulesVersion);
             const f = getFranchiseById(p.selectedFranchise);
             return (
               <div

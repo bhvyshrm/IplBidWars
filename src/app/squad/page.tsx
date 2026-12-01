@@ -100,9 +100,9 @@ export default function SquadManagementPage() {
             </div>
 
             <div className="flex items-center gap-3">
-              <Link href="/auction/WARS26">
+              <Link href="/rooms">
                 <Button size="sm" variant="primary" leftIcon={<Gavel className="w-4 h-4 text-black" />}>
-                  Go to Live Auction
+                  Go to Auction Rooms
                 </Button>
               </Link>
             </div>

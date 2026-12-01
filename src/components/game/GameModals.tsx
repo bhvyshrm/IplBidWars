@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   X,
@@ -11,8 +12,12 @@ import {
   ArrowRight,
   Check,
   Gamepad2,
+  AlertCircle,
+  Loader2,
 } from 'lucide-react';
-import { INITIAL_FRANCHISES } from '@/lib/mock-data';
+import { FRANCHISE_CATALOG, getFranchiseById } from '@/lib/franchises';
+import { INITIAL_PURSE_CRORES } from '@/lib/auction-rules';
+import { createRoomApi, joinRoomApi } from '@/lib/api/rooms-client';
 import { FranchiseBadge } from './FranchiseBadge';
 import { formatCrores } from '@/lib/utils';
 import { useAudio } from '@/context/AudioContext';
@@ -295,13 +300,17 @@ export function SetupRoomModal({ isOpen, onClose }: SetupRoomModalProps) {
   const router = useRouter();
   const { playSound, unlockAudio } = useAudio();
   const [mode, setMode] = useState<'create' | 'join'>('create');
-  const [playerName, setPlayerName] = useState('AuctioneerPro');
-  const [roomCode, setRoomCode] = useState('BID2026');
-  const [selectedFranchiseId, setSelectedFranchiseId] = useState('rcb');
+  const [playerName, setPlayerName] = useState('');
+  const [roomName, setRoomName] = useState('Premier Clash 2026');
+  const [roomCode, setRoomCode] = useState('');
+  const [selectedFranchiseId, setSelectedFranchiseId] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   if (!isOpen) return null;
 
   const handleClose = () => {
+    if (isSubmitting) return;
     playSound('button-click');
     onClose();
   };
@@ -312,44 +321,82 @@ export function SetupRoomModal({ isOpen, onClose }: SetupRoomModalProps) {
 
   const handleSelectFranchise = (id: string) => {
     playSound('selection');
-    setSelectedFranchiseId(id);
+    setSelectedFranchiseId((prev) => (prev === id ? '' : id));
   };
 
   const handleToggleMode = (newMode: 'create' | 'join') => {
     playSound('button-click');
+    setErrorMessage(null);
     setMode(newMode);
   };
 
-  const handleEnterAuction = () => {
+  const handleEnterLobby = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isSubmitting) return;
+
     unlockAudio();
-    playSound('button-click');
-    // Save selection in session storage
-    if (typeof window !== 'undefined') {
-      sessionStorage.setItem(
-        'ipl_bidwars_room',
-        JSON.stringify({
-          code: roomCode,
-          playerName,
-          selectedFranchiseId,
-          isHost: mode === 'create',
-          timestamp: Date.now(),
-        })
-      );
+    setErrorMessage(null);
+
+    const trimmedName = playerName.trim();
+    if (trimmedName.length < 2) {
+      playSound('error');
+      setErrorMessage('Username must be at least 2 characters.');
+      return;
     }
-    onClose();
-    router.push('/auction/demo');
+
+    setIsSubmitting(true);
+    try {
+      if (mode === 'create') {
+        const trimmedRoom = roomName.trim() || 'Premier Clash 2026';
+        const res = await createRoomApi({
+          hostName: trimmedName,
+          roomName: trimmedRoom,
+          maxParticipants: 10,
+          purse: INITIAL_PURSE_CRORES,
+          minSquad: 15,
+          maxSquad: 25,
+          timerSeconds: 15,
+          bidIncrement: 0.1,
+          ...(selectedFranchiseId ? { franchiseId: selectedFranchiseId } : {}),
+        });
+        playSound('room-created');
+        onClose();
+        router.push(`/lobby/${res.room.code}`);
+      } else {
+        const cleanedCode = roomCode.trim().toUpperCase().replace(/^#/, '');
+        if (cleanedCode.length < 4) {
+          playSound('error');
+          setErrorMessage('Please enter a valid room invitation code.');
+          setIsSubmitting(false);
+          return;
+        }
+        const res = await joinRoomApi({
+          code: cleanedCode,
+          displayName: trimmedName,
+        });
+        playSound('room-joined');
+        onClose();
+        router.push(`/lobby/${res.room.code}`);
+      }
+    } catch (err) {
+      playSound('error');
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Unable to enter room lobby.'
+      );
+      setIsSubmitting(false);
+    }
   };
 
-  const selectedFranchise =
-    INITIAL_FRANCHISES.find((f) => f.id === selectedFranchiseId) || INITIAL_FRANCHISES[0];
+  const selectedFranchise = getFranchiseById(selectedFranchiseId);
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200">
-      <div className="fixed inset-0 bg-[#071B35]/90 backdrop-blur-md" onClick={onClose} />
+      <div className="fixed inset-0 bg-[#071B35]/90 backdrop-blur-md" onClick={handleClose} />
 
       <div className="relative w-full max-w-2xl game-card-elevated p-5 sm:p-7 z-10 text-left border-2 border-[#B8F34A]/60 shadow-[0_20px_70px_rgba(0,0,0,0.9)] max-h-[92vh] overflow-y-auto">
         {/* Close Button */}
         <button
+          type="button"
           onClick={handleClose}
           onMouseEnter={handleHover}
           className="absolute top-4 right-4 w-9 h-9 rounded-xl bg-[#071B35] border border-white/20 flex items-center justify-center text-white/70 hover:text-white hover:border-[#FF8138] transition-colors cursor-pointer"
@@ -361,14 +408,14 @@ export function SetupRoomModal({ isOpen, onClose }: SetupRoomModalProps) {
         <div className="flex items-center gap-2 mb-1">
           <span className="w-2.5 h-2.5 rounded-full bg-[#B8F34A] animate-ping" />
           <span className="font-game text-xs font-black tracking-widest text-[#B8F34A] uppercase">
-            MATCH SETUP
+            MULTIPLAYER SETUP
           </span>
         </div>
         <h3 className="font-display text-4xl sm:text-5xl text-white tracking-wide uppercase leading-none mb-1">
-          ENTER THE AUCTION
+          CREATE OR JOIN ROOM
         </h3>
         <p className="text-xs sm:text-sm text-[#35C5E8] font-medium mb-4">
-          Choose your franchise, enter your game tag, and step into the live auction arena.
+          Enter your username, join the lobby, review player sets &amp; auction rules, and launch when ready.
         </p>
 
         {/* Mode Toggle (Create vs Join) */}
@@ -377,7 +424,7 @@ export function SetupRoomModal({ isOpen, onClose }: SetupRoomModalProps) {
             type="button"
             onClick={() => handleToggleMode('create')}
             onMouseEnter={handleHover}
-            className={`py-2 px-3 rounded-xl font-game font-black text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-2 ${
+            className={`py-2 px-3 rounded-xl font-game font-black text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-2 cursor-pointer ${
               mode === 'create'
                 ? 'bg-gradient-to-r from-[#B8F34A] to-[#90DF1E] text-[#071B35] shadow-md'
                 : 'text-white/60 hover:text-white'
@@ -390,7 +437,7 @@ export function SetupRoomModal({ isOpen, onClose }: SetupRoomModalProps) {
             type="button"
             onClick={() => handleToggleMode('join')}
             onMouseEnter={handleHover}
-            className={`py-2 px-3 rounded-xl font-game font-black text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-2 ${
+            className={`py-2 px-3 rounded-xl font-game font-black text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-2 cursor-pointer ${
               mode === 'join'
                 ? 'bg-gradient-to-r from-[#35C5E8] to-[#15A2C5] text-[#071B35] shadow-md'
                 : 'text-white/60 hover:text-white'
@@ -401,121 +448,167 @@ export function SetupRoomModal({ isOpen, onClose }: SetupRoomModalProps) {
           </button>
         </div>
 
-        {/* Form Inputs Grid */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 mb-5">
-          {/* Player Tag */}
-          <div>
-            <label className="block font-game text-[11px] font-black uppercase text-white/70 mb-1 tracking-wider">
-              YOUR PLAYER NAME
-            </label>
-            <input
-              type="text"
-              value={playerName}
-              onChange={(e) => setPlayerName(e.target.value)}
-              placeholder="Enter name"
-              className="w-full bg-[#071B35] border-2 border-white/20 rounded-xl px-3.5 py-2.5 font-game font-bold text-white text-sm focus:border-[#B8F34A] outline-none transition-colors"
-            />
+        {errorMessage && (
+          <div
+            role="alert"
+            className="mb-4 p-3 rounded-xl bg-[#FF5D68]/20 border border-[#FF5D68]/50 text-[#FF5D68] text-xs font-game font-bold flex items-center gap-2"
+          >
+            <AlertCircle className="w-4 h-4 shrink-0" />
+            <span>{errorMessage}</span>
           </div>
+        )}
 
-          {/* Room Code */}
-          <div>
-            <label className="block font-game text-[11px] font-black uppercase text-white/70 mb-1 tracking-wider">
-              {mode === 'create' ? 'ROOM CODE (AUTO-GENERATED)' : 'ENTER 6-DIGIT ROOM CODE'}
-            </label>
-            <input
-              type="text"
-              value={roomCode}
-              onChange={(e) => setRoomCode(e.target.value.toUpperCase())}
-              placeholder="e.g. BID2026"
-              className="w-full bg-[#071B35] border-2 border-white/20 rounded-xl px-3.5 py-2.5 font-numbers font-black text-[#FFC94A] text-sm tracking-wider uppercase focus:border-[#FFC94A] outline-none transition-colors"
-            />
-          </div>
-        </div>
-
-        {/* Franchise Selection Section */}
-        <div className="mb-5">
-          <div className="flex items-center justify-between mb-2">
-            <label className="font-game text-[11px] font-black uppercase text-white/80 tracking-wider">
-              PICK YOUR FRANCHISE (10 AVAILABLE)
-            </label>
-            <span className="font-game text-xs font-black text-[#B8F34A]">
-              SELECTED: {selectedFranchise.name}
-            </span>
-          </div>
-
-          {/* Horizontal scrollable / grid of 10 franchises */}
-          <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 max-h-48 overflow-y-auto p-1 bg-[#071B35]/70 rounded-2xl border border-white/15">
-            {INITIAL_FRANCHISES.map((f) => {
-              const isSelected = f.id === selectedFranchiseId;
-              return (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => handleSelectFranchise(f.id)}
-                  onMouseEnter={handleHover}
-                  className={`p-2.5 rounded-xl border-2 transition-all flex flex-col items-center text-center cursor-pointer relative ${
-                    isSelected
-                      ? 'border-[#B8F34A] bg-[#B8F34A]/15 shadow-[0_0_15px_rgba(184,243,74,0.3)] scale-[1.02]'
-                      : 'border-white/10 hover:border-white/30 bg-[#071B35]'
-                  }`}
-                >
-                  <FranchiseBadge
-                    shortName={f.shortName}
-                    primaryColor={f.primaryColor}
-                    secondaryColor={f.secondaryColor}
-                    size="sm"
-                    isActive={isSelected}
-                  />
-                  <span className="font-game font-black text-[11px] text-white mt-1.5 truncate max-w-full">
-                    {f.shortName}
-                  </span>
-                  <span className="font-numbers text-[9px] text-[#35C5E8]">
-                    {formatCrores(f.purse)}
-                  </span>
-                  {isSelected && (
-                    <div className="absolute top-1 right-1 w-4 h-4 rounded-full bg-[#B8F34A] text-[#071B35] flex items-center justify-center">
-                      <Check className="w-2.5 h-2.5 stroke-[3]" />
-                    </div>
-                  )}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Selected Franchise Summary Bar */}
-        <div className="bg-[#071B35] border border-white/15 rounded-2xl p-3 flex items-center justify-between gap-3 mb-5">
-          <div className="flex items-center gap-3">
-            <FranchiseBadge
-              shortName={selectedFranchise.shortName}
-              primaryColor={selectedFranchise.primaryColor}
-              secondaryColor={selectedFranchise.secondaryColor}
-              size="md"
-            />
+        <form onSubmit={handleEnterLobby} className="space-y-4">
+          {/* Form Inputs Grid */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            {/* Player Tag */}
             <div>
-              <h4 className="font-game font-black text-xs sm:text-sm text-white uppercase">
-                {selectedFranchise.name}
-              </h4>
-              <p className="text-[11px] text-white/60">
-                Purse: <span className="text-[#B8F34A] font-bold">{formatCrores(selectedFranchise.purse)}</span> • Slots: 18-25
-              </p>
+              <label className="block font-game text-[11px] font-black uppercase text-white/70 mb-1 tracking-wider">
+                YOUR USERNAME
+              </label>
+              <input
+                type="text"
+                required
+                minLength={2}
+                maxLength={30}
+                value={playerName}
+                onChange={(e) => setPlayerName(e.target.value)}
+                placeholder="e.g. AuctioneerPro"
+                className="w-full bg-[#071B35] border-2 border-white/20 rounded-xl px-3.5 py-2.5 font-game font-bold text-white text-sm focus:border-[#B8F34A] outline-none transition-colors"
+              />
             </div>
-          </div>
-          <span className="text-[10px] font-game font-bold uppercase text-[#FF8138] bg-[#FF8138]/10 border border-[#FF8138]/30 px-2.5 py-1 rounded-lg">
-            READY TO BID
-          </span>
-        </div>
 
-        {/* Action Button: ENTER AUCTION */}
-        <button
-          onClick={handleEnterAuction}
-          onMouseEnter={handleHover}
-          className="arcade-btn arcade-btn-green w-full py-3.5 text-base sm:text-lg flex items-center justify-center gap-3 tracking-wider shadow-[0_6px_0_#5E9911,0_12px_28px_rgba(184,243,74,0.45)]"
-        >
-          <Gavel className="w-5 h-5 text-[#071B35]" />
-          <span>ENTER AUCTION ARENA</span>
-          <ArrowRight className="w-5 h-5 text-[#071B35]" />
-        </button>
+            {mode === 'create' ? (
+              <div>
+                <label className="block font-game text-[11px] font-black uppercase text-white/70 mb-1 tracking-wider">
+                  ROOM NAME
+                </label>
+                <input
+                  type="text"
+                  required
+                  minLength={2}
+                  maxLength={60}
+                  value={roomName}
+                  onChange={(e) => setRoomName(e.target.value)}
+                  placeholder="e.g. Premier Clash 2026"
+                  className="w-full bg-[#071B35] border-2 border-white/20 rounded-xl px-3.5 py-2.5 font-game font-bold text-white text-sm focus:border-[#B8F34A] outline-none transition-colors"
+                />
+              </div>
+            ) : (
+              <div>
+                <label className="block font-game text-[11px] font-black uppercase text-white/70 mb-1 tracking-wider">
+                  ROOM INVITATION CODE
+                </label>
+                <input
+                  type="text"
+                  required
+                  minLength={4}
+                  maxLength={12}
+                  value={roomCode}
+                  onChange={(e) =>
+                    setRoomCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''))
+                  }
+                  placeholder="e.g. K7M9P2X4"
+                  className="w-full bg-[#071B35] border-2 border-white/20 rounded-xl px-3.5 py-2.5 font-numbers font-black text-[#FFC94A] text-sm tracking-wider uppercase focus:border-[#FFC94A] outline-none transition-colors"
+                />
+              </div>
+            )}
+          </div>
+
+          {/* Optional Host Franchise Selection (Create mode; Join selects in lobby) */}
+          {mode === 'create' && (
+            <div>
+              <div className="flex items-center justify-between mb-2">
+                <label className="font-game text-[11px] font-black uppercase text-white/80 tracking-wider">
+                  FRANCHISE (OPTIONAL NOW — OR PICK IN LOBBY)
+                </label>
+                <span className="font-game text-xs font-black text-[#B8F34A]">
+                  {selectedFranchise ? `SELECTED: ${selectedFranchise.shortName}` : 'PICK IN LOBBY'}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 max-h-48 overflow-y-auto p-1 bg-[#071B35]/70 rounded-2xl border border-white/15">
+                {FRANCHISE_CATALOG.map((f) => {
+                  const isSelected = f.id === selectedFranchiseId;
+                  return (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => handleSelectFranchise(f.id)}
+                      onMouseEnter={handleHover}
+                      className={`p-2.5 rounded-xl border-2 transition-all flex flex-col items-center text-center cursor-pointer relative ${
+                        isSelected
+                          ? 'bg-white/10 shadow-[0_0_15px_rgba(184,243,74,0.3)] scale-[1.02]'
+                          : 'border-white/10 hover:border-white/30 bg-[#071B35]'
+                      }`}
+                      style={isSelected ? { borderColor: f.primaryColor } : undefined}
+                    >
+                      <FranchiseBadge
+                        shortName={f.shortName}
+                        primaryColor={f.primaryColor}
+                        secondaryColor={f.secondaryColor}
+                        textColor={f.textColor}
+                        size="sm"
+                        isActive={isSelected}
+                      />
+                      <span className="font-game font-black text-[11px] text-white mt-1.5 truncate max-w-full">
+                        {f.shortName}
+                      </span>
+                      <span className="font-numbers text-[9px] text-[#35C5E8]">
+                        {formatCrores(INITIAL_PURSE_CRORES)}
+                      </span>
+                      {isSelected && (
+                        <div className="absolute top-1 right-1 w-4 h-4 rounded-full bg-[#B8F34A] text-[#071B35] flex items-center justify-center">
+                          <Check className="w-2.5 h-2.5 stroke-[3]" />
+                        </div>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Action Button: CREATE/JOIN & ENTER LOBBY */}
+          <button
+            type="submit"
+            disabled={isSubmitting}
+            onMouseEnter={handleHover}
+            className="arcade-btn arcade-btn-green w-full py-3.5 text-base sm:text-lg flex items-center justify-center gap-3 tracking-wider shadow-[0_6px_0_#5E9911,0_12px_28px_rgba(184,243,74,0.45)] cursor-pointer disabled:opacity-60"
+          >
+            {isSubmitting ? (
+              <>
+                <Loader2 className="w-5 h-5 text-[#071B35] animate-spin" />
+                <span>{mode === 'create' ? 'CREATING ROOM...' : 'JOINING ROOM...'}</span>
+              </>
+            ) : (
+              <>
+                <Gavel className="w-5 h-5 text-[#071B35]" />
+                <span>
+                  {mode === 'create' ? 'CREATE ROOM & ENTER LOBBY' : 'JOIN LOBBY'}
+                </span>
+                <ArrowRight className="w-5 h-5 text-[#071B35]" />
+              </>
+            )}
+          </button>
+        </form>
+
+        <div className="mt-4 pt-3 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs font-game text-white/60">
+          <Link
+            href="/rooms"
+            onClick={onClose}
+            className="text-[#35C5E8] hover:underline font-bold"
+          >
+            Advanced Room Settings →
+          </Link>
+          <Link
+            href="/auction/demo"
+            onClick={onClose}
+            className="text-[#FFC94A] hover:underline font-bold"
+          >
+            Practice Solo Demo →
+          </Link>
+        </div>
       </div>
     </div>
   );

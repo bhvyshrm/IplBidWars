@@ -13,7 +13,7 @@ import {
   Clock,
 } from 'lucide-react';
 import { FRANCHISE_CATALOG, getFranchiseById } from '@/lib/franchises';
-import { getSetMeta } from '@/lib/auction-rules';
+import { getSetMeta, isRulesVersionCurrent } from '@/lib/auction-rules';
 import type { PublicRoomSnapshot } from '@/lib/services/room-service';
 import type { SetOverviewSummary } from '@/lib/set-overview';
 
@@ -46,8 +46,16 @@ export function HostPreAuctionPanel({
   const readyCount = room.participants.filter((p) => p.isReady).length;
   const acknowledgedCount = room.participants.filter(
     (p) =>
-      p.rulesAcknowledged && p.acknowledgedRulesVersion === room.rulesVersion
+      p.rulesAcknowledged &&
+      isRulesVersionCurrent(p.acknowledgedRulesVersion, room.rulesVersion)
   ).length;
+  const pendingRulesNames = room.participants
+    .filter(
+      (p) =>
+        !p.rulesAcknowledged ||
+        !isRulesVersionCurrent(p.acknowledgedRulesVersion, room.rulesVersion)
+    )
+    .map((p) => p.displayName);
   const selectedFranchisesCount = room.participants.filter(
     (p) => Boolean(p.selectedFranchise)
   ).length;
@@ -219,7 +227,7 @@ export function HostPreAuctionPanel({
             const f = getFranchiseById(p.selectedFranchise);
             const acked =
               p.rulesAcknowledged &&
-              p.acknowledgedRulesVersion === room.rulesVersion;
+              isRulesVersionCurrent(p.acknowledgedRulesVersion, room.rulesVersion);
             return (
               <div
                 key={p.id}
@@ -304,6 +312,11 @@ export function HostPreAuctionPanel({
             <span className="text-[11px] font-game text-[#FF8138] mt-1.5 flex items-center gap-1">
               <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
               <span>{startDisabledReason}</span>
+            </span>
+          )}
+          {pendingRulesNames.length > 0 && (
+            <span className="text-[10px] font-game text-white/65 mt-1">
+              Pending rules acknowledgement: <strong className="text-[#FF8138]">{pendingRulesNames.join(', ')}</strong>
             </span>
           )}
         </div>

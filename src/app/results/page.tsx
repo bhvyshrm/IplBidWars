@@ -90,7 +90,7 @@ export default function AuctionResultsPage() {
           </p>
 
           <div className="flex flex-wrap items-center justify-center gap-3">
-            <Link href="/auction/WARS26">
+            <Link href="/auction/demo">
               <Button size="md" variant="secondary" leftIcon={<RotateCcw className="w-4 h-4 text-[#CCFF00]" />}>
                 Re-Enter Auction Demo
               </Button>
