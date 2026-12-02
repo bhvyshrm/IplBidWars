@@ -1,0 +1,30 @@
+import { NextRequest } from 'next/server';
+import { enterSetInSession } from '@/lib/services/auction-service';
+import { authenticateSinglePlayerHuman } from '@/lib/services/single-player-service';
+import { singlePlayerEnterSetSchema } from '@/lib/validation/single-player';
+import {
+  getSessionTokenFromRequest,
+  handleApiError,
+  parseJsonBody,
+  toAuctionMutationResponse,
+} from '@/lib/api/route-helpers';
+
+export async function POST(
+  request: NextRequest,
+  context: { params: Promise<{ code: string }> }
+) {
+  try {
+    const { code } = await context.params;
+    const sessionToken = getSessionTokenFromRequest(request, code);
+    const { room, participant } = await authenticateSinglePlayerHuman(
+      code,
+      sessionToken
+    );
+
+    const { setCode } = await parseJsonBody(request, singlePlayerEnterSetSchema);
+    const result = await enterSetInSession(room.id, participant.id, setCode);
+    return toAuctionMutationResponse(result);
+  } catch (err) {
+    return handleApiError(err);
+  }
+}

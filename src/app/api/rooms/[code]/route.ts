@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getRoomByCode } from '@/lib/services/room-service';
+import { getRoomByCode, RoomServiceError } from '@/lib/services/room-service';
 import { countAvailablePlayers } from '@/lib/services/player-service';
 import { signSocketToken } from '@/lib/auth/guest-session';
 import {
@@ -18,6 +18,17 @@ export async function GET(
       getRoomByCode(code, sessionToken),
       countAvailablePlayers(),
     ]);
+
+    if (
+      result.room.gameMode === 'single_player' &&
+      !result.currentParticipantId
+    ) {
+      throw new RoomServiceError(
+        'UNAUTHORIZED',
+        'Single-player session requires valid session authentication.',
+        401
+      );
+    }
 
     const socketToken = result.currentParticipantId
       ? signSocketToken(result.currentParticipantId, result.room.id)

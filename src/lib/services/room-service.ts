@@ -4,6 +4,8 @@ import { getDb } from '@/db';
 import {
   rooms,
   participants,
+  type AiDifficulty,
+  type GameMode,
   type RoomRow,
   type ParticipantRow,
   type RoomStatus,
@@ -18,6 +20,7 @@ import {
   initializeAuctionSessionInTx,
   type InitializeAuctionOptions,
 } from '@/lib/services/auction-service';
+import { recordGameplayEventSafe } from '@/lib/services/operations-service';
 import {
   cleanDisplayName,
   normalizeDisplayName,
@@ -61,6 +64,10 @@ export interface PublicParticipant {
   acknowledgedRulesVersion: string | null;
   isHost: boolean;
   isOnline: boolean;
+  isAi: boolean;
+  aiIdentifier: string | null;
+  aiDifficulty: AiDifficulty | null;
+  participantStatus: string;
   joinedAt: string;
   lastSeenAt: string;
 }
@@ -71,6 +78,9 @@ export interface PublicRoomSnapshot {
   name: string;
   hostParticipantId: string | null;
   status: RoomStatus;
+  gameMode: GameMode;
+  aiDifficulty: AiDifficulty | null;
+  aiOpponentCount: number;
   maxParticipants: number;
   purse: number;
   purseInr: number;
@@ -107,12 +117,16 @@ function serializeParticipant(
       : null,
     isHost: row.isHost,
     isOnline: row.isOnline,
+    isAi: row.isAi,
+    aiIdentifier: row.aiIdentifier ?? null,
+    aiDifficulty: (row.aiDifficulty as AiDifficulty | null) ?? null,
+    participantStatus: row.participantStatus,
     joinedAt: row.joinedAt.toISOString(),
     lastSeenAt: row.lastSeenAt.toISOString(),
   };
 }
 
-function serializeRoom(
+export function serializeRoom(
   room: RoomRow,
   participantRows: ParticipantRow[]
 ): PublicRoomSnapshot {
@@ -123,6 +137,9 @@ function serializeRoom(
     name: room.name,
     hostParticipantId: room.hostParticipantId,
     status: room.status,
+    gameMode: (room.gameMode as GameMode) ?? 'multiplayer',
+    aiDifficulty: (room.aiDifficulty as AiDifficulty | null) ?? null,
+    aiOpponentCount: room.aiOpponentCount ?? 0,
     maxParticipants: room.maxParticipants,
     purse: room.virtualPurse,
     purseInr: room.virtualPurseInr,
@@ -139,7 +156,7 @@ function serializeRoom(
   };
 }
 
-function generateRandomRoomCode(): string {
+export function generateRandomRoomCode(): string {
   let code = '';
   for (let i = 0; i < ROOM_CODE_LENGTH; i++) {
     code += ROOM_CODE_ALPHABET[crypto.randomInt(0, ROOM_CODE_ALPHABET.length)];
@@ -147,7 +164,7 @@ function generateRandomRoomCode(): string {
   return code;
 }
 
-function isPgUniqueViolation(err: unknown): boolean {
+export function isPgUniqueViolation(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false;
   const record = err as { code?: string; cause?: { code?: string } };
   return record.code === '23505' || record.cause?.code === '23505';
@@ -155,7 +172,7 @@ function isPgUniqueViolation(err: unknown): boolean {
 
 type DbExecutor = Parameters<Parameters<ReturnType<typeof getDb>['transaction']>[0]>[0] | ReturnType<typeof getDb>;
 
-async function fetchRoomAndParticipants(
+export async function fetchRoomAndParticipants(
   executor: DbExecutor,
   roomId: string
 ): Promise<PublicRoomSnapshot> {
@@ -250,6 +267,13 @@ export async function createRoom(input: CreateRoomInput): Promise<{
         };
       });
 
+      await recordGameplayEventSafe({
+        eventType: 'room_created',
+        gameMode: 'multiplayer',
+        roomId: result.room.id,
+        message: `Multiplayer room #${result.room.code} created.`,
+      });
+
       const socketToken = signSocketToken(result.participantId, result.room.id);
       return {
         ...result,
@@ -327,6 +351,14 @@ export async function joinRoom(
           rejoined: true,
         };
       }
+    }
+
+    if (room.gameMode === 'single_player') {
+      throw new RoomServiceError(
+        'SINGLE_PLAYER_ROOM',
+        'This is a single-player session and cannot be joined as a multiplayer room.',
+        403
+      );
     }
 
     if (room.status !== 'waiting') {
@@ -516,6 +548,14 @@ export async function verifyParticipantMembershipById(
     throw new RoomServiceError('ROOM_NOT_FOUND', 'Room not found.', 404);
   }
 
+  if (room.gameMode === 'single_player') {
+    throw new RoomServiceError(
+      'SINGLE_PLAYER_ROOM',
+      'Single-player sessions cannot be accessed through multiplayer sockets.',
+      403
+    );
+  }
+
   const [participant] = await db
     .select()
     .from(participants)
@@ -551,6 +591,13 @@ export async function selectFranchise(
 
   return db.transaction(async (tx) => {
     const room = await lockRoomById(tx, roomId);
+    if (room.gameMode === 'single_player') {
+      throw new RoomServiceError(
+        'SINGLE_PLAYER_ROOM',
+        'Multiplayer lobby actions are not permitted on single-player sessions.',
+        409
+      );
+    }
     if (room.status !== 'waiting') {
       throw new RoomServiceError(
         'ROOM_LOCKED',
@@ -623,6 +670,13 @@ export async function acknowledgeRules(
 
   return db.transaction(async (tx) => {
     const room = await lockRoomById(tx, roomId);
+    if (room.gameMode === 'single_player') {
+      throw new RoomServiceError(
+        'SINGLE_PLAYER_ROOM',
+        'Multiplayer lobby actions are not permitted on single-player sessions.',
+        409
+      );
+    }
     if (room.status !== 'waiting') {
       throw new RoomServiceError(
         'ROOM_LOCKED',
@@ -680,6 +734,13 @@ export async function toggleReady(
 
   return db.transaction(async (tx) => {
     const room = await lockRoomById(tx, roomId);
+    if (room.gameMode === 'single_player') {
+      throw new RoomServiceError(
+        'SINGLE_PLAYER_ROOM',
+        'Multiplayer lobby actions are not permitted on single-player sessions.',
+        409
+      );
+    }
     if (room.status !== 'waiting') {
       throw new RoomServiceError(
         'ROOM_LOCKED',
@@ -749,6 +810,13 @@ export async function updateRoomSettings(
 
   return db.transaction(async (tx) => {
     const room = await lockRoomById(tx, roomId);
+    if (room.gameMode === 'single_player') {
+      throw new RoomServiceError(
+        'SINGLE_PLAYER_ROOM',
+        'Multiplayer lobby actions are not permitted on single-player sessions.',
+        409
+      );
+    }
     if (room.status !== 'waiting') {
       throw new RoomServiceError(
         'ROOM_LOCKED',
@@ -850,6 +918,13 @@ export async function removeParticipant(
 
   return db.transaction(async (tx) => {
     const room = await lockRoomById(tx, roomId);
+    if (room.gameMode === 'single_player') {
+      throw new RoomServiceError(
+        'SINGLE_PLAYER_ROOM',
+        'Multiplayer lobby actions are not permitted on single-player sessions.',
+        409
+      );
+    }
     if (room.status !== 'waiting') {
       throw new RoomServiceError(
         'ROOM_LOCKED',
@@ -911,6 +986,13 @@ export async function leaveRoom(
 
   return db.transaction(async (tx) => {
     const room = await lockRoomById(tx, roomId);
+    if (room.gameMode === 'single_player') {
+      throw new RoomServiceError(
+        'SINGLE_PLAYER_ROOM',
+        'Single-player sessions cannot be modified via multiplayer room leave.',
+        403
+      );
+    }
 
     const roomParticipants = await tx
       .select()
@@ -973,8 +1055,15 @@ export async function startAuction(
 ): Promise<PublicRoomSnapshot> {
   const db = getDb();
 
-  return db.transaction(async (tx) => {
+  const startedRoom = await db.transaction(async (tx) => {
     const room = await lockRoomById(tx, roomId);
+    if (room.gameMode === 'single_player') {
+      throw new RoomServiceError(
+        'SINGLE_PLAYER_ROOM',
+        'Single-player auctions are already initialized by their session.',
+        409
+      );
+    }
 
     const roomParticipants = await tx
       .select()
@@ -1094,6 +1183,15 @@ export async function startAuction(
 
     return fetchRoomAndParticipants(tx, room.id);
   });
+
+  await recordGameplayEventSafe({
+    eventType: 'auction_started',
+    gameMode: 'multiplayer',
+    roomId: startedRoom.id,
+    message: `Multiplayer auction started for room #${startedRoom.code}.`,
+  });
+
+  return startedRoom;
 }
 
 export async function setParticipantPresence(

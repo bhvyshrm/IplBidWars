@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import { getDb, type AppDatabase } from '@/db';
 import {
+  auctionActivityLog,
   auctionBids,
   auctionFranchiseStates,
   auctionPlayers,
@@ -11,10 +12,14 @@ import {
   players,
   rooms,
   unsoldPlayersLog,
+  type AiDifficulty,
+  type AuctionActivityMetadata,
+  type AuctionFranchiseStateRow,
   type AuctionPlayerStatus,
   type AuctionSessionRow,
   type AuctionSessionStatus,
   type AuctionSetOrderRow,
+  type GameMode,
   type ParticipantRow,
   type PlayerCategoryRole,
   type PlayerRow,
@@ -42,14 +47,26 @@ import {
 } from '@/lib/franchises';
 import { normalizeRoomCode } from '@/lib/validation/rooms';
 import { RoomServiceError } from '@/lib/services/room-service';
+import {
+  computeAiResponseSchedule,
+  pickNextEligibleAiFranchise,
+} from '@/lib/ai/ai-scheduler';
+import { getAiConfigForDifficulty } from '@/lib/ai/ai-config';
+import { getPublicFranchisePersonality } from '@/lib/ai/franchise-personalities';
+import { PlayerEvaluationService } from '@/lib/ai/player-evaluation-service';
+import { PlayerScarcityService } from '@/lib/ai/player-scarcity-service';
+import { SquadAnalysisService } from '@/lib/ai/squad-analysis-service';
 import type {
+  AuctionActivityItem,
+  AuctionActivityType,
   CompletedSetSummary,
   NextSetSummary,
   SetOrderProgress,
   SetOUnsoldEntry,
+  SoloAiInsight,
 } from '@/lib/realtime/auction-types';
 
-type DbExecutor =
+export type DbExecutor =
   | Parameters<Parameters<AppDatabase['transaction']>[0]>[0]
   | AppDatabase;
 
@@ -194,6 +211,10 @@ export interface SerializedAuctionFranchiseState {
   participantId: string;
   managerName: string;
   isOnline: boolean;
+  isAi: boolean;
+  aiIdentifier: string | null;
+  aiDifficulty: AiDifficulty | null;
+  participantStatus: string;
   initialPurse: number;
   initialPurseInr: number;
   remainingPurse: number;
@@ -231,6 +252,10 @@ export interface PublicAuctionSessionSnapshot {
   roomId: string;
   roomCode: string;
   roomName: string;
+  gameMode: GameMode;
+  aiDifficulty: AiDifficulty | null;
+  humanParticipantId: string | null;
+  humanFranchiseId: string | null;
   status: AuctionSessionStatus;
   currentSetCode: string | null;
   currentLotSequence: number;
@@ -250,16 +275,23 @@ export interface PublicAuctionSessionSnapshot {
   leadingParticipantId: string | null;
   passedFranchiseIds: string[];
   startedByParticipantId: string | null;
+  stateVersion: number;
+  nextAiActionAt: string | null;
+  aiPendingFranchiseId: string | null;
+  timerExpiresAt: string | null;
+  createdAt: string;
   startedAt: string;
   updatedAt: string;
   currentPlayer: SerializedAuctionPlayer | null;
   players: SerializedAuctionPlayer[];
   franchises: SerializedAuctionFranchiseState[];
   recentBids: SerializedAuctionBid[];
+  activity: AuctionActivityItem[];
   setOrders: SetOrderProgress[];
   completedSetSummary: CompletedSetSummary | null;
   nextSetSummary: NextSetSummary | null;
   setOUnSoldLog: SetOUnsoldEntry[];
+  soloInsight?: SoloAiInsight | null;
 }
 
 export interface InitializeAuctionOptions {
@@ -321,6 +353,14 @@ export async function initializeAuctionSessionInTx(
     prepareInitialAuctionPlayers(eligiblePlayers, options?.initialSetCode);
 
   const initialPurseInr = room.virtualPurseInr || croresToInr(room.virtualPurse);
+  const isSinglePlayer = room.gameMode === 'single_player';
+  const humanParticipant = isSinglePlayer
+    ? roomParticipants.find((p) => p.id === hostParticipantId && !p.isAi) ??
+      roomParticipants.find((p) => !p.isAi)
+    : null;
+  const humanFranchiseId = humanParticipant?.selectedFranchise
+    ? normalizeFranchiseId(humanParticipant.selectedFranchise)
+    : null;
 
   const [createdSession] = await tx
     .insert(auctionSessions)
@@ -345,6 +385,10 @@ export async function initializeAuctionSessionInTx(
       leadingParticipantId: null,
       passedFranchiseIds: [],
       startedByParticipantId: hostParticipantId,
+      gameMode: (room.gameMode as GameMode) ?? 'multiplayer',
+      aiDifficulty: (room.aiDifficulty as AiDifficulty | null) ?? null,
+      humanParticipantId: humanParticipant?.id ?? null,
+      humanFranchiseId,
     })
     .returning();
 
@@ -363,6 +407,10 @@ export async function initializeAuctionSessionInTx(
       spentInr: 0,
       playersPurchased: 0,
       remainingSquadSlots: room.maxSquadSize,
+      isAi: participant.isAi,
+      aiIdentifier: participant.aiIdentifier ?? null,
+      aiDifficulty: participant.aiDifficulty ?? null,
+      participantStatus: participant.participantStatus ?? 'active',
     };
   });
 
@@ -394,18 +442,47 @@ export async function initializeAuctionSessionInTx(
     await options.beforeFinalizeForTest();
   }
 
-  await tx
+  const now = nextActivityTimestamp();
+  const initialTimerExpiresAt = isSinglePlayer
+    ? new Date(now.getTime() + room.auctionTimerDuration * 1000)
+    : null;
+
+  const [activeSession] = await tx
     .update(auctionSessions)
     .set({
       status: 'active',
-      updatedAt: new Date(),
+      stateVersion: 1,
+      timerExpiresAt: initialTimerExpiresAt,
+      updatedAt: now,
     })
-    .where(eq(auctionSessions.id, createdSession.id));
+    .where(eq(auctionSessions.id, createdSession.id))
+    .returning();
+
+  const firstPlayer = orderedPlayers[0];
+  if (firstPlayer) {
+    await recordActivityInTx(tx, {
+      auctionSessionId: createdSession.id,
+      eventType: 'LOT_OPEN',
+      playerId: firstPlayer.id,
+      playerName: firstPlayer.fullName,
+      amount: Number(firstPlayer.basePrice),
+      message: `Lot #1: ${firstPlayer.fullName} (${firstPlayer.playerCode ?? `Set ${firstPlayer.setCode}`}) opened at base price ${formatCroresText(Number(firstPlayer.basePrice))}.`,
+    });
+  }
+
+  if (isSinglePlayer && activeSession) {
+    await syncSinglePlayerAiScheduleInTx(tx, activeSession, {
+      playerName: firstPlayer?.fullName,
+      playerId: firstPlayer?.id,
+      isOverseasPlayer: Boolean(firstPlayer?.isOverseas),
+      logConsidering: true,
+    });
+  }
 
   return createdSession.id;
 }
 
-async function buildSessionSnapshot(
+export async function buildSessionSnapshot(
   executor: DbExecutor,
   room: RoomRow
 ): Promise<PublicAuctionSessionSnapshot | null> {
@@ -459,6 +536,13 @@ async function buildSessionSnapshot(
     .from(auctionSetOrders)
     .where(eq(auctionSetOrders.auctionSessionId, session.id))
     .orderBy(asc(auctionSetOrders.initializedAt));
+
+  const activityRows = await executor
+    .select()
+    .from(auctionActivityLog)
+    .where(eq(auctionActivityLog.auctionSessionId, session.id))
+    .orderBy(desc(auctionActivityLog.createdAt))
+    .limit(60);
 
   const serializedPlayers: SerializedAuctionPlayer[] = playerEntries.map(
     ({ auctionPlayer, player }) => ({
@@ -523,6 +607,14 @@ async function buildSessionSnapshot(
         participantId: state.participantId,
         managerName: participant.displayName,
         isOnline: participant.isOnline,
+        isAi: state.isAi || participant.isAi,
+        aiIdentifier: state.aiIdentifier ?? participant.aiIdentifier ?? null,
+        aiDifficulty:
+          (state.aiDifficulty as AiDifficulty | null) ??
+          (participant.aiDifficulty as AiDifficulty | null) ??
+          null,
+        participantStatus:
+          state.participantStatus ?? participant.participantStatus ?? 'active',
         initialPurse: inrToCrores(initialPurseInr),
         initialPurseInr,
         remainingPurse: inrToCrores(remainingPurseInr),
@@ -628,11 +720,242 @@ async function buildSessionSnapshot(
     }
   }
 
+  const resolvedGameMode =
+    (session.gameMode as GameMode) ??
+    (room.gameMode as GameMode) ??
+    'multiplayer';
+  const resolvedAiDifficulty =
+    (session.aiDifficulty as AiDifficulty | null) ??
+    (room.aiDifficulty as AiDifficulty | null) ??
+    null;
+
+  let soloInsight: SoloAiInsight | null = null;
+  if (resolvedGameMode === 'single_player' && currentPlayer) {
+    const evalConfig = getAiConfigForDifficulty(
+      resolvedAiDifficulty ?? 'medium',
+      {
+        minSquadSize: session.minSquadSize,
+        maxSquadSize: session.maxSquadSize,
+      }
+    );
+    const currentPlayerEval = PlayerEvaluationService.evaluatePlayer(
+      {
+        playerId: currentPlayer.playerId,
+        playerCode: currentPlayer.playerCode,
+        fullName: currentPlayer.fullName,
+        setCode: currentPlayer.setCode,
+        playerTier: currentPlayer.playerTier,
+        nationality: currentPlayer.nationality,
+        priceTier: currentPlayer.priceTier,
+        primaryRole: currentPlayer.primaryRole,
+        battingStyle: currentPlayer.battingStyle,
+        bowlingStyle: currentPlayer.bowlingStyle,
+        isCapped: currentPlayer.isCapped,
+        isOverseas: currentPlayer.isOverseas,
+        age: currentPlayer.age,
+        basePriceCrores: currentPlayer.basePrice,
+        basePriceInr: currentPlayer.basePriceInr,
+        stats: currentPlayer.stats,
+      },
+      evalConfig
+    );
+
+    const remainingPool = PlayerScarcityService.summarizeRemainingPool(
+      serializedPlayers
+        .filter((p) => p.status === 'upcoming' || p.status === 'active')
+        .map((p) => ({
+          playerId: p.playerId,
+          primaryRole: p.primaryRole,
+          bowlingStyle: p.bowlingStyle,
+          isOverseas: p.isOverseas,
+          isCapped: p.isCapped,
+        }))
+    );
+
+    const scarcity = PlayerScarcityService.assessPlayerScarcity(
+      {
+        playerId: currentPlayer.playerId,
+        playerCode: currentPlayer.playerCode,
+        fullName: currentPlayer.fullName,
+        setCode: currentPlayer.setCode,
+        playerTier: currentPlayer.playerTier,
+        nationality: currentPlayer.nationality,
+        priceTier: currentPlayer.priceTier,
+        primaryRole: currentPlayer.primaryRole,
+        battingStyle: currentPlayer.battingStyle,
+        bowlingStyle: currentPlayer.bowlingStyle,
+        isCapped: currentPlayer.isCapped,
+        isOverseas: currentPlayer.isOverseas,
+        age: currentPlayer.age,
+        basePriceCrores: currentPlayer.basePrice,
+        basePriceInr: currentPlayer.basePriceInr,
+        stats: currentPlayer.stats,
+      },
+      remainingPool
+    );
+
+    const humanFranchise = session.humanFranchiseId
+      ? serializedFranchises.find(
+          (f) => f.franchiseId === session.humanFranchiseId
+        )
+      : undefined;
+
+    let humanSquadNeeds: SoloAiInsight['humanSquadNeeds'];
+    if (humanFranchise) {
+      const humanPurchases = serializedPlayers.filter(
+        (p) =>
+          p.status === 'sold' &&
+          p.winningFranchiseId === humanFranchise.franchiseId
+      );
+      const humanSquad = SquadAnalysisService.analyzeSquad(
+        {
+          franchiseId: humanFranchise.franchiseId,
+          shortName: humanFranchise.shortName,
+          participantId: humanFranchise.participantId,
+          aiIdentifier: 'human',
+          difficulty: resolvedAiDifficulty ?? 'medium',
+          participantStatus: humanFranchise.participantStatus,
+          remainingPurseInr: humanFranchise.remainingPurseInr,
+          initialPurseInr: humanFranchise.initialPurseInr,
+          playersPurchased: humanFranchise.playersPurchased,
+          remainingSquadSlots: humanFranchise.remainingSquadSlots,
+          overseasCount: humanPurchases.filter((p) => p.isOverseas).length,
+          purchasedPlayers: humanPurchases.map((p) => ({
+            playerId: p.playerId,
+            primaryRole: p.primaryRole,
+            bowlingStyle: p.bowlingStyle,
+            isOverseas: p.isOverseas,
+            isCapped: p.isCapped,
+            priceInr:
+              p.finalSellingPriceInr ?? croresToInr(p.finalSellingPrice ?? 0),
+          })),
+        },
+        evalConfig
+      );
+      const roleNeedScoreForCurrentPlayer =
+        humanSquad.roleNeedScores[currentPlayer.primaryRole] ?? 50;
+      const expectedRoleFit =
+        roleNeedScoreForCurrentPlayer <= 22
+          ? 'redundant'
+          : currentPlayerEval.overallQualityScore >= 72 &&
+            roleNeedScoreForCurrentPlayer >= 78
+          ? 'core_starter'
+          : roleNeedScoreForCurrentPlayer >= 60
+          ? 'key_specialist'
+          : 'squad_depth';
+
+      const recommendedFitSummary =
+        humanSquad.missingWicketkeeper && currentPlayer.primaryRole === 'Wicketkeeper'
+          ? 'Fills your mandatory primary Wicketkeeper vacancy.'
+          : currentPlayerEval.bowlingCategory === 'spin' && humanSquad.missingSpinOption
+          ? 'Addresses your frontline Spin bowling gap.'
+          : currentPlayerEval.bowlingCategory === 'pace' && humanSquad.missingPaceOption
+          ? 'Strengthens your frontline Pace attack.'
+          : expectedRoleFit === 'redundant'
+          ? `Role depth already covered (${humanSquad.countsByRole[currentPlayer.primaryRole]} on roster).`
+          : `Adds ${expectedRoleFit.replace('_', ' ')} cover (${roleNeedScoreForCurrentPlayer}/100 fit).`;
+
+      humanSquadNeeds = {
+        missingRoles: humanSquad.missingRoles,
+        weakRoles: humanSquad.weakRoles,
+        insufficientBowlingDepth: humanSquad.insufficientBowlingDepth,
+        insufficientBattingDepth: humanSquad.insufficientBattingDepth,
+        missingWicketkeeper: humanSquad.missingWicketkeeper,
+        missingSpinOption: humanSquad.missingSpinOption,
+        missingPaceOption: humanSquad.missingPaceOption,
+        roleNeedScoreForCurrentPlayer,
+        countsByRole: humanSquad.countsByRole,
+        paceBowlers: humanSquad.paceBowlers,
+        spinners: humanSquad.spinners,
+        overseasPlayers: humanSquad.overseasPlayers,
+        indianPlayers: humanSquad.indianPlayers,
+        cappedPlayers: humanSquad.cappedPlayers,
+        uncappedPlayers: humanSquad.uncappedPlayers,
+        expectedRoleFit,
+        recommendedFitSummary,
+      };
+    }
+
+    // Non-sensitive public squad composition & general role needs for AI rivals (no secret limits/bids)
+    const aiPublicSquadFits = serializedFranchises
+      .filter((f) => f.isAi)
+      .map((aiFranchise) => {
+        const aiPurchases = serializedPlayers.filter(
+          (p) => p.status === 'sold' && p.winningFranchiseId === aiFranchise.franchiseId
+        );
+        const aiSquad = SquadAnalysisService.analyzeSquad(
+          {
+            franchiseId: aiFranchise.franchiseId,
+            shortName: aiFranchise.shortName,
+            participantId: aiFranchise.participantId,
+            aiIdentifier: aiFranchise.aiIdentifier ?? `ai-${aiFranchise.franchiseId}`,
+            difficulty: resolvedAiDifficulty ?? 'medium',
+            participantStatus: aiFranchise.participantStatus,
+            remainingPurseInr: aiFranchise.remainingPurseInr,
+            initialPurseInr: aiFranchise.initialPurseInr,
+            playersPurchased: aiFranchise.playersPurchased,
+            remainingSquadSlots: aiFranchise.remainingSquadSlots,
+            overseasCount: aiPurchases.filter((p) => p.isOverseas).length,
+            purchasedPlayers: aiPurchases.map((p) => ({
+              playerId: p.playerId,
+              primaryRole: p.primaryRole,
+              bowlingStyle: p.bowlingStyle,
+              isOverseas: p.isOverseas,
+              isCapped: p.isCapped,
+              priceInr:
+                p.finalSellingPriceInr ?? croresToInr(p.finalSellingPrice ?? 0),
+            })),
+          },
+          evalConfig
+        );
+        const pubPersonality = getPublicFranchisePersonality(aiFranchise.franchiseId);
+        return {
+          franchiseId: aiFranchise.franchiseId,
+          shortName: aiFranchise.shortName,
+          slotsFilled: aiFranchise.playersPurchased,
+          remainingSlots: aiFranchise.remainingSquadSlots,
+          overseasFilled: aiSquad.overseasPlayers,
+          missingRoles: aiSquad.missingRoles,
+          missingWicketkeeper: aiSquad.missingWicketkeeper,
+          missingSpinOption: aiSquad.missingSpinOption,
+          missingPaceOption: aiSquad.missingPaceOption,
+          personalityName: pubPersonality.personalityName,
+        };
+      });
+
+    soloInsight = {
+      playerId: currentPlayer.playerId,
+      overallQualityScore: currentPlayerEval.overallQualityScore,
+      confidenceLevel: currentPlayerEval.confidenceLevel,
+      dataCompleteness: currentPlayerEval.dataCompleteness,
+      hasVerifiedStats: Boolean(currentPlayer.stats),
+      bowlingCategory: currentPlayerEval.bowlingCategory,
+      battingScore: currentPlayerEval.battingScore,
+      bowlingScore: currentPlayerEval.bowlingScore,
+      allRoundScore: currentPlayerEval.allRoundScore,
+      wicketkeepingScore: currentPlayerEval.wicketkeepingScore,
+      recentFormScore: currentPlayerEval.recentFormScore,
+      iplSuitabilityScore: currentPlayerEval.iplSuitabilityScore,
+      versatilityScore: currentPlayerEval.versatilityScore,
+      riskScore: currentPlayerEval.riskScore,
+      strengths: currentPlayerEval.strengths,
+      concerns: currentPlayerEval.concerns,
+      explanation: currentPlayerEval.explanation,
+      scarcity,
+      humanSquadNeeds,
+      aiPublicSquadFits,
+    };
+  }
+
   return {
     id: session.id,
     roomId: room.id,
     roomCode: room.code,
     roomName: room.name,
+    gameMode: resolvedGameMode,
+    aiDifficulty: resolvedAiDifficulty,
+    humanParticipantId: session.humanParticipantId ?? null,
+    humanFranchiseId: session.humanFranchiseId ?? null,
     status: session.status,
     currentSetCode,
     currentLotSequence: session.currentLotSequence,
@@ -652,6 +975,15 @@ async function buildSessionSnapshot(
     leadingParticipantId: session.leadingParticipantId ?? null,
     passedFranchiseIds: session.passedFranchiseIds ?? [],
     startedByParticipantId: session.startedByParticipantId,
+    stateVersion: session.stateVersion ?? 1,
+    nextAiActionAt: session.nextAiActionAt
+      ? session.nextAiActionAt.toISOString()
+      : null,
+    aiPendingFranchiseId: session.aiPendingFranchiseId ?? null,
+    timerExpiresAt: session.timerExpiresAt
+      ? session.timerExpiresAt.toISOString()
+      : null,
+    createdAt: session.createdAt.toISOString(),
     startedAt: session.startedAt.toISOString(),
     updatedAt: session.updatedAt.toISOString(),
     currentPlayer,
@@ -671,9 +1003,26 @@ async function buildSessionSnapshot(
       sequenceInLot: b.sequenceInLot,
       createdAt: b.createdAt.toISOString(),
     })),
+    activity: activityRows.map((row) => ({
+      id: row.id,
+      timestamp: row.createdAt.toTimeString().slice(0, 8),
+      type: row.eventType as AuctionActivityType,
+      playerId: row.playerId ?? undefined,
+      playerName: row.playerName ?? undefined,
+      franchiseId: row.franchiseId ?? undefined,
+      actorName: row.actorName ?? undefined,
+      isAi: row.isAi,
+      previousAmount:
+        row.previousAmount !== null ? Number(row.previousAmount) : null,
+      amount: row.amount !== null ? Number(row.amount) : null,
+      sequenceInLot: row.sequenceInLot ?? undefined,
+      message: row.message,
+      metadata: row.metadata ?? null,
+    })),
     setOrders,
     completedSetSummary,
     nextSetSummary,
+    soloInsight,
     setOUnSoldLog: setORows.map((row) => ({
       playerId: row.playerId,
       playerCode: row.playerCode,
@@ -750,16 +1099,228 @@ export interface DbMutationError {
 
 export type DbAuctionResult = DbMutationResult | DbMutationError;
 
-function formatCroresText(amount: number): string {
+export function formatCroresText(amount: number): string {
   const lakhs = croresToLakhs(amount);
   if (lakhs < 100 && lakhs > 0) return `₹${lakhs} L`;
   return `₹${(lakhs / 100).toFixed(2)} Cr`;
 }
 
-async function resolveCurrentLotInTx(
+let lastActivityTsMs = 0;
+
+export function nextActivityTimestamp(): Date {
+  const now = Date.now();
+  lastActivityTsMs = now > lastActivityTsMs ? now : lastActivityTsMs + 1;
+  return new Date(lastActivityTsMs);
+}
+
+export async function recordActivityInTx(
+  tx: DbExecutor,
+  params: {
+    auctionSessionId: string;
+    eventType: AuctionActivityType;
+    playerId?: string | null;
+    playerName?: string | null;
+    franchiseId?: string | null;
+    participantId?: string | null;
+    actorName?: string | null;
+    isAi?: boolean;
+    previousAmount?: number | null;
+    amount?: number | null;
+    sequenceInLot?: number | null;
+    message: string;
+    metadata?: AuctionActivityMetadata | null;
+  }
+): Promise<void> {
+  await tx.insert(auctionActivityLog).values({
+    auctionSessionId: params.auctionSessionId,
+    eventType: params.eventType,
+    playerId: params.playerId ?? null,
+    playerName: params.playerName ?? null,
+    franchiseId: params.franchiseId ?? null,
+    participantId: params.participantId ?? null,
+    actorName: params.actorName ?? null,
+    isAi: Boolean(params.isAi),
+    previousAmount:
+      params.previousAmount !== null && params.previousAmount !== undefined
+        ? params.previousAmount.toFixed(2)
+        : null,
+    amount:
+      params.amount !== null && params.amount !== undefined
+        ? params.amount.toFixed(2)
+        : null,
+    sequenceInLot: params.sequenceInLot ?? null,
+    message: params.message,
+    metadata: params.metadata ?? null,
+    createdAt: nextActivityTimestamp(),
+  });
+}
+
+export async function getOverseasCountByFranchiseInTx(
+  tx: DbExecutor,
+  sessionId: string
+): Promise<Map<string, number>> {
+  const map = new Map<string, number>();
+  const soldOverseas = await tx
+    .select({ winningFranchiseId: auctionPlayers.winningFranchiseId })
+    .from(auctionPlayers)
+    .innerJoin(players, eq(auctionPlayers.playerId, players.id))
+    .where(
+      and(
+        eq(auctionPlayers.auctionSessionId, sessionId),
+        eq(auctionPlayers.status, 'sold'),
+        eq(players.isOverseas, true)
+      )
+    );
+  for (const row of soldOverseas) {
+    if (row.winningFranchiseId) {
+      map.set(
+        row.winningFranchiseId,
+        (map.get(row.winningFranchiseId) ?? 0) + 1
+      );
+    }
+  }
+  return map;
+}
+
+export async function syncSinglePlayerAiScheduleInTx(
+  tx: DbExecutor,
+  session: AuctionSessionRow,
+  options?: {
+    franchiseStates?: AuctionFranchiseStateRow[];
+    overseasCountByFranchise?: Map<string, number>;
+    isOverseasPlayer?: boolean;
+    playerId?: string;
+    playerName?: string;
+    afterFranchiseId?: string | null;
+    overrideDelayMs?: number;
+    logConsidering?: boolean;
+  }
+): Promise<{
+  nextAiActionAt: Date | null;
+  aiPendingFranchiseId: string | null;
+}> {
+  if (session.gameMode !== 'single_player') {
+    return { nextAiActionAt: null, aiPendingFranchiseId: null };
+  }
+
+  if (session.status !== 'active') {
+    await tx
+      .update(auctionSessions)
+      .set({
+        nextAiActionAt: null,
+        aiPendingFranchiseId: null,
+      })
+      .where(eq(auctionSessions.id, session.id));
+    return { nextAiActionAt: null, aiPendingFranchiseId: null };
+  }
+
+  const allFranchises =
+    options?.franchiseStates ??
+    (await tx
+      .select()
+      .from(auctionFranchiseStates)
+      .where(eq(auctionFranchiseStates.auctionSessionId, session.id)));
+
+  let isOverseasPlayer = options?.isOverseasPlayer;
+  let playerId = options?.playerId;
+  let playerName = options?.playerName;
+
+  if (isOverseasPlayer === undefined || !playerName) {
+    const [activeLot] = await tx
+      .select({ player: players })
+      .from(auctionPlayers)
+      .innerJoin(players, eq(auctionPlayers.playerId, players.id))
+      .where(
+        and(
+          eq(auctionPlayers.auctionSessionId, session.id),
+          eq(auctionPlayers.sequenceNumber, session.currentLotSequence)
+        )
+      );
+    isOverseasPlayer = Boolean(activeLot?.player.isOverseas);
+    playerId = playerId ?? activeLot?.player.id;
+    playerName = playerName ?? activeLot?.player.fullName;
+  }
+
+  const overseasCounts =
+    options?.overseasCountByFranchise ??
+    (isOverseasPlayer
+      ? await getOverseasCountByFranchiseInTx(tx, session.id)
+      : new Map<string, number>());
+
+  const nextAi = pickNextEligibleAiFranchise(
+    allFranchises.map((f) => ({
+      franchiseId: f.franchiseId,
+      isAi: f.isAi,
+      participantStatus: f.participantStatus,
+      remainingSquadSlots: f.remainingSquadSlots,
+      overseasCount: overseasCounts.get(f.franchiseId) ?? 0,
+    })),
+    {
+      leadingFranchiseId: session.leadingFranchiseId,
+      passedFranchiseIds: session.passedFranchiseIds ?? [],
+      afterFranchiseId: options?.afterFranchiseId,
+      isOverseasPlayer,
+    }
+  );
+
+  if (!nextAi) {
+    await tx
+      .update(auctionSessions)
+      .set({
+        nextAiActionAt: null,
+        aiPendingFranchiseId: null,
+      })
+      .where(eq(auctionSessions.id, session.id));
+    return { nextAiActionAt: null, aiPendingFranchiseId: null };
+  }
+
+  const schedule = computeAiResponseSchedule(session.aiDifficulty, {
+    timerExpiresAtMs: session.timerExpiresAt?.getTime() ?? null,
+    overrideDelayMs: options?.overrideDelayMs,
+    franchiseId: nextAi.franchiseId,
+  });
+
+  await tx
+    .update(auctionSessions)
+    .set({
+      nextAiActionAt: schedule.scheduledAt,
+      aiPendingFranchiseId: nextAi.franchiseId,
+    })
+    .where(eq(auctionSessions.id, session.id));
+
+  if (
+    options?.logConsidering &&
+    nextAi.franchiseId !== session.aiPendingFranchiseId
+  ) {
+    const meta = getFranchiseById(nextAi.franchiseId);
+    const shortName = meta?.shortName ?? nextAi.franchiseId.toUpperCase();
+    const targetLabel = playerName ?? 'the current player';
+    await recordActivityInTx(tx, {
+      auctionSessionId: session.id,
+      eventType: 'AI_CONSIDERING',
+      playerId,
+      playerName,
+      franchiseId: nextAi.franchiseId,
+      actorName: `${shortName} AI`,
+      isAi: true,
+      message: `${shortName} is considering ${targetLabel}.`,
+    });
+  }
+
+  return {
+    nextAiActionAt: schedule.scheduledAt,
+    aiPendingFranchiseId: nextAi.franchiseId,
+  };
+}
+
+export async function resolveCurrentLotInTx(
   tx: DbExecutor,
   session: AuctionSessionRow
 ): Promise<DbMutationResult['resolvedOutcome']> {
+  if (session.status !== 'active') {
+    return undefined;
+  }
+
   const [lotRow] = await tx
     .select({
       auctionPlayer: auctionPlayers,
@@ -852,8 +1413,28 @@ async function resolveCurrentLotInTx(
 
     await tx
       .update(auctionSessions)
-      .set({ updatedAt: new Date() })
+      .set({
+        stateVersion: session.stateVersion + 1,
+        nextAiActionAt: null,
+        aiPendingFranchiseId: null,
+        timerExpiresAt: null,
+        updatedAt: new Date(),
+      })
       .where(eq(auctionSessions.id, session.id));
+
+    const winnerMeta = getFranchiseById(session.leadingFranchiseId);
+    await recordActivityInTx(tx, {
+      auctionSessionId: session.id,
+      eventType: 'SOLD',
+      playerId: player.id,
+      playerName: player.fullName,
+      franchiseId: session.leadingFranchiseId,
+      participantId: session.leadingParticipantId,
+      actorName: winnerMeta?.shortName ?? session.leadingFranchiseId,
+      isAi: winnerState?.isAi ?? false,
+      amount: finalPrice,
+      message: `Player sold to ${winnerMeta?.shortName ?? session.leadingFranchiseId} for ${formatCroresText(finalPrice)}.`,
+    });
 
     return {
       type: 'SOLD',
@@ -916,8 +1497,26 @@ async function resolveCurrentLotInTx(
 
   await tx
     .update(auctionSessions)
-    .set({ updatedAt: new Date() })
+    .set({
+      stateVersion: session.stateVersion + 1,
+      nextAiActionAt: null,
+      aiPendingFranchiseId: null,
+      timerExpiresAt: null,
+      updatedAt: new Date(),
+    })
     .where(eq(auctionSessions.id, session.id));
+
+  await recordActivityInTx(tx, {
+    auctionSessionId: session.id,
+    eventType: 'UNSOLD',
+    playerId: player.id,
+    playerName: player.fullName,
+    amount: 0,
+    message:
+      addedToSetO
+        ? `${player.fullName} went unsold. Recorded in Set O.`
+        : `${player.fullName} went unsold.`,
+  });
 
   return {
     type: 'UNSOLD',
@@ -926,6 +1525,286 @@ async function resolveCurrentLotInTx(
     price: 0,
     addedToSetO,
   };
+}
+
+export async function executeBidInTx(
+  tx: DbExecutor,
+  room: RoomRow,
+  session: AuctionSessionRow,
+  participant: ParticipantRow,
+  franchiseState: AuctionFranchiseStateRow,
+  lotRow: { auctionPlayer: typeof auctionPlayers.$inferSelect; player: PlayerRow },
+  options?: {
+    expectedAmount?: number;
+    overrideAiDelayMs?: number;
+    activityMetadata?: AuctionActivityMetadata | null;
+  }
+): Promise<DbAuctionResult> {
+  const passed = session.passedFranchiseIds ?? [];
+  if (passed.includes(franchiseState.franchiseId)) {
+    return {
+      ok: false,
+      code: 'ALREADY_PASSED',
+      error: 'You passed on this player and cannot re-enter this lot.',
+    };
+  }
+
+  if (session.leadingFranchiseId === franchiseState.franchiseId) {
+    return {
+      ok: false,
+      code: 'ALREADY_LEADING',
+      error: 'Your franchise already holds the highest bid.',
+    };
+  }
+
+  if (lotRow.auctionPlayer.status !== 'active') {
+    return {
+      ok: false,
+      code: 'LOT_NOT_ACTIVE',
+      error: 'Bidding is closed for the current player lot.',
+    };
+  }
+
+  if (franchiseState.remainingSquadSlots <= 0) {
+    return {
+      ok: false,
+      code: 'SQUAD_FULL',
+      error: `Your squad is full (${session.maxSquadSize}/${session.maxSquadSize}).`,
+    };
+  }
+
+  if (lotRow.player.isOverseas) {
+    const [overseasRow] = await tx
+      .select({ count: sql<number>`count(*)::int` })
+      .from(auctionPlayers)
+      .innerJoin(players, eq(auctionPlayers.playerId, players.id))
+      .where(
+        and(
+          eq(auctionPlayers.auctionSessionId, session.id),
+          eq(auctionPlayers.winningFranchiseId, franchiseState.franchiseId),
+          eq(auctionPlayers.status, 'sold'),
+          eq(players.isOverseas, true)
+        )
+      );
+    if (Number(overseasRow?.count ?? 0) >= 8) {
+      return {
+        ok: false,
+        code: 'OVERSEAS_LIMIT',
+        error: 'Overseas limit reached (8/8).',
+      };
+    }
+  }
+
+  const currentBidNum =
+    session.currentBid !== null ? Number(session.currentBid) : null;
+  const basePriceNum = Number(lotRow.auctionPlayer.basePrice);
+  const requiredBid = calculateNextValidBid(currentBidNum, basePriceNum);
+
+  if (
+    options?.expectedAmount !== undefined &&
+    croresToLakhs(options.expectedAmount) !== croresToLakhs(requiredBid)
+  ) {
+    return {
+      ok: false,
+      code: 'STALE_BID',
+      error: `Bid updated! Next valid bid is ${formatCroresText(requiredBid)}.`,
+    };
+  }
+
+  const requiredBidInr = croresToInr(requiredBid);
+  const availablePurseInr = Math.min(
+    franchiseState.remainingPurseInr,
+    croresToInr(Number(franchiseState.remainingPurse))
+  );
+  if (availablePurseInr < requiredBidInr) {
+    const remainingPurseNum = inrToCrores(availablePurseInr);
+    return {
+      ok: false,
+      code: 'INSUFFICIENT_PURSE',
+      error: `Insufficient purse! Need ${formatCroresText(
+        requiredBid
+      )}, remaining ${formatCroresText(remainingPurseNum)}.`,
+    };
+  }
+
+  const [bidCountRow] = await tx
+    .select({ count: sql<number>`count(*)::int` })
+    .from(auctionBids)
+    .where(eq(auctionBids.auctionPlayerId, lotRow.auctionPlayer.id));
+
+  const nextSeqInLot = Number(bidCountRow?.count ?? 0) + 1;
+  const now = nextActivityTimestamp();
+  const nextTimerExpiresAt =
+    room.gameMode === 'single_player'
+      ? new Date(now.getTime() + session.auctionTimerDuration * 1000)
+      : session.timerExpiresAt;
+
+  await tx.insert(auctionBids).values({
+    auctionSessionId: session.id,
+    auctionPlayerId: lotRow.auctionPlayer.id,
+    playerId: lotRow.player.id,
+    franchiseId: franchiseState.franchiseId,
+    participantId: participant.id,
+    bidAmount: requiredBid.toFixed(2),
+    bidAmountInr: requiredBidInr,
+    previousBidAmount: session.currentBid,
+    sequenceInLot: nextSeqInLot,
+  });
+
+  const nextVersion = session.stateVersion + 1;
+  const [updatedSession] = await tx
+    .update(auctionSessions)
+    .set({
+      previousBid: session.currentBid,
+      previousBidInr: session.currentBidInr,
+      currentBid: requiredBid.toFixed(2),
+      currentBidInr: requiredBidInr,
+      leadingFranchiseId: franchiseState.franchiseId,
+      leadingParticipantId: participant.id,
+      stateVersion: nextVersion,
+      timerExpiresAt: nextTimerExpiresAt,
+      updatedAt: now,
+    })
+    .where(eq(auctionSessions.id, session.id))
+    .returning();
+
+  const meta = getFranchiseById(franchiseState.franchiseId);
+  const shortName = meta?.shortName ?? franchiseState.franchiseId.toUpperCase();
+  const bidMessage = participant.isAi
+    ? `${shortName} placed a bid of ${formatCroresText(requiredBid)} on ${lotRow.player.fullName}.`
+    : `${participant.displayName} (${shortName}) placed a bid of ${formatCroresText(requiredBid)} on ${lotRow.player.fullName}.`;
+
+  await recordActivityInTx(tx, {
+    auctionSessionId: session.id,
+    eventType: 'BID',
+    playerId: lotRow.player.id,
+    playerName: lotRow.player.fullName,
+    franchiseId: franchiseState.franchiseId,
+    participantId: participant.id,
+    actorName: participant.displayName,
+    isAi: participant.isAi,
+    previousAmount: currentBidNum,
+    amount: requiredBid,
+    sequenceInLot: nextSeqInLot,
+    message: bidMessage,
+    metadata: options?.activityMetadata ?? null,
+  });
+
+  if (room.gameMode === 'single_player' && updatedSession) {
+    await syncSinglePlayerAiScheduleInTx(tx, updatedSession, {
+      isOverseasPlayer: lotRow.player.isOverseas,
+      playerId: lotRow.player.id,
+      playerName: lotRow.player.fullName,
+      afterFranchiseId: franchiseState.franchiseId,
+      overrideDelayMs: options?.overrideAiDelayMs,
+      logConsidering: false,
+    });
+  }
+
+  const snapshot = (await buildSessionSnapshot(tx, room))!;
+  return { ok: true, session: snapshot };
+}
+
+export async function executePassInTx(
+  tx: DbExecutor,
+  room: RoomRow,
+  session: AuctionSessionRow,
+  caller: AuctionFranchiseStateRow,
+  lotRow: { auctionPlayer: typeof auctionPlayers.$inferSelect; player: PlayerRow },
+  allFranchises: AuctionFranchiseStateRow[],
+  options?: {
+    actorName?: string;
+    isAi?: boolean;
+    overrideAiDelayMs?: number;
+    activityMetadata?: AuctionActivityMetadata | null;
+  }
+): Promise<DbAuctionResult> {
+  if (session.leadingFranchiseId === caller.franchiseId) {
+    return {
+      ok: false,
+      code: 'CANNOT_PASS_LEADING',
+      error: 'You cannot pass while holding the leading bid.',
+    };
+  }
+
+  const passed = session.passedFranchiseIds ?? [];
+  if (passed.includes(caller.franchiseId)) {
+    return {
+      ok: false,
+      code: 'ALREADY_PASSED',
+      error: 'You have already passed on this player.',
+    };
+  }
+
+  const nextPassed = [...passed, caller.franchiseId];
+  const nextVersion = session.stateVersion + 1;
+  const [updatedSession] = await tx
+    .update(auctionSessions)
+    .set({
+      passedFranchiseIds: nextPassed,
+      stateVersion: nextVersion,
+      updatedAt: new Date(),
+    })
+    .where(eq(auctionSessions.id, session.id))
+    .returning();
+
+  const meta = getFranchiseById(caller.franchiseId);
+  const shortName = meta?.shortName ?? caller.franchiseId.toUpperCase();
+  const isAi = options?.isAi ?? caller.isAi;
+  await recordActivityInTx(tx, {
+    auctionSessionId: session.id,
+    eventType: 'PASS',
+    playerId: lotRow.player.id,
+    playerName: lotRow.player.fullName,
+    franchiseId: caller.franchiseId,
+    participantId: caller.participantId,
+    actorName: options?.actorName ?? (isAi ? `${shortName} AI` : shortName),
+    isAi,
+    message: `${shortName} has passed on ${lotRow.player.fullName}.`,
+    metadata: options?.activityMetadata ?? null,
+  });
+
+  const overseasCountByFranchise = lotRow.player.isOverseas
+    ? await getOverseasCountByFranchiseInTx(tx, session.id)
+    : new Map<string, number>();
+
+  const eligibleOthers = allFranchises.filter((f) => {
+    if (f.franchiseId === session.leadingFranchiseId) return false;
+    if (f.remainingSquadSlots <= 0) return false;
+    if (
+      lotRow.player.isOverseas &&
+      (overseasCountByFranchise.get(f.franchiseId) ?? 0) >= 8
+    ) {
+      return false;
+    }
+    return true;
+  });
+
+  let resolvedOutcome: DbMutationResult['resolvedOutcome'];
+  if (eligibleOthers.every((f) => nextPassed.includes(f.franchiseId))) {
+    resolvedOutcome = await resolveCurrentLotInTx(
+      tx,
+      updatedSession ?? {
+        ...session,
+        passedFranchiseIds: nextPassed,
+        stateVersion: nextVersion,
+      }
+    );
+  } else if (room.gameMode === 'single_player' && updatedSession) {
+    await syncSinglePlayerAiScheduleInTx(tx, updatedSession, {
+      franchiseStates: allFranchises,
+      overseasCountByFranchise,
+      isOverseasPlayer: lotRow.player.isOverseas,
+      playerId: lotRow.player.id,
+      playerName: lotRow.player.fullName,
+      afterFranchiseId: caller.franchiseId,
+      overrideDelayMs: options?.overrideAiDelayMs,
+      logConsidering: false,
+    });
+  }
+
+  const snapshot = (await buildSessionSnapshot(tx, room))!;
+  return { ok: true, session: snapshot, resolvedOutcome };
 }
 
 export async function placeBidInSession(
@@ -1008,23 +1887,6 @@ export async function placeBidInSession(
       };
     }
 
-    const passed = session.passedFranchiseIds ?? [];
-    if (passed.includes(franchiseState.franchiseId)) {
-      return {
-        ok: false,
-        code: 'ALREADY_PASSED',
-        error: 'You passed on this player and cannot re-enter this lot.',
-      };
-    }
-
-    if (session.leadingFranchiseId === franchiseState.franchiseId) {
-      return {
-        ok: false,
-        code: 'ALREADY_LEADING',
-        error: 'Your franchise already holds the highest bid.',
-      };
-    }
-
     const [lotRow] = await tx
       .select({
         auctionPlayer: auctionPlayers,
@@ -1040,7 +1902,7 @@ export async function placeBidInSession(
       )
       .for('update');
 
-    if (!lotRow || lotRow.auctionPlayer.status !== 'active') {
+    if (!lotRow) {
       return {
         ok: false,
         code: 'LOT_NOT_ACTIVE',
@@ -1048,102 +1910,9 @@ export async function placeBidInSession(
       };
     }
 
-    if (franchiseState.remainingSquadSlots <= 0) {
-      return {
-        ok: false,
-        code: 'SQUAD_FULL',
-        error: `Your squad is full (${session.maxSquadSize}/${session.maxSquadSize}).`,
-      };
-    }
-
-    if (lotRow.player.isOverseas) {
-      const [overseasRow] = await tx
-        .select({ count: sql<number>`count(*)::int` })
-        .from(auctionPlayers)
-        .innerJoin(players, eq(auctionPlayers.playerId, players.id))
-        .where(
-          and(
-            eq(auctionPlayers.auctionSessionId, session.id),
-            eq(auctionPlayers.winningFranchiseId, franchiseState.franchiseId),
-            eq(auctionPlayers.status, 'sold'),
-            eq(players.isOverseas, true)
-          )
-        );
-      if (Number(overseasRow?.count ?? 0) >= 8) {
-        return {
-          ok: false,
-          code: 'OVERSEAS_LIMIT',
-          error: 'Overseas limit reached (8/8).',
-        };
-      }
-    }
-
-    const currentBidNum =
-      session.currentBid !== null ? Number(session.currentBid) : null;
-    const basePriceNum = Number(lotRow.auctionPlayer.basePrice);
-    const requiredBid = calculateNextValidBid(currentBidNum, basePriceNum);
-
-    if (
-      expectedAmount !== undefined &&
-      croresToLakhs(expectedAmount) !== croresToLakhs(requiredBid)
-    ) {
-      return {
-        ok: false,
-        code: 'STALE_BID',
-        error: `Bid updated! Next valid bid is ${formatCroresText(requiredBid)}.`,
-      };
-    }
-
-    const requiredBidInr = croresToInr(requiredBid);
-    const availablePurseInr = Math.min(
-      franchiseState.remainingPurseInr,
-      croresToInr(Number(franchiseState.remainingPurse))
-    );
-    if (availablePurseInr < requiredBidInr) {
-      const remainingPurseNum = inrToCrores(availablePurseInr);
-      return {
-        ok: false,
-        code: 'INSUFFICIENT_PURSE',
-        error: `Insufficient purse! Need ${formatCroresText(
-          requiredBid
-        )}, remaining ${formatCroresText(remainingPurseNum)}.`,
-      };
-    }
-
-    const [bidCountRow] = await tx
-      .select({ count: sql<number>`count(*)::int` })
-      .from(auctionBids)
-      .where(eq(auctionBids.auctionPlayerId, lotRow.auctionPlayer.id));
-
-    const nextSeqInLot = Number(bidCountRow?.count ?? 0) + 1;
-
-    await tx.insert(auctionBids).values({
-      auctionSessionId: session.id,
-      auctionPlayerId: lotRow.auctionPlayer.id,
-      playerId: lotRow.player.id,
-      franchiseId: franchiseState.franchiseId,
-      participantId,
-      bidAmount: requiredBid.toFixed(2),
-      bidAmountInr: requiredBidInr,
-      previousBidAmount: session.currentBid,
-      sequenceInLot: nextSeqInLot,
+    return executeBidInTx(tx, room, session, participant, franchiseState, lotRow, {
+      expectedAmount,
     });
-
-    await tx
-      .update(auctionSessions)
-      .set({
-        previousBid: session.currentBid,
-        previousBidInr: session.currentBidInr,
-        currentBid: requiredBid.toFixed(2),
-        currentBidInr: requiredBidInr,
-        leadingFranchiseId: franchiseState.franchiseId,
-        leadingParticipantId: participantId,
-        updatedAt: new Date(),
-      })
-      .where(eq(auctionSessions.id, session.id));
-
-    const snapshot = (await buildSessionSnapshot(tx, room))!;
-    return { ok: true, session: snapshot };
   });
 }
 
@@ -1210,80 +1979,15 @@ export async function passLotInSession(
       };
     }
 
-    if (session.leadingFranchiseId === caller.franchiseId) {
-      return {
-        ok: false,
-        code: 'CANNOT_PASS_LEADING',
-        error: 'You cannot pass while holding the leading bid.',
-      };
-    }
+    const [callerParticipant] = await tx
+      .select({ displayName: participants.displayName, isAi: participants.isAi })
+      .from(participants)
+      .where(eq(participants.id, participantId));
 
-    const passed = session.passedFranchiseIds ?? [];
-    if (passed.includes(caller.franchiseId)) {
-      return {
-        ok: false,
-        code: 'ALREADY_PASSED',
-        error: 'You have already passed on this player.',
-      };
-    }
-
-    const nextPassed = [...passed, caller.franchiseId];
-    await tx
-      .update(auctionSessions)
-      .set({
-        passedFranchiseIds: nextPassed,
-        updatedAt: new Date(),
-      })
-      .where(eq(auctionSessions.id, session.id));
-
-    const updatedSession: AuctionSessionRow = {
-      ...session,
-      passedFranchiseIds: nextPassed,
-    };
-
-    // Check if all other eligible franchises have passed
-    const overseasCountByFranchise = new Map<string, number>();
-    if (lotRow.player.isOverseas) {
-      const soldOverseas = await tx
-        .select({ winningFranchiseId: auctionPlayers.winningFranchiseId })
-        .from(auctionPlayers)
-        .innerJoin(players, eq(auctionPlayers.playerId, players.id))
-        .where(
-          and(
-            eq(auctionPlayers.auctionSessionId, session.id),
-            eq(auctionPlayers.status, 'sold'),
-            eq(players.isOverseas, true)
-          )
-        );
-      for (const row of soldOverseas) {
-        if (row.winningFranchiseId) {
-          overseasCountByFranchise.set(
-            row.winningFranchiseId,
-            (overseasCountByFranchise.get(row.winningFranchiseId) ?? 0) + 1
-          );
-        }
-      }
-    }
-
-    const eligibleOthers = allFranchises.filter((f) => {
-      if (f.franchiseId === session.leadingFranchiseId) return false;
-      if (f.remainingSquadSlots <= 0) return false;
-      if (
-        lotRow.player.isOverseas &&
-        (overseasCountByFranchise.get(f.franchiseId) ?? 0) >= 8
-      ) {
-        return false;
-      }
-      return true;
+    return executePassInTx(tx, room, session, caller, lotRow, allFranchises, {
+      actorName: callerParticipant?.displayName,
+      isAi: callerParticipant?.isAi ?? caller.isAi,
     });
-
-    let resolvedOutcome: DbMutationResult['resolvedOutcome'];
-    if (eligibleOthers.every((f) => nextPassed.includes(f.franchiseId))) {
-      resolvedOutcome = await resolveCurrentLotInTx(tx, updatedSession);
-    }
-
-    const snapshot = (await buildSessionSnapshot(tx, room))!;
-    return { ok: true, session: snapshot, resolvedOutcome };
   });
 }
 
@@ -1530,7 +2234,13 @@ export async function advanceNextPlayerInSession(
           .where(eq(auctionSetOrders.id, setOrder.id));
       }
 
-      await tx
+      const now = nextActivityTimestamp();
+      const nextTimerExpiresAt =
+        room.gameMode === 'single_player'
+          ? new Date(now.getTime() + session.auctionTimerDuration * 1000)
+          : null;
+
+      const [updatedSession] = await tx
         .update(auctionSessions)
         .set({
           status: 'active',
@@ -1543,9 +2253,32 @@ export async function advanceNextPlayerInSession(
           leadingFranchiseId: null,
           leadingParticipantId: null,
           passedFranchiseIds: [],
-          updatedAt: new Date(),
+          stateVersion: session.stateVersion + 1,
+          nextAiActionAt: null,
+          aiPendingFranchiseId: null,
+          timerExpiresAt: nextTimerExpiresAt,
+          updatedAt: now,
         })
-        .where(eq(auctionSessions.id, session.id));
+        .where(eq(auctionSessions.id, session.id))
+        .returning();
+
+      await recordActivityInTx(tx, {
+        auctionSessionId: session.id,
+        eventType: 'LOT_OPEN',
+        playerId: nextInSet.player.id,
+        playerName: nextInSet.player.fullName,
+        amount: Number(nextInSet.auctionPlayer.basePrice),
+        message: `Lot #${nextInSet.auctionPlayer.sequenceNumber}: ${nextInSet.player.fullName} (${nextInSet.player.playerCode ?? `Set ${activeSetCode}`}) opened at base price ${formatCroresText(Number(nextInSet.auctionPlayer.basePrice))}.`,
+      });
+
+      if (room.gameMode === 'single_player' && updatedSession) {
+        await syncSinglePlayerAiScheduleInTx(tx, updatedSession, {
+          isOverseasPlayer: nextInSet.player.isOverseas,
+          playerId: nextInSet.player.id,
+          playerName: nextInSet.player.fullName,
+          logConsidering: true,
+        });
+      }
     } else {
       // Every eligible player in the active set has been processed
       if (setOrder) {
@@ -1583,9 +2316,19 @@ export async function advanceNextPlayerInSession(
             leadingFranchiseId: null,
             leadingParticipantId: null,
             passedFranchiseIds: [],
+            stateVersion: session.stateVersion + 1,
+            nextAiActionAt: null,
+            aiPendingFranchiseId: null,
+            timerExpiresAt: null,
             updatedAt: new Date(),
           })
           .where(eq(auctionSessions.id, session.id));
+
+        await recordActivityInTx(tx, {
+          auctionSessionId: session.id,
+          eventType: 'AUCTION_COMPLETED',
+          message: 'All players in the auction pool have been processed!',
+        });
 
         await tx
           .update(rooms)
@@ -1605,9 +2348,19 @@ export async function advanceNextPlayerInSession(
             leadingFranchiseId: null,
             leadingParticipantId: null,
             passedFranchiseIds: [],
+            stateVersion: session.stateVersion + 1,
+            nextAiActionAt: null,
+            aiPendingFranchiseId: null,
+            timerExpiresAt: null,
             updatedAt: new Date(),
           })
           .where(eq(auctionSessions.id, session.id));
+
+        await recordActivityInTx(tx, {
+          auctionSessionId: session.id,
+          eventType: 'SET_COMPLETED',
+          message: `Set ${activeSetCode} completed.`,
+        });
       }
     }
 
@@ -1683,7 +2436,13 @@ export async function reauctionLotInSession(
         )
       );
 
-    await tx
+    const now = nextActivityTimestamp();
+    const nextTimerExpiresAt =
+      room.gameMode === 'single_player'
+        ? new Date(now.getTime() + session.auctionTimerDuration * 1000)
+        : null;
+
+    const [updatedSession] = await tx
       .update(auctionSessions)
       .set({
         status: 'active',
@@ -1694,9 +2453,39 @@ export async function reauctionLotInSession(
         leadingFranchiseId: null,
         leadingParticipantId: null,
         passedFranchiseIds: [],
-        updatedAt: new Date(),
+        stateVersion: session.stateVersion + 1,
+        nextAiActionAt: null,
+        aiPendingFranchiseId: null,
+        timerExpiresAt: nextTimerExpiresAt,
+        updatedAt: now,
       })
-      .where(eq(auctionSessions.id, session.id));
+      .where(eq(auctionSessions.id, session.id))
+      .returning();
+
+    const [reauctionedPlayer] = await tx
+      .select()
+      .from(players)
+      .where(eq(players.id, currentLot.playerId));
+
+    if (reauctionedPlayer) {
+      await recordActivityInTx(tx, {
+        auctionSessionId: session.id,
+        eventType: 'LOT_OPEN',
+        playerId: reauctionedPlayer.id,
+        playerName: reauctionedPlayer.fullName,
+        amount: Number(currentLot.basePrice),
+        message: `${reauctionedPlayer.fullName} brought back to the block at ${formatCroresText(Number(currentLot.basePrice))}.`,
+      });
+    }
+
+    if (room.gameMode === 'single_player' && updatedSession) {
+      await syncSinglePlayerAiScheduleInTx(tx, updatedSession, {
+        isOverseasPlayer: Boolean(reauctionedPlayer?.isOverseas),
+        playerId: reauctionedPlayer?.id,
+        playerName: reauctionedPlayer?.fullName,
+        logConsidering: true,
+      });
+    }
 
     const snapshot = (await buildSessionSnapshot(tx, room))!;
     return { ok: true, session: snapshot };
@@ -1741,13 +2530,68 @@ export async function setPausedInSession(
     if (paused && session.status === 'active') {
       await tx
         .update(auctionSessions)
-        .set({ status: 'paused', updatedAt: new Date() })
+        .set({
+          status: 'paused',
+          stateVersion: session.stateVersion + 1,
+          nextAiActionAt: null,
+          aiPendingFranchiseId: null,
+          timerExpiresAt: null,
+          updatedAt: new Date(),
+        })
         .where(eq(auctionSessions.id, session.id));
+
+      await recordActivityInTx(tx, {
+        auctionSessionId: session.id,
+        eventType: 'PAUSED',
+        message: 'Host paused the auction.',
+      });
     } else if (!paused && session.status === 'paused') {
-      await tx
+      const now = nextActivityTimestamp();
+      const nextTimerExpiresAt =
+        room.gameMode === 'single_player'
+          ? new Date(now.getTime() + session.auctionTimerDuration * 1000)
+          : null;
+
+      const [resumedSession] = await tx
         .update(auctionSessions)
-        .set({ status: 'active', updatedAt: new Date() })
-        .where(eq(auctionSessions.id, session.id));
+        .set({
+          status: 'active',
+          stateVersion: session.stateVersion + 1,
+          timerExpiresAt: nextTimerExpiresAt,
+          updatedAt: now,
+        })
+        .where(eq(auctionSessions.id, session.id))
+        .returning();
+
+      await recordActivityInTx(tx, {
+        auctionSessionId: session.id,
+        eventType: 'RESUMED',
+        message: 'Host resumed the auction.',
+      });
+
+      if (room.gameMode === 'single_player' && resumedSession) {
+        const [activeLot] = await tx
+          .select({
+            playerId: players.id,
+            fullName: players.fullName,
+            isOverseas: players.isOverseas,
+          })
+          .from(auctionPlayers)
+          .innerJoin(players, eq(auctionPlayers.playerId, players.id))
+          .where(
+            and(
+              eq(auctionPlayers.auctionSessionId, resumedSession.id),
+              eq(auctionPlayers.sequenceNumber, resumedSession.currentLotSequence)
+            )
+          );
+
+        await syncSinglePlayerAiScheduleInTx(tx, resumedSession, {
+          isOverseasPlayer: Boolean(activeLot?.isOverseas),
+          playerId: activeLot?.playerId,
+          playerName: activeLot?.fullName,
+          logConsidering: false,
+        });
+      }
     } else {
       return {
         ok: false,
@@ -1941,7 +2785,13 @@ export async function enterSetInSession(
         .where(eq(auctionSetOrders.id, setOrder.id));
     }
 
-    await tx
+    const now = nextActivityTimestamp();
+    const nextTimerExpiresAt =
+      room.gameMode === 'single_player'
+        ? new Date(now.getTime() + session.auctionTimerDuration * 1000)
+        : null;
+
+    const [updatedSession] = await tx
       .update(auctionSessions)
       .set({
         status: 'active',
@@ -1954,9 +2804,32 @@ export async function enterSetInSession(
         leadingFranchiseId: null,
         leadingParticipantId: null,
         passedFranchiseIds: [],
-        updatedAt: new Date(),
+        stateVersion: session.stateVersion + 1,
+        nextAiActionAt: null,
+        aiPendingFranchiseId: null,
+        timerExpiresAt: nextTimerExpiresAt,
+        updatedAt: now,
       })
-      .where(eq(auctionSessions.id, session.id));
+      .where(eq(auctionSessions.id, session.id))
+      .returning();
+
+    await recordActivityInTx(tx, {
+      auctionSessionId: session.id,
+      eventType: 'LOT_OPEN',
+      playerId: chosenLot.player.id,
+      playerName: chosenLot.player.fullName,
+      amount: Number(chosenLot.auctionPlayer.basePrice),
+      message: `Entered Set ${setCode} — ${chosenLot.player.fullName} opened at ${formatCroresText(Number(chosenLot.auctionPlayer.basePrice))}.`,
+    });
+
+    if (room.gameMode === 'single_player' && updatedSession) {
+      await syncSinglePlayerAiScheduleInTx(tx, updatedSession, {
+        isOverseasPlayer: chosenLot.player.isOverseas,
+        playerId: chosenLot.player.id,
+        playerName: chosenLot.player.fullName,
+        logConsidering: true,
+      });
+    }
 
     const snapshot = (await buildSessionSnapshot(tx, room))!;
     return { ok: true, session: snapshot };

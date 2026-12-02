@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { authenticateRoomParticipant } from '@/lib/services/room-service';
+import {
+  authenticateRoomParticipant,
+  RoomServiceError,
+} from '@/lib/services/room-service';
 import { enterSetInSession } from '@/lib/services/auction-service';
 import { mapSessionToAuctionStateSnapshot } from '@/lib/auction-mappers';
 import { emitInternalRoomEvent } from '@/lib/realtime/internal-emit';
@@ -25,6 +28,14 @@ export async function POST(
       code,
       sessionToken
     );
+
+    if (room.gameMode === 'single_player') {
+      throw new RoomServiceError(
+        'SINGLE_PLAYER_ROOM',
+        'Use single-player endpoints for computer auction sessions.',
+        400
+      );
+    }
 
     const { setCode } = await parseJsonBody(request, enterSetSchema);
     const result = await enterSetInSession(room.id, participant.id, setCode);

@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { ZodError, type ZodType } from 'zod';
 import { getRoomCookieName } from '@/lib/auth/guest-session';
+import { mapSessionToAuctionStateSnapshot } from '@/lib/auction-mappers';
+import type { DbAuctionResult } from '@/lib/services/auction-service';
+import { recordGameplayEventSafe } from '@/lib/services/operations-service';
 import { RoomServiceError } from '@/lib/services/room-service';
 
 export function getSessionTokenFromRequest(
@@ -55,6 +58,11 @@ export function handleApiError(err: unknown): NextResponse {
   }
 
   console.error('[api/rooms] Unexpected error:', err);
+  void recordGameplayEventSafe({
+    eventType: 'application_error',
+    severity: 'error',
+    message: err instanceof Error ? err.message : 'Unexpected API error',
+  });
   return NextResponse.json(
     {
       error: 'An unexpected server error occurred. Please try again.',
@@ -62,4 +70,34 @@ export function handleApiError(err: unknown): NextResponse {
     },
     { status: 500 }
   );
+}
+
+export function toAuctionMutationResponse(result: DbAuctionResult): NextResponse {
+  if (!result.ok) {
+    const status =
+      result.code === 'FORBIDDEN' || result.code === 'UNAUTHORIZED'
+        ? 403
+        : result.code === 'ROOM_NOT_FOUND' || result.code === 'AUCTION_NOT_INITIALIZED'
+        ? 404
+        : result.code === 'SET_COMPLETED' ||
+          result.code === 'BIDDING_IN_PROGRESS' ||
+          result.code === 'STALE_BID' ||
+          result.code === 'ALREADY_LEADING' ||
+          result.code === 'ALREADY_PASSED' ||
+          result.code === 'LOT_STILL_OPEN' ||
+          result.code === 'INVALID_STATE'
+        ? 409
+        : 400;
+    return NextResponse.json(
+      { code: result.code, error: result.error },
+      { status }
+    );
+  }
+
+  return NextResponse.json({
+    ok: true,
+    session: result.session,
+    auction: mapSessionToAuctionStateSnapshot(result.session),
+    resolvedOutcome: result.resolvedOutcome,
+  });
 }

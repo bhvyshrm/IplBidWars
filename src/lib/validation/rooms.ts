@@ -18,7 +18,7 @@ export function cleanDisplayName(name: string): string {
   return name.trim().replace(/\s+/g, ' ');
 }
 
-const displayNameSchema = z
+export const displayNameSchema = z
   .string()
   .transform(cleanDisplayName)
   .pipe(
@@ -45,7 +45,7 @@ const roomNameSchema = z
       .max(60, 'Room name must be at most 60 characters.')
   );
 
-const franchiseIdSchema = z
+export const franchiseIdSchema = z
   .string()
   .trim()
   .transform((id) => normalizeFranchiseId(id) ?? id.trim().toLowerCase())

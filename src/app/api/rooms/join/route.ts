@@ -8,9 +8,11 @@ import {
   handleApiError,
   parseJsonBody,
 } from '@/lib/api/route-helpers';
+import { enforceRequestRateLimit } from '@/lib/api/rate-limit';
 
 export async function POST(request: NextRequest) {
   try {
+    enforceRequestRateLimit(request, 'join-room', 45, 60_000);
     const input = await parseJsonBody(request, joinRoomSchema);
     const existingToken = getSessionTokenFromRequest(
       request,

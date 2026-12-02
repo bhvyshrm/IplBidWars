@@ -1,3 +1,8 @@
+import type {
+  AiDifficulty,
+  AuctionActivityMetadata,
+  GameMode,
+} from '@/db/schema';
 import type { Player } from '@/lib/types';
 
 export type LiveAuctionStatus =
@@ -10,6 +15,7 @@ export type LiveAuctionStatus =
 
 export type AuctionActivityType =
   | 'LOT_OPEN'
+  | 'AI_CONSIDERING'
   | 'BID'
   | 'PASS'
   | 'SOLD'
@@ -69,6 +75,10 @@ export interface AuctionFranchiseState {
   participantId: string | null;
   managerName: string | null;
   isOnline: boolean;
+  isAi?: boolean;
+  aiIdentifier?: string | null;
+  aiDifficulty?: AiDifficulty | null;
+  participantStatus?: string;
 }
 
 export interface AuctionPlayerState {
@@ -86,10 +96,12 @@ export interface AuctionActivityItem {
   playerName?: string;
   franchiseId?: string;
   actorName?: string;
+  isAi?: boolean;
   previousAmount?: number | null;
   amount?: number | null;
   sequenceInLot?: number;
   message: string;
+  metadata?: AuctionActivityMetadata | null;
 }
 
 export interface AuctionOutcome {
@@ -127,9 +139,78 @@ export interface NextSetSummary {
   remainingPlayers: number;
 }
 
+export interface SoloAiInsight {
+  playerId: string;
+  overallQualityScore: number;
+  confidenceLevel: 'low' | 'medium' | 'high';
+  dataCompleteness: number;
+  hasVerifiedStats: boolean;
+  bowlingCategory: 'pace' | 'spin' | 'none';
+  battingScore: number;
+  bowlingScore: number;
+  allRoundScore: number;
+  wicketkeepingScore: number;
+  recentFormScore: number | null;
+  iplSuitabilityScore: number;
+  versatilityScore: number;
+  riskScore: number;
+  strengths: string[];
+  concerns: string[];
+  explanation: string;
+  scarcity: {
+    roleRemainingCount: number;
+    paceRemainingCount: number;
+    spinRemainingCount: number;
+    relevantAlternativesCount: number;
+    scarcityScore: number;
+    isRoleScarce: boolean;
+    reason: string;
+  };
+  humanSquadNeeds?: {
+    missingRoles: string[];
+    weakRoles: string[];
+    insufficientBowlingDepth: boolean;
+    insufficientBattingDepth: boolean;
+    missingWicketkeeper: boolean;
+    missingSpinOption: boolean;
+    missingPaceOption: boolean;
+    roleNeedScoreForCurrentPlayer: number;
+    countsByRole?: Record<string, number>;
+    paceBowlers?: number;
+    spinners?: number;
+    overseasPlayers?: number;
+    indianPlayers?: number;
+    cappedPlayers?: number;
+    uncappedPlayers?: number;
+    expectedRoleFit?: 'core_starter' | 'key_specialist' | 'squad_depth' | 'redundant';
+    recommendedFitSummary?: string;
+  };
+  aiPublicSquadFits?: {
+    franchiseId: string;
+    shortName: string;
+    slotsFilled: number;
+    remainingSlots: number;
+    overseasFilled: number;
+    missingRoles: string[];
+    missingWicketkeeper: boolean;
+    missingSpinOption: boolean;
+    missingPaceOption: boolean;
+    personalityName: string;
+  }[];
+}
+
 export interface AuctionStateSnapshot {
   roomId: string;
   roomCode: string;
+  gameMode?: GameMode;
+  aiDifficulty?: AiDifficulty | null;
+  humanParticipantId?: string | null;
+  humanFranchiseId?: string | null;
+  stateVersion?: number;
+  nextAiActionAt?: string | null;
+  aiPendingFranchiseId?: string | null;
+  timerExpiresAt?: string | null;
+  createdAt?: string;
   status: LiveAuctionStatus;
   currentSetCode: string | null;
   currentPlayerIndex: number;
@@ -152,6 +233,7 @@ export interface AuctionStateSnapshot {
   setOUnSoldLog: SetOUnsoldEntry[];
   activity: AuctionActivityItem[];
   lastOutcome: AuctionOutcome | null;
+  soloInsight?: SoloAiInsight | null;
   updatedAt: string;
 }
 

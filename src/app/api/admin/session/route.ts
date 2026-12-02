@@ -7,6 +7,7 @@ import {
   verifyAdminKey,
 } from '@/lib/auth/admin-auth';
 import { handleApiError, parseJsonBody } from '@/lib/api/route-helpers';
+import { enforceRequestRateLimit } from '@/lib/api/rate-limit';
 import { RoomServiceError } from '@/lib/services/room-service';
 
 const adminLoginSchema = z.object({
@@ -21,6 +22,7 @@ export async function GET(request: NextRequest) {
 
 export async function POST(request: NextRequest) {
   try {
+    enforceRequestRateLimit(request, 'admin-login', 12, 60_000);
     const { adminKey } = await parseJsonBody(request, adminLoginSchema);
     if (!verifyAdminKey(adminKey)) {
       throw new RoomServiceError(

@@ -193,6 +193,10 @@ export function mapSessionToAuctionStateSnapshot(
       participantId: f.participantId,
       managerName: f.managerName,
       isOnline: f.isOnline,
+      isAi: f.isAi,
+      aiIdentifier: f.aiIdentifier,
+      aiDifficulty: f.aiDifficulty,
+      participantStatus: f.participantStatus,
     };
   });
 
@@ -240,6 +244,7 @@ export function mapSessionToAuctionStateSnapshot(
       playerName: p?.fullName ?? 'Player',
       franchiseId: b.franchiseId,
       actorName: bidder,
+      isAi: f?.isAi ?? false,
       previousAmount: b.previousBidAmount,
       amount: b.bidAmount,
       sequenceInLot: b.sequenceInLot,
@@ -285,9 +290,50 @@ export function mapSessionToAuctionStateSnapshot(
         }
       : null;
 
+  const computedRemainingSeconds =
+    liveStatus === 'SOLD' ||
+    liveStatus === 'UNSOLD' ||
+    liveStatus === 'SET_COMPLETED' ||
+    liveStatus === 'COMPLETED'
+      ? 0
+      : session.gameMode === 'single_player' && session.timerExpiresAt
+      ? Math.max(
+          0,
+          Math.min(
+            session.auctionTimerDuration,
+            Math.ceil((Date.parse(session.timerExpiresAt) - Date.now()) / 1000)
+          )
+        )
+      : session.auctionTimerDuration;
+
+  const computedHammerStage: 0 | 1 | 2 | 3 =
+    liveStatus === 'SOLD'
+      ? 3
+      : liveStatus === 'ACTIVE' && computedRemainingSeconds <= 3
+      ? 2
+      : liveStatus === 'ACTIVE' &&
+        computedRemainingSeconds <=
+          Math.max(4, Math.floor(session.auctionTimerDuration * 0.4))
+      ? 1
+      : 0;
+
+  const mergedActivity =
+    session.activity && session.activity.length > 0
+      ? session.activity.slice(0, 60)
+      : [...bidActivities, ...openingActivity].slice(0, 60);
+
   return {
     roomId: session.roomId,
     roomCode: session.roomCode,
+    gameMode: session.gameMode,
+    aiDifficulty: session.aiDifficulty,
+    humanParticipantId: session.humanParticipantId,
+    humanFranchiseId: session.humanFranchiseId,
+    stateVersion: session.stateVersion,
+    nextAiActionAt: session.nextAiActionAt,
+    aiPendingFranchiseId: session.aiPendingFranchiseId,
+    timerExpiresAt: session.timerExpiresAt,
+    createdAt: session.createdAt,
     status: liveStatus,
     currentSetCode: session.currentSetCode ?? currentPlayer?.setCode ?? null,
     currentPlayerIndex: currentIdx,
@@ -299,14 +345,8 @@ export function mapSessionToAuctionStateSnapshot(
     bidIncrement,
     nextValidBid,
     timerDuration: session.auctionTimerDuration,
-    remainingSeconds:
-      liveStatus === 'SOLD' ||
-      liveStatus === 'UNSOLD' ||
-      liveStatus === 'SET_COMPLETED' ||
-      liveStatus === 'COMPLETED'
-        ? 0
-        : session.auctionTimerDuration,
-    hammerStage: liveStatus === 'SOLD' ? 3 : 0,
+    remainingSeconds: computedRemainingSeconds,
+    hammerStage: computedHammerStage,
     passedFranchiseIds: session.passedFranchiseIds ?? [],
     franchises,
     players,
@@ -314,8 +354,9 @@ export function mapSessionToAuctionStateSnapshot(
     completedSetSummary: session.completedSetSummary ?? null,
     nextSetSummary: session.nextSetSummary ?? null,
     setOUnSoldLog: session.setOUnSoldLog ?? [],
-    activity: [...bidActivities, ...openingActivity].slice(0, 60),
+    activity: mergedActivity,
     lastOutcome,
+    soloInsight: session.soloInsight ?? null,
     updatedAt: session.updatedAt,
   };
 }
