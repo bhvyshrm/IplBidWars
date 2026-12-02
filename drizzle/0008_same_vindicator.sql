@@ -1,0 +1,1 @@
+ALTER TABLE "auction_activity_log" ADD COLUMN "metadata" jsonb;

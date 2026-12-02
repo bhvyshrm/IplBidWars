@@ -3,6 +3,7 @@ import {
   pgEnum,
   uuid,
   varchar,
+  text,
   integer,
   bigint,
   boolean,
@@ -18,6 +19,7 @@ import type { CartoonAvatarConfig } from '@/lib/avatar-system';
 
 export interface VerifiedPlayerStats {
   matches?: number;
+  innings?: number;
   runs?: number;
   strikeRate?: number;
   average?: number;
@@ -25,11 +27,39 @@ export interface VerifiedPlayerStats {
   fifties?: number;
   wickets?: number;
   economy?: number;
+  bowlingAverage?: number;
+  bowlingStrikeRate?: number;
   bestFigures?: string;
   catches?: number;
   stumpings?: number;
+  recentFormScore?: number;
+  format?: string;
+  seasonRange?: string;
   source?: string;
   verifiedAt?: string;
+}
+
+export interface AuctionActivityMetadata {
+  headline?: string;
+  reasons?: string[];
+  evaluationVersion?: string;
+  personalityId?: string;
+  personalityName?: string;
+  personalityVersion?: string;
+  difficulty?: AiDifficulty;
+  squadMissingRoles?: string[];
+  currentBidCrores?: number | null;
+  qualityScore?: number;
+  franchiseValueScore?: number;
+  budgetReserveCrores?: number;
+  confidenceLevel?: 'low' | 'medium' | 'high';
+  dataCompleteness?: number;
+  maxWillingnessCrores?: number;
+  priorityTier?: string;
+  roleNeedScore?: number;
+  scarcityScore?: number;
+  reasonCode?: string;
+  decisionTimestamp?: string;
 }
 
 export const roomStatusEnum = pgEnum('room_status', [
@@ -83,6 +113,11 @@ export const rooms = pgTable(
     bidIncrement: numeric('bid_increment', { precision: 6, scale: 2 })
       .default('0.10')
       .notNull(),
+    gameMode: varchar('game_mode', { length: 24 })
+      .default('multiplayer')
+      .notNull(),
+    aiDifficulty: varchar('ai_difficulty', { length: 24 }),
+    aiOpponentCount: integer('ai_opponent_count').default(0).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true })
       .defaultNow()
       .notNull(),
@@ -113,6 +148,18 @@ export const rooms = pgTable(
       'rooms_timer_check',
       sql`${table.auctionTimerDuration} >= 5 AND ${table.auctionTimerDuration} <= 120`
     ),
+    check(
+      'rooms_game_mode_check',
+      sql`${table.gameMode} IN ('multiplayer', 'single_player')`
+    ),
+    check(
+      'rooms_ai_difficulty_check',
+      sql`${table.aiDifficulty} IS NULL OR ${table.aiDifficulty} IN ('easy', 'medium', 'hard')`
+    ),
+    check(
+      'rooms_ai_opponent_count_check',
+      sql`${table.aiOpponentCount} >= 0 AND ${table.aiOpponentCount} <= 9`
+    ),
   ]
 );
 
@@ -134,6 +181,12 @@ export const participants = pgTable(
     acknowledgedRulesVersion: varchar('acknowledged_rules_version', { length: 64 }),
     isHost: boolean('is_host').default(false).notNull(),
     isOnline: boolean('is_online').default(true).notNull(),
+    isAi: boolean('is_ai').default(false).notNull(),
+    aiIdentifier: varchar('ai_identifier', { length: 64 }),
+    aiDifficulty: varchar('ai_difficulty', { length: 24 }),
+    participantStatus: varchar('participant_status', { length: 24 })
+      .default('active')
+      .notNull(),
     sessionTokenHash: varchar('session_token_hash', { length: 128 }).notNull(),
     joinedAt: timestamp('joined_at', { withTimezone: true })
       .defaultNow()
@@ -260,6 +313,19 @@ export const auctionSessions = pgTable(
       () => participants.id,
       { onDelete: 'set null' }
     ),
+    gameMode: varchar('game_mode', { length: 24 })
+      .default('multiplayer')
+      .notNull(),
+    aiDifficulty: varchar('ai_difficulty', { length: 24 }),
+    humanParticipantId: uuid('human_participant_id').references(
+      () => participants.id,
+      { onDelete: 'set null' }
+    ),
+    humanFranchiseId: varchar('human_franchise_id', { length: 32 }),
+    stateVersion: integer('state_version').default(1).notNull(),
+    nextAiActionAt: timestamp('next_ai_action_at', { withTimezone: true }),
+    aiPendingFranchiseId: varchar('ai_pending_franchise_id', { length: 32 }),
+    timerExpiresAt: timestamp('timer_expires_at', { withTimezone: true }),
     startedAt: timestamp('started_at', { withTimezone: true })
       .defaultNow()
       .notNull(),
@@ -367,6 +433,12 @@ export const auctionFranchiseStates = pgTable(
     spentInr: bigint('spent_inr', { mode: 'number' }).default(0).notNull(),
     playersPurchased: integer('players_purchased').default(0).notNull(),
     remainingSquadSlots: integer('remaining_squad_slots').notNull(),
+    isAi: boolean('is_ai').default(false).notNull(),
+    aiIdentifier: varchar('ai_identifier', { length: 64 }),
+    aiDifficulty: varchar('ai_difficulty', { length: 24 }),
+    participantStatus: varchar('participant_status', { length: 24 })
+      .default('active')
+      .notNull(),
     createdAt: timestamp('created_at', { withTimezone: true })
       .defaultNow()
       .notNull(),
@@ -496,6 +568,41 @@ export const auctionSetOrders = pgTable(
   ]
 );
 
+export const auctionActivityLog = pgTable(
+  'auction_activity_log',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    auctionSessionId: uuid('auction_session_id')
+      .notNull()
+      .references(() => auctionSessions.id, { onDelete: 'cascade' }),
+    eventType: varchar('event_type', { length: 32 }).notNull(),
+    playerId: uuid('player_id').references(() => players.id, {
+      onDelete: 'set null',
+    }),
+    playerName: varchar('player_name', { length: 120 }),
+    franchiseId: varchar('franchise_id', { length: 32 }),
+    participantId: uuid('participant_id').references(() => participants.id, {
+      onDelete: 'set null',
+    }),
+    actorName: varchar('actor_name', { length: 80 }),
+    isAi: boolean('is_ai').default(false).notNull(),
+    previousAmount: numeric('previous_amount', { precision: 6, scale: 2 }),
+    amount: numeric('amount', { precision: 6, scale: 2 }),
+    sequenceInLot: integer('sequence_in_lot'),
+    message: varchar('message', { length: 400 }).notNull(),
+    metadata: jsonb('metadata').$type<AuctionActivityMetadata | null>(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    index('auction_activity_log_session_idx').on(
+      table.auctionSessionId,
+      table.createdAt
+    ),
+  ]
+);
+
 export const roomsRelations = relations(rooms, ({ many, one }) => ({
   participants: many(participants),
   auctionSession: one(auctionSessions, {
@@ -532,6 +639,17 @@ export const auctionSessionsRelations = relations(
     franchiseStates: many(auctionFranchiseStates),
     bids: many(auctionBids),
     unsoldLog: many(unsoldPlayersLog),
+    activityLog: many(auctionActivityLog),
+  })
+);
+
+export const auctionActivityLogRelations = relations(
+  auctionActivityLog,
+  ({ one }) => ({
+    auctionSession: one(auctionSessions, {
+      fields: [auctionActivityLog.auctionSessionId],
+      references: [auctionSessions.id],
+    }),
   })
 );
 
@@ -570,6 +688,56 @@ export const auctionFranchiseStatesRelations = relations(
   })
 );
 
+export const gameplayEvents = pgTable(
+  'gameplay_events',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    eventType: varchar('event_type', { length: 48 }).notNull(),
+    gameMode: varchar('game_mode', { length: 24 }),
+    aiDifficulty: varchar('ai_difficulty', { length: 16 }),
+    aiOpponentCount: integer('ai_opponent_count'),
+    roomId: uuid('room_id').references(() => rooms.id, { onDelete: 'set null' }),
+    auctionSessionId: uuid('auction_session_id').references(
+      () => auctionSessions.id,
+      { onDelete: 'set null' }
+    ),
+    severity: varchar('severity', { length: 16 }).default('info').notNull(),
+    message: varchar('message', { length: 300 }).notNull(),
+    metadata: jsonb('metadata').$type<Record<string, unknown> | null>(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    index('gameplay_events_type_created_idx').on(
+      table.eventType,
+      table.createdAt
+    ),
+    index('gameplay_events_severity_idx').on(table.severity, table.createdAt),
+  ]
+);
+
+export const userFeedback = pgTable(
+  'user_feedback',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    category: varchar('category', { length: 32 }).notNull(),
+    description: text('description').notNull(),
+    roomCode: varchar('room_code', { length: 12 }),
+    gameMode: varchar('game_mode', { length: 24 }),
+    status: varchar('status', { length: 24 }).default('new').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    index('user_feedback_status_created_idx').on(
+      table.status,
+      table.createdAt
+    ),
+  ]
+);
+
 export type RoomRow = typeof rooms.$inferSelect;
 export type NewRoomRow = typeof rooms.$inferInsert;
 export type ParticipantRow = typeof participants.$inferSelect;
@@ -586,6 +754,29 @@ export type AuctionFranchiseStateRow = typeof auctionFranchiseStates.$inferSelec
 export type NewAuctionFranchiseStateRow = typeof auctionFranchiseStates.$inferInsert;
 export type AuctionBidRow = typeof auctionBids.$inferSelect;
 export type UnsoldPlayerLogRow = typeof unsoldPlayersLog.$inferSelect;
+export type AuctionActivityLogRow = typeof auctionActivityLog.$inferSelect;
+export type GameplayEventRow = typeof gameplayEvents.$inferSelect;
+export type UserFeedbackRow = typeof userFeedback.$inferSelect;
+
+export type FeedbackCategory =
+  | 'gameplay_bug'
+  | 'auction_error'
+  | 'ui_problem'
+  | 'ai_behaviour'
+  | 'suggestion'
+  | 'general';
+export type FeedbackStatus = 'new' | 'reviewed' | 'resolved';
+export type GameplayEventType =
+  | 'game_mode_selected'
+  | 'room_created'
+  | 'room_joined'
+  | 'auction_started'
+  | 'auction_completed'
+  | 'player_sold'
+  | 'player_unsold'
+  | 'session_recovered'
+  | 'ai_decision_error'
+  | 'application_error';
 
 export type RoomStatus = 'waiting' | 'starting' | 'completed';
 export type PlayerCategoryRole =
@@ -601,3 +792,6 @@ export type AuctionSessionStatus =
   | 'set_completed'
   | 'completed';
 export type AuctionPlayerStatus = 'upcoming' | 'active' | 'sold' | 'unsold';
+export type GameMode = 'multiplayer' | 'single_player';
+export type AiDifficulty = 'easy' | 'medium' | 'hard';
+export type ParticipantStatus = 'active' | 'idle' | 'paused' | 'completed';
