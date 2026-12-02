@@ -292,9 +292,19 @@ describe('Complete IPL Bid Wars End-to-End Auction Journey', () => {
       expect(rcbState.playersPurchased).toBe(0);
     }
 
-    // 20 & 21. Complete an unsold transaction -> Set O receives eligible capped unsold player
-    const adv2 = await advanceNextPlayerInSession(roomId, hostId);
+    // 20 & 21. Complete an unsold transaction -> Set O receives eligible capped unsold player (and excludes uncapped)
+    let adv2 = await advanceNextPlayerInSession(roomId, hostId);
     expect(adv2.ok).toBe(true);
+    while (adv2.ok && adv2.session.currentPlayer && !adv2.session.currentPlayer.isCapped) {
+      const uncappedUnsold = await resolveCurrentLotInSession(roomId);
+      expect(uncappedUnsold.ok).toBe(true);
+      if (uncappedUnsold.ok) {
+        expect(uncappedUnsold.resolvedOutcome?.type).toBe('UNSOLD');
+        expect(uncappedUnsold.resolvedOutcome?.addedToSetO).toBe(false);
+      }
+      adv2 = await advanceNextPlayerInSession(roomId, hostId);
+      expect(adv2.ok).toBe(true);
+    }
     const unsoldResult = await resolveCurrentLotInSession(roomId);
     expect(unsoldResult.ok).toBe(true);
     if (unsoldResult.ok) {
