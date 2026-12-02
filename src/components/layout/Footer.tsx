@@ -47,6 +47,9 @@ export function Footer() {
             <Link href="/admin/players" className="hover:text-[#C7F36B] transition-colors">
               Player Pool
             </Link>
+            <Link href="/admin/ops" className="hover:text-[#C7F36B] transition-colors">
+              Ops Monitor
+            </Link>
           </nav>
         </div>
 

@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
 import { TopNavigation } from '@/components/layout/TopNavigation';
 import { Footer } from '@/components/layout/Footer';
 import { StadiumIllustration } from '@/components/game/StadiumIllustration';
@@ -23,6 +24,7 @@ import {
 import { formatCrores } from '@/lib/utils';
 import {
   AlertCircle,
+  Activity,
   CheckCircle2,
   Edit3,
   Globe,
@@ -301,6 +303,13 @@ export default function AdminPlayersPage() {
           </div>
 
           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+            <Link
+              href="/admin/ops"
+              className="arcade-btn arcade-btn-dark px-3.5 py-2.5 text-xs flex items-center justify-center gap-1.5 text-[#35C5E8] border-[#35C5E8]/40"
+            >
+              <Activity className="w-3.5 h-3.5" />
+              <span>OPS MONITOR</span>
+            </Link>
             {isAdmin ? (
               <>
                 <div className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-[#B8F34A]/15 border border-[#B8F34A]/40 text-xs font-game font-bold text-[#B8F34A]">
