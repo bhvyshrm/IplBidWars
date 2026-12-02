@@ -6,6 +6,7 @@ import type { PublicParticipant } from '@/lib/services/room-service';
 import type { AuctionFranchiseState, LiveAuctionStatus } from '@/lib/realtime/auction-types';
 import type { SocketConnectionStatus } from '@/lib/realtime/use-room-socket';
 import { FranchiseBadge } from '@/components/game/FranchiseBadge';
+import { getPublicFranchisePersonality } from '@/lib/ai/franchise-personalities';
 import { getFranchiseById } from '@/lib/franchises';
 import { formatCrores } from '@/lib/utils';
 import { useAudio } from '@/context/AudioContext';
@@ -16,6 +17,8 @@ interface ParticipantsDrawerProps {
   roomCode: string;
   roomName: string;
   isDemo: boolean;
+  isSinglePlayer?: boolean;
+  aiDifficulty?: string | null;
   auctionStatus: LiveAuctionStatus;
   connectionStatus: SocketConnectionStatus;
   participants: PublicParticipant[];
@@ -29,6 +32,8 @@ export function ParticipantsDrawer({
   roomCode,
   roomName,
   isDemo,
+  isSinglePlayer = false,
+  aiDifficulty,
   auctionStatus,
   connectionStatus,
   participants,
@@ -148,6 +153,10 @@ export function ParticipantsDrawer({
               <span className="font-game font-black uppercase flex items-center gap-1">
                 {isDemo ? (
                   <span className="text-[#FF8138]">DEMO MODE</span>
+                ) : isSinglePlayer ? (
+                  <span className="text-[#35C5E8]">
+                    SOLO ({aiDifficulty ? aiDifficulty.toUpperCase() : 'AI'})
+                  </span>
                 ) : connectionStatus === 'connected' ? (
                   <span className="text-[#B8F34A] flex items-center gap-1">
                     <Wifi className="w-3 h-3" /> LIVE
@@ -192,6 +201,10 @@ export function ParticipantsDrawer({
                 const meta = p.selectedFranchise
                   ? getFranchiseById(p.selectedFranchise)
                   : undefined;
+                const personality =
+                  isSinglePlayer && p.isAi && p.selectedFranchise
+                    ? getPublicFranchisePersonality(p.selectedFranchise)
+                    : null;
 
                 return (
                   <div
@@ -229,12 +242,17 @@ export function ParticipantsDrawer({
                             <span className="font-game font-black text-xs text-white truncate">
                               {p.displayName}
                             </span>
-                            {isMe && (
+                            {isMe && !p.isAi && (
                               <span className="text-[9px] font-game font-black px-1.5 py-0.2 rounded bg-[#35C5E8] text-[#071B35]">
                                 YOU
                               </span>
                             )}
-                            {p.isHost && (
+                            {p.isAi && (
+                              <span className="text-[9px] font-game font-black px-1.5 py-0.2 rounded bg-[#FF8138] text-[#071B35]">
+                                AI{p.aiDifficulty ? ` • ${p.aiDifficulty.toUpperCase()}` : ''}
+                              </span>
+                            )}
+                            {p.isHost && !p.isAi && (
                               <span className="text-[9px] font-game font-black px-1.5 py-0.2 rounded bg-[#FFC94A] text-[#071B35] inline-flex items-center gap-0.5">
                                 <Crown className="w-2.5 h-2.5" />
                                 HOST
@@ -243,6 +261,7 @@ export function ParticipantsDrawer({
                           </div>
                           <span className="text-[11px] text-white/60 block truncate">
                             {meta ? meta.name : 'No franchise selected'}
+                            {p.isAi && p.aiIdentifier ? ` • ${p.aiIdentifier}` : ''}
                           </span>
                         </div>
                       </div>
@@ -267,6 +286,32 @@ export function ParticipantsDrawer({
                         )}
                       </div>
                     </div>
+
+                    {personality && (
+                      <div className="mt-2 pt-2 border-t border-white/10 space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[10px] font-game font-bold text-[#FFC94A]">
+                            {personality.personalityName}
+                          </span>
+                          <span className="text-[8px] font-game uppercase text-white/45">
+                            Fictional AI Profile • {personality.responseStyle}
+                          </span>
+                        </div>
+                        <p className="text-[10px] text-white/65 leading-snug">
+                          {personality.shortDescription}
+                        </p>
+                        <div className="flex flex-wrap gap-1 pt-0.5">
+                          {personality.strategicTendencies.map((t) => (
+                            <span
+                              key={t}
+                              className="text-[8px] font-game px-1.5 py-0.2 rounded bg-[#071B35] border border-white/10 text-[#35C5E8]"
+                            >
+                              {t}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 );
               })}

@@ -295,10 +295,10 @@ export function GamePlayerStage({
             </span>
             <span
               key={flashKey}
-              className={`font-numbers font-black text-xl sm:text-2xl ${
+              className={`font-numbers font-black text-2xl sm:text-3xl leading-none ${
                 currentBid !== null
                   ? 'text-[#B8F34A] animate-bid-flash'
-                  : 'text-white/45'
+                  : 'text-white/45 text-lg sm:text-xl'
               }`}
             >
               {currentBid !== null ? formatCrores(currentBid) : 'No Bids Yet'}

@@ -22,12 +22,15 @@ import {
   BookOpen,
   Shield,
   ArrowRight,
+  Smartphone,
+  MessageSquarePlus,
 } from 'lucide-react';
 import { StadiumIllustration } from '@/components/game/StadiumIllustration';
 import { GameFranchiseBar } from '@/components/auction/GameFranchiseBar';
 import { GamePlayerStage } from '@/components/auction/GamePlayerStage';
 import { GameBiddingPanel } from '@/components/auction/GameBiddingPanel';
 import { GameActivitySidebar } from '@/components/auction/GameActivitySidebar';
+import { SoloAiInsightPanel } from '@/components/auction/SoloAiInsightPanel';
 import { GameBottomQueue } from '@/components/auction/GameBottomQueue';
 import { GameSoldOverlay } from '@/components/auction/GameSoldOverlay';
 import { GameUnsoldOverlay } from '@/components/auction/GameUnsoldOverlay';
@@ -41,6 +44,7 @@ import { AuctionHowToPlayModal } from '@/components/auction/AuctionHowToPlayModa
 import { SetOverviewBrowser } from '@/components/sets/SetOverviewBrowser';
 import { FranchiseBadge } from '@/components/game/FranchiseBadge';
 import { AudioControlPill } from '@/components/audio/AudioControlPill';
+import { FeedbackModal } from '@/components/common/FeedbackModal';
 import { useAudio } from '@/context/AudioContext';
 import { FRANCHISE_CATALOG, normalizeFranchiseId } from '@/lib/franchises';
 import { AUCTION_PLAYER_CATALOG } from '@/lib/player-catalog';
@@ -73,6 +77,17 @@ import {
   fetchRoomApi,
   fetchSocketTokenApi,
 } from '@/lib/api/rooms-client';
+import {
+  fetchSinglePlayerSessionApi,
+  singlePlayerAiTickApi,
+  singlePlayerBidApi,
+  singlePlayerEnterSetApi,
+  singlePlayerNextPlayerApi,
+  singlePlayerPassApi,
+  singlePlayerPauseApi,
+  singlePlayerReauctionApi,
+  singlePlayerResolveLotApi,
+} from '@/lib/api/single-player-client';
 import { useRoomSocket } from '@/lib/realtime/use-room-socket';
 import type { PublicRoomSnapshot } from '@/lib/services/room-service';
 import type {
@@ -88,7 +103,7 @@ import { formatCrores } from '@/lib/utils';
 
 interface LiveAuctionControlRoomProps {
   initialRoomCode?: string;
-  mode?: 'live' | 'demo';
+  mode?: 'live' | 'demo' | 'single-player';
   initialSetCode?: string;
 }
 
@@ -228,6 +243,10 @@ export function LiveAuctionControlRoom({
   initialSetCode,
 }: LiveAuctionControlRoomProps) {
   const isDemo = mode === 'demo';
+  const [detectedSinglePlayer, setDetectedSinglePlayer] = useState(
+    mode === 'single-player'
+  );
+  const isSinglePlayer = !isDemo && (mode === 'single-player' || detectedSinglePlayer);
   const normalizedCode = initialRoomCode.toUpperCase().replace(/^#/, '');
   const router = useRouter();
 
@@ -269,6 +288,8 @@ export function LiveAuctionControlRoom({
   const [setsModalInitialCode, setSetsModalInitialCode] = useState<string | null>(null);
   const [isEnteringSet, setIsEnteringSet] = useState<boolean>(false);
   const [overlayDismissedLotId, setOverlayDismissedLotId] = useState<string | null>(null);
+  const [portraitNoticeDismissed, setPortraitNoticeDismissed] = useState<boolean>(false);
+  const [showFeedbackModal, setShowFeedbackModal] = useState<boolean>(false);
 
   // Feedback, Copy & Toasts
   const [copiedCode, setCopiedCode] = useState<boolean>(false);
@@ -326,7 +347,7 @@ export function LiveAuctionControlRoom({
     }
   }, [isDemo, normalizedCode]);
 
-  // Live mode: Fetch authoritative room snapshot from API
+  // Live / Single-Player mode: Fetch authoritative room & session snapshot from API
   useEffect(() => {
     if (isDemo) return;
     let cancelled = false;
@@ -335,10 +356,39 @@ export function LiveAuctionControlRoom({
       setIsLoadingRoom(true);
       setRoomLoadError(null);
       try {
+        if (mode === 'single-player') {
+          const spData = await fetchSinglePlayerSessionApi(normalizedCode);
+          if (cancelled) return;
+          setDetectedSinglePlayer(true);
+          setRoom(spData.room);
+          setCurrentParticipantId(spData.currentParticipantId);
+          setSocketToken(null);
+          setSessionInitialized(true);
+          setSessionPlayers(
+            spData.session.players.map(mapSessionPlayerToUiPlayer)
+          );
+          setAuction(spData.auction);
+          return;
+        }
+
         const data = await fetchRoomApi(normalizedCode);
         if (cancelled) return;
         setRoom(data.room);
         setCurrentParticipantId(data.currentParticipantId);
+
+        if (data.room.gameMode === 'single_player') {
+          setDetectedSinglePlayer(true);
+          setSocketToken(null);
+          const spData = await fetchSinglePlayerSessionApi(normalizedCode);
+          if (cancelled) return;
+          setSessionInitialized(true);
+          setSessionPlayers(
+            spData.session.players.map(mapSessionPlayerToUiPlayer)
+          );
+          setAuction(spData.auction);
+          return;
+        }
+
         setSocketToken(data.socketToken);
 
         const me = data.currentParticipantId
@@ -405,7 +455,7 @@ export function LiveAuctionControlRoom({
     return () => {
       cancelled = true;
     };
-  }, [isDemo, normalizedCode, router]);
+  }, [isDemo, mode, normalizedCode, router]);
 
   const refreshSocketToken = useCallback(async () => {
     try {
@@ -456,7 +506,7 @@ export function LiveAuctionControlRoom({
   const isHost = isDemo ? true : Boolean(currentParticipant?.isHost);
 
   useEffect(() => {
-    if (isDemo || isLoadingRoom || !room) return;
+    if (isDemo || isSinglePlayer || isLoadingRoom || !room) return;
     if (!currentParticipant) {
       router.replace(`/lobby/${room.code}`);
       return;
@@ -474,6 +524,7 @@ export function LiveAuctionControlRoom({
     }
   }, [
     isDemo,
+    isSinglePlayer,
     isLoadingRoom,
     room,
     currentParticipant,
@@ -595,8 +646,8 @@ export function LiveAuctionControlRoom({
     emitResumeAuction,
   } = useRoomSocket({
     roomCode: normalizedCode,
-    currentParticipantId: isDemo ? null : currentParticipantId,
-    socketToken: isDemo ? null : socketToken,
+    currentParticipantId: isDemo || isSinglePlayer ? null : currentParticipantId,
+    socketToken: isDemo || isSinglePlayer ? null : socketToken,
     onRoomSnapshot: useCallback((snapshot: PublicRoomSnapshot) => {
       setRoom(snapshot);
     }, []),
@@ -615,10 +666,21 @@ export function LiveAuctionControlRoom({
 
   // Trigger initial auction sync when live socket connects
   useEffect(() => {
-    if (!isDemo && hasValidParticipantAccess && connectionStatus === 'connected') {
+    if (
+      !isDemo &&
+      !isSinglePlayer &&
+      hasValidParticipantAccess &&
+      connectionStatus === 'connected'
+    ) {
       emitAuctionSync();
     }
-  }, [isDemo, hasValidParticipantAccess, connectionStatus, emitAuctionSync]);
+  }, [
+    isDemo,
+    isSinglePlayer,
+    hasValidParticipantAccess,
+    connectionStatus,
+    emitAuctionSync,
+  ]);
 
   // Initial audio intro
   useEffect(() => {
@@ -631,6 +693,137 @@ export function LiveAuctionControlRoom({
       stopCountdown();
     };
   }, [isDemo, demoGateCompleted, hasValidParticipantAccess, playSound, stopCountdown]);
+
+  // =====================================================
+  // SINGLE-PLAYER PERSISTENT TIMER LOOP
+  // =====================================================
+  const singlePlayerResolvingRef = useRef<string | null>(null);
+  const isSinglePlayerTimerActive =
+    isSinglePlayer &&
+    hasValidParticipantAccess &&
+    sessionInitialized &&
+    auction?.status === 'ACTIVE';
+
+  useEffect(() => {
+    if (!isSinglePlayerTimerActive || !auction?.currentPlayerId) return;
+
+    const activeLotKey = `${auction.currentPlayerId}:${auction.currentPlayerIndex}`;
+    const timer = setInterval(() => {
+      setAuction((prev) => {
+        if (!prev || prev.status !== 'ACTIVE') return prev;
+        const nextSec = Math.max(0, prev.remainingSeconds - 1);
+        const hammerStage: 0 | 1 | 2 =
+          nextSec <= 3 ? 2 : nextSec <= 6 ? 1 : 0;
+
+        if (nextSec > 5) {
+          playSound('countdown-tick');
+        } else if (nextSec > 0) {
+          playSound('countdown-urgent');
+        }
+
+        if (nextSec === 0 && singlePlayerResolvingRef.current !== activeLotKey) {
+          singlePlayerResolvingRef.current = activeLotKey;
+          stopCountdown();
+          void singlePlayerResolveLotApi(normalizedCode)
+            .then((res) => {
+              setSessionPlayers(
+                res.session.players.map(mapSessionPlayerToUiPlayer)
+              );
+              handleServerAuctionState(res.auction);
+            })
+            .catch((err) => {
+              singlePlayerResolvingRef.current = null;
+              playSound('error');
+              showBanner(
+                'error',
+                err instanceof Error ? err.message : 'Unable to resolve lot.'
+              );
+            });
+        }
+
+        return {
+          ...prev,
+          remainingSeconds: nextSec,
+          hammerStage,
+        };
+      });
+    }, 1000);
+
+    return () => clearInterval(timer);
+  }, [
+    isSinglePlayerTimerActive,
+    auction?.currentPlayerId,
+    auction?.currentPlayerIndex,
+    normalizedCode,
+    playSound,
+    stopCountdown,
+    handleServerAuctionState,
+    showBanner,
+  ]);
+
+  // =====================================================
+  // SINGLE-PLAYER SERVER-SCHEDULED AI TURN TRIGGER
+  // =====================================================
+  const inFlightAiVersionRef = useRef<number | null>(null);
+  const aiPendingTimeMs = auction?.nextAiActionAt
+    ? Date.parse(auction.nextAiActionAt)
+    : NaN;
+  const shouldScheduleAiTick =
+    isSinglePlayer &&
+    hasValidParticipantAccess &&
+    sessionInitialized &&
+    auction?.status === 'ACTIVE' &&
+    Boolean(auction?.nextAiActionAt) &&
+    !Number.isNaN(aiPendingTimeMs);
+
+  useEffect(() => {
+    if (!shouldScheduleAiTick || !auction?.stateVersion) return;
+
+    const targetVersion = auction.stateVersion;
+    const delayMs = Math.max(80, aiPendingTimeMs - Date.now() + 40);
+    let cancelled = false;
+
+    const triggerTick = (retryCount = 0) => {
+      if (cancelled || inFlightAiVersionRef.current === targetVersion) return;
+      inFlightAiVersionRef.current = targetVersion;
+
+      void singlePlayerAiTickApi(normalizedCode, targetVersion)
+        .then((res) => {
+          if (cancelled) return;
+          if (res.reason === 'TOO_EARLY' && retryCount < 3) {
+            inFlightAiVersionRef.current = null;
+            setTimeout(() => triggerTick(retryCount + 1), 180);
+            return;
+          }
+          if (res.acted || res.reason === 'STALE_STATE') {
+            setSessionPlayers(
+              res.session.players.map(mapSessionPlayerToUiPlayer)
+            );
+            handleServerAuctionState(res.auction);
+          }
+        })
+        .catch(() => {
+          // Next state update or timer tick will recover cleanly
+        })
+        .finally(() => {
+          if (inFlightAiVersionRef.current === targetVersion) {
+            inFlightAiVersionRef.current = null;
+          }
+        });
+    };
+
+    const timeout = setTimeout(() => triggerTick(0), delayMs);
+    return () => {
+      cancelled = true;
+      clearTimeout(timeout);
+    };
+  }, [
+    shouldScheduleAiTick,
+    auction?.stateVersion,
+    aiPendingTimeMs,
+    normalizedCode,
+    handleServerAuctionState,
+  ]);
 
   // =====================================================
   // DEMO MODE LOCAL TIMER LOOP
@@ -783,10 +976,33 @@ export function LiveAuctionControlRoom({
   }, [isDemoTimerActive, playSound, stopCountdown, sessionPlayers]);
 
   // =====================================================
-  // ACTION HANDLERS (SERVER-AUTHORITATIVE IN LIVE MODE)
+  // ACTION HANDLERS (SERVER-AUTHORITATIVE IN LIVE & SINGLE-PLAYER)
   // =====================================================
   const handlePlaceBid = async () => {
     if (!auction) return;
+
+    if (isSinglePlayer) {
+      setIsSubmitting(true);
+      try {
+        const res = await singlePlayerBidApi(normalizedCode, auction.nextValidBid);
+        handleServerAuctionState(res.auction);
+        showBanner(
+          'success',
+          `Bid accepted! Leading at ${formatCrores(res.auction.currentBid ?? auction.nextValidBid)}`
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Unable to place bid.';
+        playSound(
+          msg.toLowerCase().includes('insufficient purse')
+            ? 'insufficient-purse'
+            : 'error'
+        );
+        showBanner('error', msg);
+      } finally {
+        setIsSubmitting(false);
+      }
+      return;
+    }
 
     if (!isDemo) {
       setIsSubmitting(true);
@@ -861,6 +1077,25 @@ export function LiveAuctionControlRoom({
   const handlePass = async () => {
     if (!auction) return;
 
+    if (isSinglePlayer) {
+      setIsSubmitting(true);
+      try {
+        const res = await singlePlayerPassApi(normalizedCode);
+        setSessionPlayers(res.session.players.map(mapSessionPlayerToUiPlayer));
+        handleServerAuctionState(res.auction);
+        showBanner('info', 'You passed on the current player.');
+      } catch (err) {
+        playSound('error');
+        showBanner(
+          'error',
+          err instanceof Error ? err.message : 'Unable to pass on this player.'
+        );
+      } finally {
+        setIsSubmitting(false);
+      }
+      return;
+    }
+
     if (!isDemo) {
       setIsSubmitting(true);
       const res = await emitPassLot();
@@ -900,8 +1135,46 @@ export function LiveAuctionControlRoom({
     showBanner('info', 'You passed on this player.');
   };
 
+  const handleSinglePlayerDropHammer = async () => {
+    if (!isSinglePlayer || !auction || auction.status !== 'ACTIVE') return;
+    setIsSubmitting(true);
+    try {
+      stopCountdown();
+      const res = await singlePlayerResolveLotApi(normalizedCode);
+      setSessionPlayers(res.session.players.map(mapSessionPlayerToUiPlayer));
+      handleServerAuctionState(res.auction);
+    } catch (err) {
+      playSound('error');
+      showBanner(
+        'error',
+        err instanceof Error ? err.message : 'Unable to drop hammer.'
+      );
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
   const handleNextPlayer = async () => {
     if (!auction) return;
+    if (isSinglePlayer) {
+      setIsSubmitting(true);
+      try {
+        singlePlayerResolvingRef.current = null;
+        setOverlayDismissedLotId(null);
+        const res = await singlePlayerNextPlayerApi(normalizedCode);
+        setSessionPlayers(res.session.players.map(mapSessionPlayerToUiPlayer));
+        handleServerAuctionState(res.auction);
+      } catch (err) {
+        playSound('error');
+        showBanner(
+          'error',
+          err instanceof Error ? err.message : 'Unable to advance to next player.'
+        );
+      } finally {
+        setIsSubmitting(false);
+      }
+      return;
+    }
     if (!isDemo) {
       const res = await emitNextPlayer();
       if (res && !res.ok) {
@@ -1063,6 +1336,25 @@ export function LiveAuctionControlRoom({
 
   const handleReauction = async () => {
     if (!auction) return;
+    if (isSinglePlayer) {
+      setIsSubmitting(true);
+      try {
+        singlePlayerResolvingRef.current = null;
+        setOverlayDismissedLotId(null);
+        const res = await singlePlayerReauctionApi(normalizedCode);
+        setSessionPlayers(res.session.players.map(mapSessionPlayerToUiPlayer));
+        handleServerAuctionState(res.auction);
+      } catch (err) {
+        playSound('error');
+        showBanner(
+          'error',
+          err instanceof Error ? err.message : 'Unable to re-auction player.'
+        );
+      } finally {
+        setIsSubmitting(false);
+      }
+      return;
+    }
     if (!isDemo) {
       const res = await emitReauction();
       if (res && !res.ok) {
@@ -1097,6 +1389,25 @@ export function LiveAuctionControlRoom({
 
   const handleTogglePause = async () => {
     if (!auction) return;
+    if (isSinglePlayer) {
+      setIsSubmitting(true);
+      try {
+        const res = await singlePlayerPauseApi(
+          normalizedCode,
+          auction.status !== 'PAUSED'
+        );
+        handleServerAuctionState(res.auction);
+      } catch (err) {
+        playSound('error');
+        showBanner(
+          'error',
+          err instanceof Error ? err.message : 'Unable to update pause state.'
+        );
+      } finally {
+        setIsSubmitting(false);
+      }
+      return;
+    }
     if (!isDemo) {
       const res =
         auction.status === 'PAUSED'
@@ -1122,6 +1433,29 @@ export function LiveAuctionControlRoom({
   const handleEnterSet = async (setCode: string) => {
     if (!auction) return;
     const normalizedSet = setCode.trim().toUpperCase();
+
+    if (isSinglePlayer) {
+      setIsEnteringSet(true);
+      try {
+        singlePlayerResolvingRef.current = null;
+        const res = await singlePlayerEnterSetApi(normalizedCode, normalizedSet);
+        setSessionPlayers(res.session.players.map(mapSessionPlayerToUiPlayer));
+        handleServerAuctionState(res.auction);
+        playSound('selection');
+        setOverlayDismissedLotId(null);
+        setShowSetsModal(false);
+        showBanner('success', `Entered Set ${normalizedSet}`);
+      } catch (err) {
+        playSound('error');
+        showBanner(
+          'error',
+          err instanceof Error ? err.message : 'Unable to enter set.'
+        );
+      } finally {
+        setIsEnteringSet(false);
+      }
+      return;
+    }
 
     if (!isDemo) {
       setIsEnteringSet(true);
@@ -1368,10 +1702,10 @@ export function LiveAuctionControlRoom({
           </p>
           <div className="space-y-2.5">
             <Link
-              href="/rooms"
+              href={isSinglePlayer ? '/single-player' : '/rooms'}
               className="arcade-btn arcade-btn-green w-full py-3 text-sm flex items-center justify-center"
             >
-              FIND OR CREATE ROOM
+              {isSinglePlayer ? 'START NEW SOLO AUCTION' : 'FIND OR CREATE ROOM'}
             </Link>
             <Link
               href="/auction/demo"
@@ -1399,7 +1733,9 @@ export function LiveAuctionControlRoom({
         <div className="relative z-10 game-card-elevated max-w-md w-full p-7 text-center border-2 border-[#FF8138]/60">
           <BookOpen className="w-11 h-11 text-[#FFC94A] mx-auto mb-3" />
           <h1 className="font-display text-3xl uppercase tracking-wide mb-2">
-            {room?.status === 'waiting'
+            {isSinglePlayer
+              ? 'SINGLE-PLAYER SESSION ACCESS REQUIRED'
+              : room?.status === 'waiting'
               ? 'PRE-AUCTION SETUP REQUIRED'
               : !currentParticipant
               ? 'JOIN ROOM REQUIRED'
@@ -1408,17 +1744,23 @@ export function LiveAuctionControlRoom({
               : 'AUCTION RULES ACKNOWLEDGEMENT REQUIRED'}
           </h1>
           <p className="text-xs sm:text-sm text-white/75 mb-6">
-            {room?.status === 'waiting'
+            {isSinglePlayer
+              ? `Your session cookie for Solo Arena #${safeCode} was not found in this browser. Start a new solo auction or open it in the browser where it was created.`
+              : room?.status === 'waiting'
               ? `Managers are still completing pre-auction setup for ${room.name}. Redirecting you to the lobby...`
               : !currentParticipant
               ? `You must join Room #${safeCode} and complete the pre-auction rules check before entering.`
               : 'Every participant must select a franchise and acknowledge the current auction rules before entering the arena.'}
           </p>
           <Link
-            href={`/lobby/${safeCode}${redirectTab}`}
+            href={isSinglePlayer ? '/single-player' : `/lobby/${safeCode}${redirectTab}`}
             className="arcade-btn arcade-btn-green w-full py-3 text-sm flex items-center justify-center gap-2"
           >
-            <span>GO TO PRE-AUCTION LOBBY #{safeCode}</span>
+            <span>
+              {isSinglePlayer
+                ? 'GO TO SINGLE-PLAYER SETUP'
+                : `GO TO PRE-AUCTION LOBBY #${safeCode}`}
+            </span>
             <ArrowRight className="w-4 h-4 text-[#071B35]" />
           </Link>
         </div>
@@ -1869,6 +2211,8 @@ export function LiveAuctionControlRoom({
               className={`hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-game font-black uppercase ${
                 isDemo
                   ? 'bg-[#FF8138]/20 text-[#FF8138] border border-[#FF8138]/40'
+                  : isSinglePlayer
+                  ? 'bg-[#35C5E8]/15 text-[#35C5E8] border border-[#35C5E8]/40'
                   : connectionStatus === 'connected'
                   ? 'bg-[#B8F34A]/15 text-[#B8F34A] border border-[#B8F34A]/40'
                   : 'bg-[#FF5D68]/15 text-[#FF5D68] border border-[#FF5D68]/40'
@@ -1876,6 +2220,12 @@ export function LiveAuctionControlRoom({
             >
               {isDemo ? (
                 'DEMO MODE'
+              ) : isSinglePlayer ? (
+                `SOLO VS ${room?.aiOpponentCount ?? Math.max(0, auction.franchises.length - 1)} AI • ${(
+                  auction.aiDifficulty ??
+                  room?.aiDifficulty ??
+                  'medium'
+                ).toUpperCase()}`
               ) : connectionStatus === 'connected' ? (
                 <>
                   <Wifi className="w-3 h-3" /> LIVE
@@ -1982,11 +2332,28 @@ export function LiveAuctionControlRoom({
             >
               <Users className="w-3.5 h-3.5 text-[#35C5E8]" />
               <span className="font-numbers">
-                {isDemo ? 'DEMO' : `${onlineCount}/${room?.participants.length ?? 0}`}
+                {isDemo
+                  ? 'DEMO'
+                  : isSinglePlayer
+                  ? `1+${room?.aiOpponentCount ?? Math.max(0, auction.franchises.length - 1)} AI`
+                  : `${onlineCount}/${room?.participants.length ?? 0}`}
               </span>
             </button>
 
             {/* Mobile/Tablet Activity Overlay Toggle */}
+            <button
+              type="button"
+              onClick={() => {
+                playSound('button-click');
+                setShowFeedbackModal(true);
+              }}
+              className="arcade-btn arcade-btn-dark px-2.5 py-1.5 text-xs flex items-center gap-1"
+              title="Send feedback or report issue"
+              aria-label="Send feedback"
+            >
+              <MessageSquarePlus className="w-3.5 h-3.5 text-[#35C5E8]" />
+            </button>
+
             <button
               type="button"
               onClick={() => {
@@ -2016,7 +2383,7 @@ export function LiveAuctionControlRoom({
             <AudioControlPill compact />
 
             <Link
-              href={isDemo ? '/' : '/rooms'}
+              href={isDemo ? '/' : isSinglePlayer ? '/single-player' : '/rooms'}
               onClick={() => {
                 playSound('button-click');
                 stopCountdown();
@@ -2035,6 +2402,12 @@ export function LiveAuctionControlRoom({
           franchises={auction.franchises}
           leadingFranchiseId={auction.leadingFranchiseId}
           userFranchiseId={userFranchiseId}
+          passedFranchiseIds={
+            auction.status === 'ACTIVE' ? auction.passedFranchiseIds : []
+          }
+          aiPendingFranchiseId={
+            auction.status === 'ACTIVE' ? auction.aiPendingFranchiseId : null
+          }
           onInspectFranchise={(id) => {
             playSound('selection');
             setInspectedFranchiseId(id);
@@ -2089,13 +2462,25 @@ export function LiveAuctionControlRoom({
               hammerStage={auction.hammerStage}
               userFranchise={userFranchise}
               leadingFranchise={leadingFranchise}
+              passedFranchiseIds={auction.passedFranchiseIds}
+              aiPendingFranchise={
+                auction.aiPendingFranchiseId
+                  ? auction.franchises.find(
+                      (f) => f.id === auction.aiPendingFranchiseId
+                    )
+                  : undefined
+              }
               hasPassed={hasPassed}
-              isConnected={connectionStatus === 'connected'}
+              isConnected={isSinglePlayer ? true : connectionStatus === 'connected'}
               isDemo={isDemo}
+              isSinglePlayer={isSinglePlayer}
               isSubmitting={isSubmitting}
               feedbackBanner={feedbackBanner}
               onPlaceBid={handlePlaceBid}
               onPass={handlePass}
+              onSinglePlayerDropHammer={
+                isSinglePlayer ? handleSinglePlayerDropHammer : undefined
+              }
               onSimulateRivalBid={isDemo ? handleDemoRivalBid : undefined}
               onDemoDropHammer={isDemo ? handleDemoEndLotNow : undefined}
               onDemoNextPlayer={isDemo ? handleNextPlayer : undefined}
@@ -2110,10 +2495,21 @@ export function LiveAuctionControlRoom({
                 username={
                   currentParticipant?.displayName ?? userFranchise.managerName
                 }
+                gameMode={isSinglePlayer ? 'single_player' : 'multiplayer'}
+                aiDifficulty={auction.aiDifficulty ?? room?.aiDifficulty ?? null}
                 onInspectSquad={() => {
                   playSound('button-click');
                   setInspectedFranchiseId(userFranchise.id);
                 }}
+              />
+            )}
+            {isSinglePlayer && auction.soloInsight && activePlayer && (
+              <SoloAiInsightPanel
+                insight={auction.soloInsight}
+                playerName={activePlayer.name}
+                primaryRole={activePlayer.role}
+                userFranchise={userFranchise}
+                activity={auction.activity}
               />
             )}
             <div className="hidden lg:block">
@@ -2214,6 +2610,36 @@ export function LiveAuctionControlRoom({
         />
       )}
 
+      {/* Mobile Portrait Rotate-Device Recommendation (non-blocking dismissible fallback) */}
+      {!portraitNoticeDismissed && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="sm:hidden portrait:flex hidden fixed bottom-3 inset-x-3 z-40 rounded-2xl bg-[#071B35]/95 border-2 border-[#35C5E8]/60 px-3.5 py-2.5 shadow-[0_12px_32px_rgba(0,0,0,0.85)] items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="w-8 h-8 rounded-xl bg-[#35C5E8]/15 border border-[#35C5E8]/40 flex items-center justify-center shrink-0">
+              <Smartphone className="w-4 h-4 text-[#35C5E8] animate-rotate-phone" />
+            </div>
+            <div className="min-w-0">
+              <span className="font-game font-black text-[11px] text-white uppercase block leading-tight">
+                Rotate for Best Arena View
+              </span>
+              <span className="text-[10px] text-white/65 block truncate">
+                Landscape keeps player, bids &amp; scoreboard together.
+              </span>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setPortraitNoticeDismissed(true)}
+            className="shrink-0 px-2.5 py-1 rounded-lg bg-[#101C32] border border-white/20 text-[10px] font-game font-bold text-white/80 hover:text-white cursor-pointer"
+          >
+            Continue
+          </button>
+        </div>
+      )}
+
       {/* 6. Modals & Drawers */}
       <PlayerProfileModal
         player={profilePlayer}
@@ -2222,6 +2648,13 @@ export function LiveAuctionControlRoom({
         soldToFranchise={profileSoldFranchise}
         currentBid={
           profilePlayer?.id === activePlayer.id ? auction.currentBid : null
+        }
+        insight={
+          isSinglePlayer &&
+          profilePlayer &&
+          auction.soloInsight?.playerId === profilePlayer.id
+            ? auction.soloInsight
+            : null
         }
         isOpen={Boolean(profilePlayer)}
         onClose={() => setProfilePlayer(null)}
@@ -2242,6 +2675,8 @@ export function LiveAuctionControlRoom({
         roomCode={normalizedCode}
         roomName={room?.name || 'Interactive Auction Demo'}
         isDemo={isDemo}
+        isSinglePlayer={isSinglePlayer}
+        aiDifficulty={auction.aiDifficulty ?? room?.aiDifficulty ?? null}
         auctionStatus={auction.status}
         connectionStatus={connectionStatus}
         participants={room?.participants || []}
@@ -2252,6 +2687,13 @@ export function LiveAuctionControlRoom({
       <AuctionHowToPlayModal
         isOpen={showGuideModal}
         onClose={() => setShowGuideModal(false)}
+      />
+
+      <FeedbackModal
+        isOpen={showFeedbackModal}
+        onClose={() => setShowFeedbackModal(false)}
+        defaultRoomCode={normalizedCode}
+        defaultGameMode={isDemo ? 'demo' : isSinglePlayer ? 'single_player' : 'multiplayer'}
       />
 
       <FinalAuctionSummaryModal

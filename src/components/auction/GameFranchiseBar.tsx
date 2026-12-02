@@ -9,6 +9,8 @@ interface GameFranchiseBarProps {
   franchises: AuctionFranchiseState[];
   leadingFranchiseId?: string | null;
   userFranchiseId?: string | null;
+  passedFranchiseIds?: string[];
+  aiPendingFranchiseId?: string | null;
   onInspectFranchise?: (franchiseId: string) => void;
 }
 
@@ -16,6 +18,8 @@ export function GameFranchiseBar({
   franchises,
   leadingFranchiseId,
   userFranchiseId,
+  passedFranchiseIds = [],
+  aiPendingFranchiseId,
   onInspectFranchise,
 }: GameFranchiseBarProps) {
   return (
@@ -31,6 +35,8 @@ export function GameFranchiseBar({
         {franchises.map((f) => {
           const isLeading = f.id === leadingFranchiseId;
           const isUser = f.id === userFranchiseId;
+          const hasPassed = passedFranchiseIds.includes(f.id);
+          const isAiThinking = aiPendingFranchiseId === f.id && !isLeading && !hasPassed;
           const remainingSlots = Math.max(0, f.totalSlots - f.slotsFilled);
           const originalPurse =
             f.initialPurse ?? Number((f.purse + f.spent).toFixed(2));
@@ -46,6 +52,8 @@ export function GameFranchiseBar({
                   ? 'bg-[#102542]'
                   : isUser
                   ? 'bg-[#0E223D]'
+                  : hasPassed
+                  ? 'bg-[#091324]/80 opacity-65 hover:opacity-90'
                   : 'bg-[#101C32]/90 hover:border-white/40'
               }`}
               style={{
@@ -86,9 +94,14 @@ export function GameFranchiseBar({
                       • {f.managerName}
                     </span>
                   )}
-                  {isUser && (
+                  {isUser && !f.isAi && (
                     <span className="text-[8px] font-game font-black uppercase text-[#071B35] bg-[#35C5E8] px-1 rounded">
                       YOU
+                    </span>
+                  )}
+                  {f.isAi && (
+                    <span className="text-[8px] font-game font-black uppercase text-[#071B35] bg-[#FF8138] px-1 rounded">
+                      AI
                     </span>
                   )}
                   {isLeading && (
@@ -102,13 +115,25 @@ export function GameFranchiseBar({
                       LEADING
                     </span>
                   )}
+                  {hasPassed && (
+                    <span className="text-[8px] font-game font-black uppercase px-1 rounded bg-white/15 text-white/70">
+                      PASSED
+                    </span>
+                  )}
+                  {isAiThinking && (
+                    <span className="text-[8px] font-game font-black uppercase px-1 rounded bg-[#FFC94A]/20 text-[#FFC94A] animate-pulse">
+                      THINKING
+                    </span>
+                  )}
                   {f.managerName && (
                     <span
                       className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                         f.isOnline ? 'bg-[#B8F34A]' : 'bg-white/30'
                       }`}
                       title={
-                        f.isOnline
+                        f.isAi
+                          ? `${f.managerName} (${f.aiDifficulty?.toUpperCase() ?? 'AI'} • ${f.participantStatus ?? 'active'})`
+                          : f.isOnline
                           ? `${f.managerName} (Online)`
                           : `${f.managerName} (Offline)`
                       }
@@ -120,11 +145,14 @@ export function GameFranchiseBar({
                   <span className="font-black text-[#B8F34A]">
                     {formatCrores(f.purse)}
                   </span>
+                  <span className="text-white/45 text-[9px]">
+                    /{formatCrores(originalPurse)}
+                  </span>
                   <span className="text-white/55 text-[9px]">
                     • Spent {formatCrores(f.spent)}
                   </span>
                   <span className="text-white/65 text-[9px]">
-                    • {f.slotsFilled}P
+                    • {f.slotsFilled}/{f.totalSlots}P
                   </span>
                 </div>
               </div>

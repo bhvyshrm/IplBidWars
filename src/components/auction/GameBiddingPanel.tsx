@@ -33,13 +33,17 @@ interface GameBiddingPanelProps {
   hammerStage: 0 | 1 | 2 | 3;
   userFranchise?: AuctionFranchiseState;
   leadingFranchise?: AuctionFranchiseState;
+  passedFranchiseIds?: string[];
+  aiPendingFranchise?: AuctionFranchiseState;
   hasPassed: boolean;
   isConnected: boolean;
   isDemo: boolean;
+  isSinglePlayer?: boolean;
   isSubmitting?: boolean;
   feedbackBanner?: { type: 'success' | 'error' | 'info'; message: string } | null;
   onPlaceBid: () => void;
   onPass: () => void;
+  onSinglePlayerDropHammer?: () => void;
   // Demo-only simulation controls
   onSimulateRivalBid?: () => void;
   onDemoDropHammer?: () => void;
@@ -56,13 +60,17 @@ export function GameBiddingPanel({
   hammerStage,
   userFranchise,
   leadingFranchise,
+  passedFranchiseIds = [],
+  aiPendingFranchise,
   hasPassed,
   isConnected,
   isDemo,
+  isSinglePlayer = false,
   isSubmitting = false,
   feedbackBanner,
   onPlaceBid,
   onPass,
+  onSinglePlayerDropHammer,
   onSimulateRivalBid,
   onDemoDropHammer,
   onDemoNextPlayer,
@@ -84,7 +92,7 @@ export function GameBiddingPanel({
   const canAfford = userFranchise ? userFranchise.purse >= nextValidBid : false;
 
   let bidDisabledReason: string | null = null;
-  if (!isDemo && !isConnected) {
+  if (!isDemo && !isSinglePlayer && !isConnected) {
     bidDisabledReason = 'Reconnecting to live auction server...';
   } else if (!userFranchise) {
     bidDisabledReason = 'No franchise assigned (Spectator view)';
@@ -116,7 +124,7 @@ export function GameBiddingPanel({
     Boolean(userFranchise) &&
     !isLeading &&
     !hasPassed &&
-    (isDemo || isConnected) &&
+    (isDemo || isSinglePlayer || isConnected) &&
     !isSubmitting;
 
   const isUrgent = isLotActive && timerSeconds <= 6 && timerSeconds > 3;
@@ -160,7 +168,7 @@ export function GameBiddingPanel({
             </span>
             <span className="font-game text-[11px] text-white/80 block truncate">
               {leadingFranchise
-                ? `${leadingFranchise.shortName}${leadingFranchise.managerName ? ` • ${leadingFranchise.managerName}` : ''}`
+                ? `${leadingFranchise.shortName}${leadingFranchise.isAi ? ' (AI)' : ''}${leadingFranchise.managerName ? ` • ${leadingFranchise.managerName}` : ''}`
                 : `Opens at ${formatCrores(player.basePrice)}`}
             </span>
           </div>
@@ -322,7 +330,7 @@ export function GameBiddingPanel({
                 : 'bg-[#101C32] text-white/45 border-white/15 shadow-none cursor-not-allowed active:transform-none'
             }`}
           >
-            {!isDemo && !isConnected ? (
+            {!isDemo && !isSinglePlayer && !isConnected ? (
               <WifiOff className="w-5 h-5" />
             ) : (
               <Gavel className="w-5 h-5" />
@@ -375,7 +383,38 @@ export function GameBiddingPanel({
         </div>
       </div>
 
-      {/* 4. Demo-Only Simulator Bar */}
+      {/* 4. Single-Player Controls (AI turn indicator + Drop Hammer) */}
+      {isSinglePlayer && isLotActive && (
+        <div className="mt-3.5 pt-3 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2 text-[10px] font-game font-black uppercase tracking-wider">
+            <span className="text-[#35C5E8]">
+              {aiPendingFranchise
+                ? `${aiPendingFranchise.shortName} AI IS CONSIDERING...`
+                : 'AI RIVALS READY • PLACE YOUR BID OR PASS'}
+            </span>
+            {passedFranchiseIds.length > 0 && (
+              <span className="text-white/60">
+                • PASSED:{' '}
+                {passedFranchiseIds
+                  .map((id) => id.toUpperCase())
+                  .join(', ')}
+              </span>
+            )}
+          </div>
+          {onSinglePlayerDropHammer && (
+            <button
+              type="button"
+              disabled={isSubmitting}
+              onClick={onSinglePlayerDropHammer}
+              className="arcade-btn arcade-btn-dark px-3.5 py-1.5 text-xs text-[#B8F34A] border-[#B8F34A]/45 hover:border-[#B8F34A] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+            >
+              DROP HAMMER NOW
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* 5. Demo-Only Simulator Bar */}
       {isDemo && (
         <div className="mt-3.5 pt-3 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
           <span className="text-[10px] font-game font-black uppercase tracking-wider text-[#FF8138]">

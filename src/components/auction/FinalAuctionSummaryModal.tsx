@@ -171,7 +171,10 @@ export function FinalAuctionSummaryModal({
                                   </span>
                                   <span className="text-[10px] text-white/55">
                                     {f.shortName}
-                                    {isMe ? ' • YOUR TEAM' : ''}
+                                    {isMe && !f.isAi ? ' • YOUR TEAM' : ''}
+                                    {f.isAi
+                                      ? ` • AI (${f.aiDifficulty?.toUpperCase() ?? 'CPU'})`
+                                      : ''}
                                   </span>
                                 </div>
                               </div>
@@ -245,17 +248,35 @@ export function FinalAuctionSummaryModal({
                               size="sm"
                             />
                             <div className="min-w-0">
-                              <h3 className="font-game font-black text-sm text-white uppercase truncate">
-                                {f.name}
-                              </h3>
+                              <div className="flex items-center gap-1.5">
+                                <h3 className="font-game font-black text-sm text-white uppercase truncate">
+                                  {f.name}
+                                </h3>
+                                {f.id === userFranchiseId && !f.isAi && (
+                                  <span className="text-[8px] font-game font-black px-1.5 py-0.2 rounded bg-[#35C5E8] text-[#071B35] shrink-0">
+                                    YOU
+                                  </span>
+                                )}
+                                {f.isAi && (
+                                  <span className="text-[8px] font-game font-black px-1.5 py-0.2 rounded bg-[#FF8138] text-[#071B35] shrink-0">
+                                    AI
+                                  </span>
+                                )}
+                              </div>
                               <span className="text-[11px] font-game text-white/65">
-                                {f.managerName || 'Manager'} • {f.slotsFilled} Players
+                                {f.managerName || 'Manager'} • {f.slotsFilled}/{f.totalSlots} Players
                               </span>
                             </div>
                           </div>
                         </div>
 
                         <div className="bg-[#101C32] rounded-xl p-2.5 border border-white/10 space-y-1.5 text-xs mb-3">
+                          <div className="flex justify-between">
+                            <span className="text-white/55">Starting Purse</span>
+                            <span className="font-numbers font-bold text-white/80">
+                              {formatCrores(f.initialPurse)}
+                            </span>
+                          </div>
                           <div className="flex justify-between">
                             <span className="text-white/55">Remaining Purse</span>
                             <span className="font-numbers font-black text-[#B8F34A]">

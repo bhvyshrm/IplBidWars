@@ -30,6 +30,7 @@ export function GameActivitySidebar({
   onInspectPlayer,
 }: GameActivitySidebarProps) {
   const [activeTab, setActiveTab] = useState<'timeline' | 'sold' | 'set_o'>('timeline');
+  const [expandedEventId, setExpandedEventId] = useState<string | null>(null);
 
   const playerMap = new Map(playersCatalog.map((p) => [p.id, p]));
 
@@ -123,6 +124,8 @@ export function GameActivitySidebar({
                 : undefined;
               const isSold = evt.type === 'SOLD';
               const isUnsold = evt.type === 'UNSOLD';
+              const isAiConsidering = evt.type === 'AI_CONSIDERING';
+              const isPass = evt.type === 'PASS';
               const isSetCompleted =
                 evt.type === 'SET_COMPLETED' || evt.type === 'AUCTION_COMPLETED';
               const isLatestBid = evt.id === latestBidId;
@@ -146,6 +149,10 @@ export function GameActivitySidebar({
                       ? 'bg-[#FF5D68]/15 border-[#FF5D68]/50'
                       : isSetCompleted
                       ? 'bg-[#FFC94A]/15 border-[#FFC94A]/60'
+                      : isAiConsidering
+                      ? 'bg-[#FFC94A]/10 border-[#FFC94A]/35'
+                      : isPass
+                      ? 'bg-[#091324]/85 border-white/10 opacity-85'
                       : isPresence
                       ? 'bg-[#35C5E8]/10 border-[#35C5E8]/35'
                       : 'bg-[#071B35]/85 border-white/10'
@@ -175,6 +182,15 @@ export function GameActivitySidebar({
                       <span className="font-game font-black text-xs text-white truncate">
                         {evt.actorName || franchise?.managerName || franchise?.shortName || 'AUCTIONEER'}
                       </span>
+                      {(evt.isAi || franchise?.isAi) ? (
+                        <span className="text-[8px] font-game font-black uppercase px-1 py-0.2 rounded bg-[#FF8138] text-[#071B35] shrink-0">
+                          AI {evt.type === 'PASS' ? 'PASS' : evt.type === 'BID' ? 'BID' : ''}
+                        </span>
+                      ) : evt.type === 'BID' ? (
+                        <span className="text-[8px] font-game font-black uppercase px-1 py-0.2 rounded bg-[#35C5E8] text-[#071B35] shrink-0">
+                          HUMAN BID
+                        </span>
+                      ) : null}
                       {franchise && (
                         <span
                           className="text-[9px] font-game font-black px-1.5 py-0.2 rounded shrink-0"
@@ -229,6 +245,48 @@ export function GameActivitySidebar({
                       <span className="font-black text-[#B8F34A]">
                         Bid: {formatCrores(evt.amount)}
                       </span>
+                    </div>
+                  )}
+
+                  {evt.metadata?.reasons && evt.metadata.reasons.length > 0 && (
+                    <div className="mt-1.5 pt-1 border-t border-white/10 text-[9px] font-game text-[#35C5E8]/85 leading-snug space-y-1">
+                      <div className="flex items-center justify-between gap-1 text-white/50">
+                        <span className="uppercase font-black text-[#FFC94A] truncate">
+                          {evt.metadata.personalityName ??
+                            (evt.metadata.priorityTier
+                              ? evt.metadata.priorityTier.replace('_', ' ')
+                              : 'AI INSIGHT')}
+                        </span>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {evt.metadata.franchiseValueScore !== undefined && (
+                            <span className="font-numbers">
+                              Fit {evt.metadata.franchiseValueScore}/100
+                            </span>
+                          )}
+                          {evt.metadata.reasons.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedEventId((curr) =>
+                                  curr === evt.id ? null : evt.id
+                                )
+                              }
+                              className="text-[#35C5E8] hover:underline font-bold cursor-pointer"
+                            >
+                              {expandedEventId === evt.id ? 'Less' : 'Why?'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                      {expandedEventId === evt.id ? (
+                        <ul className="space-y-0.5 text-white/75">
+                          {evt.metadata.reasons.map((r, idx) => (
+                            <li key={idx}>• {r}</li>
+                          ))}
+                        </ul>
+                      ) : (
+                        <p className="line-clamp-2">{evt.metadata.reasons[0]}</p>
+                      )}
                     </div>
                   )}
                 </div>

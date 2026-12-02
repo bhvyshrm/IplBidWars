@@ -94,7 +94,9 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
       isFirstRender.current = false;
       prevPathnameRef.current = pathname;
       // Initialize music based on starting route
-      if (pathname.startsWith('/auction')) {
+      const isAuctionRoute =
+        pathname.startsWith('/auction') || /^\/single-player\/[^/]+/.test(pathname);
+      if (isAuctionRoute) {
         audioManager.playMusic('auction-bgm');
       } else {
         audioManager.playMusic('main-menu');
@@ -106,11 +108,13 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
     if (prevPathnameRef.current && prevPathnameRef.current !== pathname) {
       audioManager.playSound('page-transition', { volumeMultiplier: 0.6 });
 
-      if (pathname.startsWith('/auction')) {
+      const isAuctionRoute =
+        pathname.startsWith('/auction') || /^\/single-player\/[^/]+/.test(pathname);
+      if (isAuctionRoute) {
         // Entering auction arena -> switch to auction BGM
         audioManager.playMusic('auction-bgm');
       } else {
-        // Main menu or other sections -> switch to main menu BGM
+        // Main menu or setup sections -> switch to main menu BGM
         audioManager.playMusic('main-menu');
       }
     }

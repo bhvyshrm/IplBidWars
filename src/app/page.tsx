@@ -6,8 +6,10 @@ import {
   Gavel,
   HelpCircle,
   BookOpen,
-  Gamepad2,
+  Users,
+  Bot,
   ArrowRight,
+  MessageSquarePlus,
 } from 'lucide-react';
 import { StadiumIllustration } from '@/components/game/StadiumIllustration';
 import { GameLogo } from '@/components/game/GameLogo';
@@ -17,6 +19,7 @@ import {
   SetupRoomModal,
 } from '@/components/game/GameModals';
 import { FranchiseBadge } from '@/components/game/FranchiseBadge';
+import { FeedbackModal } from '@/components/common/FeedbackModal';
 import { useAudio } from '@/context/AudioContext';
 import { AudioControlPill } from '@/components/audio/AudioControlPill';
 
@@ -24,6 +27,7 @@ export default function HomePage() {
   const [showHowToPlay, setShowHowToPlay] = useState(false);
   const [showRules, setShowRules] = useState(false);
   const [showSetup, setShowSetup] = useState(false);
+  const [showFeedback, setShowFeedback] = useState(false);
   const { playSound, playMusic, unlockAudio } = useAudio();
 
   const handleOpenHowToPlay = () => {
@@ -159,20 +163,38 @@ export default function HomePage() {
 
         {/* Short Description */}
         <p className="text-xs sm:text-sm md:text-base text-white/80 max-w-xl mx-auto leading-relaxed mb-6 sm:mb-8 font-medium">
-          Pick your franchise. Bid against your friends. Build a champion squad!
+          Unofficial cricket auction simulator. Pick a franchise, battle friends online or challenge AI rivals with fictional franchise strategies, and build your champion squad!
         </p>
 
-        {/* Main Big Interactive PLAY NOW Action Button */}
-        <div className="flex flex-col sm:flex-row items-center justify-center gap-3 sm:gap-4 w-full max-w-md">
+        {/* Main Game Mode Selection: Play With Friends vs Play Against Computer */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 w-full max-w-2xl">
           <button
+            type="button"
             onClick={handlePlayNow}
             onMouseEnter={handleHover}
-            className="arcade-btn arcade-btn-green w-full py-4 sm:py-5 px-8 text-xl sm:text-2xl flex items-center justify-center gap-3 tracking-widest group shadow-[0_8px_0_#5E9911,0_16px_35px_rgba(184,243,74,0.5)]"
+            data-testid="play-with-friends-btn"
+            className="arcade-btn arcade-btn-green w-full py-4 sm:py-5 px-5 text-base sm:text-lg flex items-center justify-center gap-2.5 tracking-wider group shadow-[0_8px_0_#5E9911,0_16px_35px_rgba(184,243,74,0.45)] cursor-pointer"
           >
-            <Gamepad2 className="w-6 h-6 text-[#071B35] group-hover:scale-110 transition-transform" />
-            <span>PLAY NOW</span>
-            <ArrowRight className="w-6 h-6 text-[#071B35] group-hover:translate-x-1.5 transition-transform" />
+            <Users className="w-5 h-5 text-[#071B35] group-hover:scale-110 transition-transform shrink-0" />
+            <span>PLAY WITH FRIENDS</span>
+            <ArrowRight className="w-5 h-5 text-[#071B35] group-hover:translate-x-1 transition-transform shrink-0" />
           </button>
+
+          <Link
+            href="/single-player"
+            onClick={() => {
+              unlockAudio();
+              playSound('button-click');
+              playMusic('main-menu');
+            }}
+            onMouseEnter={handleHover}
+            data-testid="play-against-computer-btn"
+            className="arcade-btn arcade-btn-orange w-full py-4 sm:py-5 px-5 text-base sm:text-lg flex items-center justify-center gap-2.5 tracking-wider group shadow-[0_8px_0_#B45309,0_16px_35px_rgba(255,129,56,0.4)]"
+          >
+            <Bot className="w-5 h-5 text-[#071B35] group-hover:scale-110 transition-transform shrink-0" />
+            <span>PLAY AGAINST COMPUTER</span>
+            <ArrowRight className="w-5 h-5 text-[#071B35] group-hover:translate-x-1 transition-transform shrink-0" />
+          </Link>
         </div>
 
         {/* Secondary Compact Navigation Buttons */}
@@ -199,35 +221,47 @@ export default function HomePage() {
         {/* Compact Quick Feature Badges */}
         <div className="grid grid-cols-3 gap-2 sm:gap-4 mt-6 sm:mt-8 max-w-lg w-full">
           <div className="bg-[#071B35]/80 border border-white/15 rounded-xl p-2 sm:p-2.5 text-center">
-            <span className="font-numbers font-black text-xs sm:text-sm text-[#B8F34A] block">10 CLUBS</span>
-            <span className="text-[10px] text-white/60 uppercase font-game">Official Slots</span>
+            <span className="font-numbers font-black text-xs sm:text-sm text-[#B8F34A] block">10 TEAMS</span>
+            <span className="text-[10px] text-white/60 uppercase font-game">Fictional AI Modes</span>
           </div>
           <div className="bg-[#071B35]/80 border border-white/15 rounded-xl p-2 sm:p-2.5 text-center">
             <span className="font-numbers font-black text-xs sm:text-sm text-[#FFC94A] block">₹100 CR</span>
             <span className="text-[10px] text-white/60 uppercase font-game">Virtual Purse</span>
           </div>
           <div className="bg-[#071B35]/80 border border-white/15 rounded-xl p-2 sm:p-2.5 text-center">
-            <span className="font-numbers font-black text-xs sm:text-sm text-[#35C5E8] block">15S CLOCK</span>
-            <span className="text-[10px] text-white/60 uppercase font-game">Hammer Down</span>
+            <span className="font-numbers font-black text-xs sm:text-sm text-[#35C5E8] block">300 PLAYERS</span>
+            <span className="text-[10px] text-white/60 uppercase font-game">Sets A–P &amp; Set O</span>
           </div>
         </div>
       </main>
 
       {/* Bottom Compact Footer Ticker */}
-      <footer className="relative z-20 px-4 py-2 bg-[#050D18]/90 border-t border-white/10 flex items-center justify-between text-[11px] text-white/60 font-game">
-        <div className="flex items-center gap-2">
-          <span className="w-2 h-2 rounded-full bg-[#B8F34A] animate-pulse" />
-          <span className="text-[#B8F34A] font-bold">READY TO BID</span>
-          <span className="hidden sm:inline text-white/40">• Mega Auction 2026 Demo Mode</span>
+      <footer className="relative z-20 px-4 py-2 bg-[#050D18]/90 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-[11px] text-white/60 font-game">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="w-2 h-2 rounded-full bg-[#B8F34A] animate-pulse shrink-0" />
+          <span className="text-[#B8F34A] font-bold shrink-0">READY TO BID</span>
+          <span className="hidden md:inline text-white/45 truncate">
+            • Independent Unofficial Simulation (Not affiliated with IPL or BCCI)
+          </span>
         </div>
-        <div className="flex items-center gap-4">
+        <div className="flex items-center gap-3 sm:gap-4">
           <button
-            onClick={() => setShowRules(true)}
-            className="hover:text-white transition-colors underline decoration-white/20"
+            type="button"
+            onClick={() => setShowFeedback(true)}
+            className="hover:text-[#35C5E8] transition-colors inline-flex items-center gap-1 cursor-pointer"
           >
-            Prototype Regulations
+            <MessageSquarePlus className="w-3 h-3" />
+            <span>Feedback</span>
           </button>
-          <span className="text-white/40">|</span>
+          <span className="text-white/30">|</span>
+          <button
+            type="button"
+            onClick={() => setShowRules(true)}
+            className="hover:text-white transition-colors underline decoration-white/20 cursor-pointer"
+          >
+            Auction Rules
+          </button>
+          <span className="text-white/30">|</span>
           <span className="text-[#FFC94A]">IPL Bid Wars © 2026</span>
         </div>
       </footer>
@@ -245,6 +279,10 @@ export default function HomePage() {
       <SetupRoomModal
         isOpen={showSetup}
         onClose={() => setShowSetup(false)}
+      />
+      <FeedbackModal
+        isOpen={showFeedback}
+        onClose={() => setShowFeedback(false)}
       />
     </div>
   );

@@ -9,12 +9,16 @@ import { formatCrores } from '@/lib/utils';
 interface MyFranchisePanelProps {
   franchise: AuctionFranchiseState;
   username: string | null;
+  gameMode?: 'multiplayer' | 'single_player';
+  aiDifficulty?: string | null;
   onInspectSquad: () => void;
 }
 
 export function MyFranchisePanel({
   franchise,
   username,
+  gameMode = 'multiplayer',
+  aiDifficulty,
   onInspectSquad,
 }: MyFranchisePanelProps) {
   const remainingSlots = Math.max(0, franchise.totalSlots - franchise.slotsFilled);
@@ -62,6 +66,11 @@ export function MyFranchisePanel({
               <span className="text-[10px] font-game font-bold text-white/80 truncate">
                 {displayUsername}
               </span>
+              {gameMode === 'single_player' && (
+                <span className="text-[8px] font-game font-black uppercase px-1.5 py-0.2 rounded bg-[#35C5E8]/20 text-[#35C5E8] border border-[#35C5E8]/40 shrink-0">
+                  HUMAN{aiDifficulty ? ` • ${aiDifficulty.toUpperCase()}` : ''}
+                </span>
+              )}
             </div>
             <h3 className="font-game font-black text-xs sm:text-sm text-white uppercase truncate leading-tight mt-0.5">
               {franchise.name} ({franchise.shortName})
