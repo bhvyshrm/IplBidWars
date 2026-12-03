@@ -288,6 +288,13 @@ const isDirectExecution =
   process.argv[1]?.includes('seed-players');
 
 if (isDirectExecution) {
+  for (const envFile of ['.env', '.env.local']) {
+    const fullPath = path.resolve(process.cwd(), envFile);
+    if (fs.existsSync(fullPath) && typeof process.loadEnvFile === 'function') {
+      process.loadEnvFile(fullPath);
+    }
+  }
+
   seedPlayerPool()
     .then(async (res) => {
       const report = await validateSeededPlayerPool();
@@ -298,7 +305,10 @@ if (isDirectExecution) {
       process.exit(report.isValid ? 0 : 1);
     })
     .catch((err) => {
-      console.error('[db:seed] Failed to seed players:', err);
+      console.error(
+        '[db:seed] Failed to seed players:',
+        err instanceof Error ? err.message : 'Unknown error'
+      );
       process.exit(1);
     });
 }

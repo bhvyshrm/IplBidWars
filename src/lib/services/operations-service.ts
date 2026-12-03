@@ -56,7 +56,10 @@ export async function recordGameplayEventSafe(
       metadata: input.metadata ?? null,
     });
   } catch (err) {
-    console.warn('[ops] Failed to persist gameplay event:', err);
+    console.warn(
+      '[ops] Failed to persist gameplay event:',
+      err instanceof Error ? err.message : 'Telemetry write skipped'
+    );
   }
 }
 
@@ -84,7 +87,10 @@ export async function getSystemHealthSummary(): Promise<{
       timestamp: new Date().toISOString(),
     };
   } catch (err) {
-    console.error('[health] Database connectivity check failed:', err);
+    console.error(
+      '[health] Database connectivity check failed:',
+      err instanceof Error ? err.message : 'Database unreachable'
+    );
     return {
       ok: false,
       status: 'degraded',
