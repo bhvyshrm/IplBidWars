@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -94,7 +94,9 @@ export default function SinglePlayerSetupPage() {
   const [rulesAcknowledged, setRulesAcknowledged] = useState(false);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const submittingRef = useRef(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [setsError, setSetsError] = useState<string | null>(null);
   const [savedSessions, setSavedSessions] = useState<SavedSoloSessionEntry[]>(
     []
   );
@@ -135,13 +137,18 @@ export default function SinglePlayerSetupPage() {
     setShowSetsModal(true);
     if (setsOverview.length > 0 || isLoadingSets) return;
     setIsLoadingSets(true);
+    setSetsError(null);
     try {
       const data = await fetchSetsOverviewApi();
       setSetsOverview(data.sets);
       setPlayersBySet(data.playersBySet ?? {});
       setSetOOverview(data.setO);
-    } catch {
-      // ignore preview fetch error
+    } catch (err) {
+      setSetsError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to load player sets from the server.'
+      );
     } finally {
       setIsLoadingSets(false);
     }
@@ -156,17 +163,32 @@ export default function SinglePlayerSetupPage() {
 
   const handleStartAuction = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canStart) {
-      if (!rulesAcknowledged) {
-        playSound('error');
-        setErrorMessage(
-          'Please review and acknowledge the auction rules before starting.'
-        );
-      }
+    if (submittingRef.current || isSubmitting) {
+      return;
+    }
+
+    if (playerName.trim().length < 2) {
+      playSound('error');
+      setErrorMessage('Manager name must be at least 2 characters.');
+      return;
+    }
+
+    if (!selectedFranchise) {
+      playSound('error');
+      setErrorMessage('Please select a valid IPL franchise.');
+      return;
+    }
+
+    if (!rulesAcknowledged) {
+      playSound('error');
+      setErrorMessage(
+        'Please review and acknowledge the auction rules before starting.'
+      );
       return;
     }
 
     unlockAudio();
+    submittingRef.current = true;
     setErrorMessage(null);
     setIsSubmitting(true);
 
@@ -178,6 +200,12 @@ export default function SinglePlayerSetupPage() {
         difficulty,
         rulesAcknowledged: true,
       });
+
+      if (!res?.room?.code || !res?.session?.id || !res?.auction) {
+        throw new Error(
+          'Session was created with an incomplete server response. Please try again.'
+        );
+      }
 
       try {
         const nextEntry: SavedSoloSessionEntry = {
@@ -199,6 +227,7 @@ export default function SinglePlayerSetupPage() {
       playSound('auction-start');
       router.push(`/single-player/${res.room.code}`);
     } catch (err) {
+      submittingRef.current = false;
       playSound('error');
       setErrorMessage(
         err instanceof Error
@@ -793,6 +822,26 @@ export default function SinglePlayerSetupPage() {
                 <div className="py-12 flex items-center justify-center gap-2 text-sm font-game text-white/70">
                   <Loader2 className="w-5 h-5 animate-spin text-[#35C5E8]" />
                   <span>Loading player sets...</span>
+                </div>
+              ) : setsError ? (
+                <div
+                  role="alert"
+                  className="p-4 rounded-xl bg-[#FF5D68]/20 border border-[#FF5D68]/60 text-[#FF9CA3] text-xs font-game font-bold flex items-center justify-between gap-3"
+                >
+                  <div className="flex items-center gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0" />
+                    <span>{setsError}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSetsError(null);
+                      void handleOpenSetsPreview();
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] uppercase shrink-0 cursor-pointer"
+                  >
+                    Retry
+                  </button>
                 </div>
               ) : (
                 <SetOverviewBrowser

@@ -71,14 +71,18 @@ export function verifySessionTokenHash(
 export function setRoomSessionCookie(
   response: NextResponse,
   roomCode: string,
-  sessionToken: string
+  sessionToken: string,
+  secureCookie?: boolean
 ): void {
   response.cookies.set({
     name: getRoomCookieName(roomCode),
     value: sessionToken,
     httpOnly: true,
     sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production',
+    secure:
+      typeof secureCookie === 'boolean'
+        ? secureCookie
+        : process.env.NODE_ENV === 'production',
     path: '/',
     maxAge: SESSION_COOKIE_MAX_AGE_SECONDS,
   });
@@ -86,14 +90,18 @@ export function setRoomSessionCookie(
 
 export function clearRoomSessionCookie(
   response: NextResponse,
-  roomCode: string
+  roomCode: string,
+  secureCookie?: boolean
 ): void {
   response.cookies.set({
     name: getRoomCookieName(roomCode),
     value: '',
     httpOnly: true,
     sameSite: 'lax',
-    secure: process.env.NODE_ENV === 'production',
+    secure:
+      typeof secureCookie === 'boolean'
+        ? secureCookie
+        : process.env.NODE_ENV === 'production',
     path: '/',
     maxAge: 0,
   });

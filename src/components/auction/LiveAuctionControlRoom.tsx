@@ -258,6 +258,7 @@ export function LiveAuctionControlRoom({
   const [socketToken, setSocketToken] = useState<string | null>(null);
   const [isLoadingRoom, setIsLoadingRoom] = useState<boolean>(!isDemo);
   const [roomLoadError, setRoomLoadError] = useState<string | null>(null);
+  const [reloadNonce, setReloadNonce] = useState<number>(0);
 
   // Authoritative / Demo Auction State
   const [demoUserFranchiseId, setDemoUserFranchiseId] = useState<string>('rcb');
@@ -353,12 +354,30 @@ export function LiveAuctionControlRoom({
     let cancelled = false;
 
     async function load() {
+      if (!normalizedCode || normalizedCode.length < 4) {
+        setRoomLoadError('Invalid or missing auction room code.');
+        setIsLoadingRoom(false);
+        return;
+      }
+
       setIsLoadingRoom(true);
       setRoomLoadError(null);
       try {
         if (mode === 'single-player') {
           const spData = await fetchSinglePlayerSessionApi(normalizedCode);
           if (cancelled) return;
+          if (
+            !spData?.room ||
+            !spData?.session ||
+            !spData?.auction ||
+            !Array.isArray(spData.session.players) ||
+            spData.session.players.length === 0
+          ) {
+            setRoomLoadError(
+              'Single-player auction session is incomplete or missing player data. Please start a new solo auction.'
+            );
+            return;
+          }
           setDetectedSinglePlayer(true);
           setRoom(spData.room);
           setCurrentParticipantId(spData.currentParticipantId);
@@ -381,6 +400,17 @@ export function LiveAuctionControlRoom({
           setSocketToken(null);
           const spData = await fetchSinglePlayerSessionApi(normalizedCode);
           if (cancelled) return;
+          if (
+            !spData?.session ||
+            !spData?.auction ||
+            !Array.isArray(spData.session.players) ||
+            spData.session.players.length === 0
+          ) {
+            setRoomLoadError(
+              'Single-player auction session is incomplete or missing player data. Please start a new solo auction.'
+            );
+            return;
+          }
           setSessionInitialized(true);
           setSessionPlayers(
             spData.session.players.map(mapSessionPlayerToUiPlayer)
@@ -455,7 +485,7 @@ export function LiveAuctionControlRoom({
     return () => {
       cancelled = true;
     };
-  }, [isDemo, mode, normalizedCode, router]);
+  }, [isDemo, mode, normalizedCode, router, reloadNonce]);
 
   const refreshSocketToken = useCallback(async () => {
     try {
@@ -782,6 +812,7 @@ export function LiveAuctionControlRoom({
     const targetVersion = auction.stateVersion;
     const delayMs = Math.max(80, aiPendingTimeMs - Date.now() + 40);
     let cancelled = false;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
     const triggerTick = (retryCount = 0) => {
       if (cancelled || inFlightAiVersionRef.current === targetVersion) return;
@@ -790,20 +821,43 @@ export function LiveAuctionControlRoom({
       void singlePlayerAiTickApi(normalizedCode, targetVersion)
         .then((res) => {
           if (cancelled) return;
-          if (res.reason === 'TOO_EARLY' && retryCount < 3) {
+          if (res.reason === 'TOO_EARLY' && retryCount < 8) {
             inFlightAiVersionRef.current = null;
-            setTimeout(() => triggerTick(retryCount + 1), 180);
+            const nextAtMs = res.auction?.nextAiActionAt
+              ? Date.parse(res.auction.nextAiActionAt)
+              : NaN;
+            const waitMs = !Number.isNaN(nextAtMs)
+              ? Math.min(2000, Math.max(160, nextAtMs - Date.now() + 60))
+              : 220;
+            retryTimer = setTimeout(() => triggerTick(retryCount + 1), waitMs);
             return;
           }
-          if (res.acted || res.reason === 'STALE_STATE') {
+          const stateChanged =
+            res.acted ||
+            res.reason === 'STALE_STATE' ||
+            res.reason === 'LOT_RESOLVED' ||
+            res.reason === 'NO_PENDING_AI' ||
+            res.reason === 'NOT_ACTIVE';
+          if (stateChanged && res.session && res.auction) {
             setSessionPlayers(
               res.session.players.map(mapSessionPlayerToUiPlayer)
             );
             handleServerAuctionState(res.auction);
           }
         })
-        .catch(() => {
-          // Next state update or timer tick will recover cleanly
+        .catch((err) => {
+          if (cancelled) return;
+          if (retryCount < 2) {
+            inFlightAiVersionRef.current = null;
+            retryTimer = setTimeout(() => triggerTick(retryCount + 1), 500);
+            return;
+          }
+          showBanner(
+            'error',
+            err instanceof Error
+              ? err.message
+              : 'Unable to process AI rival turn. Use Drop Hammer or refresh.'
+          );
         })
         .finally(() => {
           if (inFlightAiVersionRef.current === targetVersion) {
@@ -816,6 +870,7 @@ export function LiveAuctionControlRoom({
     return () => {
       cancelled = true;
       clearTimeout(timeout);
+      if (retryTimer) clearTimeout(retryTimer);
     };
   }, [
     shouldScheduleAiTick,
@@ -823,6 +878,7 @@ export function LiveAuctionControlRoom({
     aiPendingTimeMs,
     normalizedCode,
     handleServerAuctionState,
+    showBanner,
   ]);
 
   // =====================================================
@@ -992,6 +1048,18 @@ export function LiveAuctionControlRoom({
         );
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Unable to place bid.';
+        const errCode = (err as { code?: string } | null)?.code;
+        if (errCode === 'STALE_BID' || msg.toLowerCase().includes('bid updated')) {
+          try {
+            const latest = await fetchSinglePlayerSessionApi(normalizedCode);
+            setSessionPlayers(
+              latest.session.players.map(mapSessionPlayerToUiPlayer)
+            );
+            handleServerAuctionState(latest.auction);
+          } catch {
+            // ignore secondary sync failure; banner still shows stale bid message
+          }
+        }
         playSound(
           msg.toLowerCase().includes('insufficient purse')
             ? 'insufficient-purse'
@@ -1701,9 +1769,17 @@ export function LiveAuctionControlRoom({
             {roomLoadError || `Room #${normalizedCode} could not be found.`}
           </p>
           <div className="space-y-2.5">
+            <button
+              type="button"
+              onClick={() => setReloadNonce((n) => n + 1)}
+              className="arcade-btn arcade-btn-green w-full py-3 text-sm flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <RefreshCw className="w-4 h-4 text-[#071B35]" />
+              <span>RETRY LOADING SESSION</span>
+            </button>
             <Link
               href={isSinglePlayer ? '/single-player' : '/rooms'}
-              className="arcade-btn arcade-btn-green w-full py-3 text-sm flex items-center justify-center"
+              className="arcade-btn arcade-btn-dark w-full py-3 text-sm flex items-center justify-center"
             >
               {isSinglePlayer ? 'START NEW SOLO AUCTION' : 'FIND OR CREATE ROOM'}
             </Link>
@@ -2013,34 +2089,77 @@ export function LiveAuctionControlRoom({
   }
 
   if (!isDemo && (!auction || !sessionInitialized || sessionPlayers.length === 0)) {
+    const isBrokenSinglePlayer =
+      isSinglePlayer && (!auction || sessionPlayers.length === 0);
     return (
       <div className="relative min-h-screen flex items-center justify-center bg-[#071B35] text-white p-4">
         <StadiumIllustration showCrowd={true} showPitch={true} />
         <div className="relative z-10 game-card-elevated max-w-md w-full p-7 text-center border-2 border-[#35C5E8]/60">
-          <RefreshCw className="w-9 h-9 text-[#35C5E8] animate-spin mx-auto mb-3" />
+          {isBrokenSinglePlayer || !sessionInitialized ? (
+            <AlertCircle className="w-10 h-10 text-[#FF5D68] mx-auto mb-3" />
+          ) : (
+            <RefreshCw className="w-9 h-9 text-[#35C5E8] animate-spin mx-auto mb-3" />
+          )}
           <h2 className="font-display text-2xl uppercase tracking-wide mb-1">
-            {sessionInitialized ? 'SYNCING LIVE AUCTION...' : 'SESSION NOT INITIALIZED'}
+            {isBrokenSinglePlayer
+              ? 'AUCTION SESSION INCOMPLETE'
+              : sessionInitialized
+              ? 'SYNCING LIVE AUCTION...'
+              : 'SESSION NOT INITIALIZED'}
           </h2>
           <p className="text-xs text-white/70 mb-4">
-            {!sessionInitialized
+            {isBrokenSinglePlayer
+              ? 'The single-player session did not return a valid player pool or auction state.'
+              : !sessionInitialized
               ? 'No initialized auction session or player pool was found for this room.'
               : connectionStatus === 'connected'
               ? 'Loading authoritative room state...'
               : `Socket status: ${connectionStatus}. Showing database session once ready.`}
           </p>
-          <Link
-            href={`/lobby/${normalizedCode}`}
-            className="arcade-btn arcade-btn-dark px-5 py-2.5 text-xs inline-flex"
-          >
-            BACK TO LOBBY
-          </Link>
+          <div className="flex flex-col gap-2">
+            <button
+              type="button"
+              onClick={() => setReloadNonce((n) => n + 1)}
+              className="arcade-btn arcade-btn-green px-5 py-2.5 text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <RefreshCw className="w-3.5 h-3.5 text-[#071B35]" />
+              <span>RETRY</span>
+            </button>
+            <Link
+              href={isSinglePlayer ? '/single-player' : `/lobby/${normalizedCode}`}
+              className="arcade-btn arcade-btn-dark px-5 py-2.5 text-xs inline-flex items-center justify-center"
+            >
+              {isSinglePlayer ? 'BACK TO SOLO SETUP' : 'BACK TO LOBBY'}
+            </Link>
+          </div>
         </div>
       </div>
     );
   }
 
   // TypeScript guard: auction is guaranteed non-null here
-  if (!auction) return null;
+  if (!auction) {
+    return (
+      <div className="relative min-h-screen flex items-center justify-center bg-[#071B35] text-white p-4">
+        <StadiumIllustration showCrowd={true} showPitch={true} />
+        <div className="relative z-10 game-card-elevated max-w-md w-full p-7 text-center border-2 border-[#FF5D68]/60">
+          <AlertCircle className="w-10 h-10 text-[#FF5D68] mx-auto mb-3" />
+          <h2 className="font-display text-2xl uppercase tracking-wide mb-2">
+            AUCTION STATE UNAVAILABLE
+          </h2>
+          <p className="text-xs text-white/75 mb-5">
+            Unable to render the auction arena because session state is missing.
+          </p>
+          <Link
+            href={isSinglePlayer ? '/single-player' : '/rooms'}
+            className="arcade-btn arcade-btn-green w-full py-2.5 text-xs flex items-center justify-center"
+          >
+            {isSinglePlayer ? 'START NEW SOLO AUCTION' : 'BACK TO ROOMS'}
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   const rawCatalogPlayers = isDemo ? sessionPlayers : sessionPlayers;
   const rawById = new Map(rawCatalogPlayers.map((p) => [p.id, p]));
@@ -2055,7 +2174,28 @@ export function LiveAuctionControlRoom({
     catalogPlayers.find((p) => p.id === auction.currentPlayerId) ||
     catalogPlayers[auction.currentPlayerIndex] ||
     catalogPlayers[0];
-  if (!activePlayer) return null;
+  if (!activePlayer) {
+    return (
+      <div className="relative min-h-screen flex items-center justify-center bg-[#071B35] text-white p-4">
+        <StadiumIllustration showCrowd={true} showPitch={true} />
+        <div className="relative z-10 game-card-elevated max-w-md w-full p-7 text-center border-2 border-[#FF5D68]/60">
+          <AlertCircle className="w-10 h-10 text-[#FF5D68] mx-auto mb-3" />
+          <h2 className="font-display text-2xl uppercase tracking-wide mb-2">
+            PLAYER POOL UNAVAILABLE
+          </h2>
+          <p className="text-xs text-white/75 mb-5">
+            No active player lot could be loaded for this auction session.
+          </p>
+          <Link
+            href={isSinglePlayer ? '/single-player' : '/rooms'}
+            className="arcade-btn arcade-btn-green w-full py-2.5 text-xs flex items-center justify-center"
+          >
+            {isSinglePlayer ? 'START NEW SOLO AUCTION' : 'BACK TO ROOMS'}
+          </Link>
+        </div>
+      </div>
+    );
+  }
   const userFranchise = userFranchiseId
     ? auction.franchises.find((f) => f.id === userFranchiseId)
     : undefined;

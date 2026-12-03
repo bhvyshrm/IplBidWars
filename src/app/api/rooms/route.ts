@@ -2,7 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createRoomSchema } from '@/lib/validation/rooms';
 import { createRoom } from '@/lib/services/room-service';
 import { setRoomSessionCookie } from '@/lib/auth/guest-session';
-import { handleApiError, parseJsonBody } from '@/lib/api/route-helpers';
+import {
+  handleApiError,
+  isRequestHttps,
+  parseJsonBody,
+} from '@/lib/api/route-helpers';
 import { enforceRequestRateLimit } from '@/lib/api/rate-limit';
 
 export async function POST(request: NextRequest) {
@@ -20,7 +24,12 @@ export async function POST(request: NextRequest) {
       { status: 201 }
     );
 
-    setRoomSessionCookie(response, result.room.code, result.sessionToken);
+    setRoomSessionCookie(
+      response,
+      result.room.code,
+      result.sessionToken,
+      isRequestHttps(request)
+    );
     return response;
   } catch (err) {
     return handleApiError(err);

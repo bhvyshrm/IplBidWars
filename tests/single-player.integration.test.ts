@@ -26,6 +26,9 @@ import { POST as spNextRoute } from '@/app/api/single-player/[code]/next/route';
 import { POST as spReauctionRoute } from '@/app/api/single-player/[code]/reauction/route';
 import { POST as spPauseRoute } from '@/app/api/single-player/[code]/pause/route';
 import { POST as spEnterSetRoute } from '@/app/api/single-player/[code]/enter-set/route';
+import { POST as spAiTickRoute } from '@/app/api/single-player/[code]/ai-tick/route';
+import { handleApiError } from '@/lib/api/route-helpers';
+import { processPendingAiTurnInSession } from '@/lib/services/ai-auction-service';
 
 describe('Single-Player Mode Phase 1 Foundation Integration', () => {
   let db: AppDatabase;
@@ -439,5 +442,179 @@ describe('Single-Player Mode Phase 1 Foundation Integration', () => {
     });
     expect(joined.room.participants).toHaveLength(2);
     expect(joined.room.participants.every((p) => !p.isAi)).toBe(true);
+  });
+
+  it('creates and reloads single-player sessions in production mode without SESSION_SECRET and respects HTTP/HTTPS cookie security', async () => {
+    const prevNodeEnv = process.env.NODE_ENV;
+    const prevSecret = process.env.SESSION_SECRET;
+    (process.env as Record<string, string | undefined>).NODE_ENV = 'production';
+    delete process.env.SESSION_SECRET;
+
+    try {
+      const httpReq = new NextRequest(
+        'http://localhost:3000/api/single-player/sessions',
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            playerName: 'ProdUser',
+            franchiseId: 'rcb',
+            aiOpponentCount: 9,
+            difficulty: 'hard',
+            rulesAcknowledged: true,
+          }),
+        }
+      );
+      const httpRes = await createSpSessionRoute(httpReq);
+      expect(httpRes.status).toBe(201);
+      const httpJson = await httpRes.json();
+      expect(httpJson.room.participants).toHaveLength(10);
+      expect(httpJson.session.franchises).toHaveLength(10);
+
+      const httpCookie = httpRes.cookies.get(getRoomCookieName(httpJson.room.code));
+      expect(httpCookie?.httpOnly).toBe(true);
+      expect(httpCookie?.secure).toBe(false);
+
+      const reloadRes = await getSpSessionRoute(
+        new NextRequest(
+          `http://localhost:3000/api/single-player/${httpJson.room.code}`,
+          {
+            method: 'GET',
+            headers: {
+              Cookie: `${getRoomCookieName(httpJson.room.code)}=${httpCookie!.value}`,
+            },
+          }
+        ),
+        { params: Promise.resolve({ code: httpJson.room.code }) }
+      );
+      expect(reloadRes.status).toBe(200);
+
+      const httpsReq = new NextRequest(
+        'https://iplbidwars.example.com/api/single-player/sessions',
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-forwarded-proto': 'https',
+          },
+          body: JSON.stringify({
+            playerName: 'HttpsUser',
+            franchiseId: 'mi',
+            aiOpponentCount: 1,
+            difficulty: 'easy',
+            rulesAcknowledged: true,
+          }),
+        }
+      );
+      const httpsRes = await createSpSessionRoute(httpsReq);
+      expect(httpsRes.status).toBe(201);
+      const httpsJson = await httpsRes.json();
+      const httpsCookie = httpsRes.cookies.get(
+        getRoomCookieName(httpsJson.room.code)
+      );
+      expect(httpsCookie?.secure).toBe(true);
+    } finally {
+      (process.env as Record<string, string | undefined>).NODE_ENV = prevNodeEnv;
+      if (prevSecret !== undefined) {
+        process.env.SESSION_SECRET = prevSecret;
+      } else {
+        delete process.env.SESSION_SECRET;
+      }
+    }
+  });
+
+  it('returns understandable API errors for missing DATABASE_URL, Neon WebSocket errors, and unmigrated schemas', async () => {
+    const missingUrlRes = handleApiError(
+      new Error(
+        'DATABASE_URL environment variable is not set. Configure your Neon PostgreSQL connection string.'
+      )
+    );
+    expect(missingUrlRes.status).toBe(503);
+    const missingUrlJson = await missingUrlRes.json();
+    expect(missingUrlJson.code).toBe('DB_NOT_CONFIGURED');
+    expect(missingUrlJson.error).toContain('DATABASE_URL');
+
+    const wsErrRes = handleApiError({ type: 'error', message: '' });
+    expect(wsErrRes.status).toBe(503);
+    const wsErrJson = await wsErrRes.json();
+    expect(wsErrJson.code).toBe('DB_CONNECTION_FAILED');
+
+    const schemaErrRes = handleApiError({
+      code: '42P01',
+      message: 'relation "rooms" does not exist',
+    });
+    expect(schemaErrRes.status).toBe(500);
+    const schemaErrJson = await schemaErrRes.json();
+    expect(schemaErrJson.code).toBe('DB_SCHEMA_OUTDATED');
+  });
+
+  it('executes live AI bidding against human bids across 1, 3, 5, and 9 AI opponents via routes', async () => {
+    for (const aiCount of [1, 3, 5, 9] as const) {
+      const createRes = await createSpSessionRoute(
+        new NextRequest('http://localhost:3000/api/single-player/sessions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            playerName: `Boss${aiCount}`,
+            franchiseId: 'kkr',
+            aiOpponentCount: aiCount,
+            difficulty: 'medium',
+            rulesAcknowledged: true,
+            initialSetCode: 'A',
+          }),
+        })
+      );
+      expect(createRes.status).toBe(201);
+      const created = await createRes.json();
+      const code: string = created.room.code;
+      const cookie = createRes.cookies.get(getRoomCookieName(code));
+      const cookieHeader = `${getRoomCookieName(code)}=${cookie!.value}`;
+
+      expect(created.auction.status).toBe('ACTIVE');
+      expect(created.auction.franchises).toHaveLength(1 + aiCount);
+      expect(created.auction.nextAiActionAt).toBeTruthy();
+
+      // Human places opening bid
+      const openBid = created.auction.nextValidBid as number;
+      const bidRes = await spBidRoute(
+        new NextRequest(`http://localhost:3000/api/single-player/${code}/bid`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Cookie: cookieHeader,
+          },
+          body: JSON.stringify({ expectedAmount: openBid }),
+        }),
+        { params: Promise.resolve({ code }) }
+      );
+      expect(bidRes.status).toBe(200);
+
+      // AI tick route handles early timing cleanly and deterministic AI turn executes
+      const earlyTickRes = await spAiTickRoute(
+        new NextRequest(
+          `http://localhost:3000/api/single-player/${code}/ai-tick`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Cookie: cookieHeader,
+            },
+            body: JSON.stringify({}),
+          }
+        ),
+        { params: Promise.resolve({ code }) }
+      );
+      expect(earlyTickRes.status).toBe(200);
+
+      const aiOutcome = await processPendingAiTurnInSession(created.room.id, {
+        forceImmediate: true,
+      });
+      expect(aiOutcome.ok).toBe(true);
+      if (aiOutcome.ok) {
+        expect(['AI_BID', 'AI_PASS', 'LOT_RESOLVED']).toContain(
+          aiOutcome.reason
+        );
+      }
+    }
   });
 });

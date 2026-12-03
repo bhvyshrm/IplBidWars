@@ -17,7 +17,6 @@ import {
 import {
   generateGuestSessionToken,
   hashSessionToken,
-  signSocketToken,
 } from '@/lib/auth/guest-session';
 import {
   FRANCHISE_CATALOG,
@@ -26,8 +25,8 @@ import {
   type FranchiseMetadata,
 } from '@/lib/franchises';
 import {
+  buildSessionSnapshot,
   getAuctionSessionByRoomCode,
-  getAuctionSessionByRoomId,
   initializeAuctionSessionInTx,
   type PublicAuctionSessionSnapshot,
 } from '@/lib/services/auction-service';
@@ -46,7 +45,10 @@ import {
   normalizeDisplayName,
   normalizeRoomCode,
 } from '@/lib/validation/rooms';
-import type { CreateSinglePlayerSessionInput } from '@/lib/validation/single-player';
+import {
+  ALLOWED_AI_OPPONENT_COUNTS,
+  type CreateSinglePlayerSessionInput,
+} from '@/lib/validation/single-player';
 
 const DEFAULT_MIN_SQUAD_SIZE = 15;
 const DEFAULT_MAX_SQUAD_SIZE = 25;
@@ -118,7 +120,15 @@ export interface CreateSinglePlayerSessionResult {
   session: PublicAuctionSessionSnapshot;
   participantId: string;
   sessionToken: string;
-  socketToken: string;
+  socketToken: string | null;
+}
+
+function isRoomCodeUniqueConflict(err: unknown): boolean {
+  if (!isPgUniqueViolation(err)) return false;
+  if (!err || typeof err !== 'object') return false;
+  const record = err as { constraint?: string; cause?: { constraint?: string } };
+  const constraint = record.constraint ?? record.cause?.constraint;
+  return !constraint || constraint === 'rooms_code_unique_idx';
 }
 
 /**
@@ -131,7 +141,6 @@ export interface CreateSinglePlayerSessionResult {
 export async function createSinglePlayerSession(
   input: CreateSinglePlayerSessionInput
 ): Promise<CreateSinglePlayerSessionResult> {
-  const db = getDb();
   const normalizedHumanFranchise = normalizeFranchiseId(input.franchiseId);
   if (!normalizedHumanFranchise || !VALID_FRANCHISE_IDS.has(normalizedHumanFranchise)) {
     throw new RoomServiceError(
@@ -141,6 +150,19 @@ export async function createSinglePlayerSession(
     );
   }
 
+  if (
+    !(ALLOWED_AI_OPPONENT_COUNTS as readonly number[]).includes(
+      input.aiOpponentCount
+    )
+  ) {
+    throw new RoomServiceError(
+      'INVALID_AI_COUNT',
+      'Choose 1, 3, 5, or 9 AI opponents.',
+      400
+    );
+  }
+
+  const db = getDb();
   const aiFranchises = selectAiFranchises(
     normalizedHumanFranchise,
     input.aiOpponentCount
@@ -254,30 +276,35 @@ export async function createSinglePlayerSession(
           { initialSetCode: input.initialSetCode }
         );
 
-        await tx
+        const [startedRoom] = await tx
           .update(rooms)
           .set({
             status: 'starting',
             updatedAt: new Date(),
           })
-          .where(eq(rooms.id, updatedRoom.id));
+          .where(eq(rooms.id, updatedRoom.id))
+          .returning();
 
-        const roomSnapshot = await fetchRoomAndParticipants(tx, updatedRoom.id);
+        const roomSnapshot = await fetchRoomAndParticipants(tx, startedRoom.id);
+        const sessionSnapshot = await buildSessionSnapshot(tx, startedRoom);
+        if (
+          !sessionSnapshot ||
+          sessionSnapshot.players.length === 0 ||
+          !sessionSnapshot.currentPlayer
+        ) {
+          throw new RoomServiceError(
+            'AUCTION_INIT_FAILED',
+            'Single-player auction session or player pool failed to initialize.',
+            500
+          );
+        }
+
         return {
           room: roomSnapshot,
-          roomId: updatedRoom.id,
+          session: sessionSnapshot,
           participantId: humanParticipant.id,
         };
       });
-
-      const sessionSnapshot = await getAuctionSessionByRoomId(txResult.roomId);
-      if (!sessionSnapshot) {
-        throw new RoomServiceError(
-          'AUCTION_INIT_FAILED',
-          'Single-player auction session could not be initialized.',
-          500
-        );
-      }
 
       await recordGameplayEventSafe({
         eventType: 'auction_started',
@@ -285,26 +312,25 @@ export async function createSinglePlayerSession(
         aiDifficulty: input.difficulty,
         aiOpponentCount: aiFranchises.length,
         roomId: txResult.room.id,
-        auctionSessionId: sessionSnapshot.id,
+        auctionSessionId: txResult.session.id,
         message: `Single-player session started (${normalizedHumanFranchise} vs ${aiFranchises.length} AI, ${input.difficulty}).`,
       });
 
-      const socketToken = signSocketToken(
-        txResult.participantId,
-        txResult.room.id
-      );
-
       return {
         room: txResult.room,
-        session: sessionSnapshot,
+        session: txResult.session,
         participantId: txResult.participantId,
         sessionToken,
-        socketToken,
+        socketToken: null,
       };
     } catch (err) {
-      if (isPgUniqueViolation(err) && attempt < 9) {
+      if (isRoomCodeUniqueConflict(err) && attempt < 9) {
         continue;
       }
+      console.error(
+        `[single-player] Failed to create session (franchise=${normalizedHumanFranchise} aiCount=${input.aiOpponentCount} difficulty=${input.difficulty}):`,
+        err instanceof Error ? err.message : 'Unknown error'
+      );
       throw err;
     }
   }
@@ -360,15 +386,19 @@ export async function getSinglePlayerSessionState(
     );
   }
 
-  const socketToken = currentParticipantId
-    ? signSocketToken(currentParticipantId, room.id)
-    : null;
+  if (session.players.length === 0) {
+    throw new RoomServiceError(
+      'AUCTION_INCOMPLETE',
+      'Single-player auction session has no initialized players.',
+      500
+    );
+  }
 
   return {
     room,
     session,
     currentParticipantId,
-    socketToken,
+    socketToken: null,
   };
 }
 

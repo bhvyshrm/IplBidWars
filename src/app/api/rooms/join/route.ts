@@ -6,6 +6,7 @@ import { emitInternalRoomEvent } from '@/lib/realtime/internal-emit';
 import {
   getSessionTokenFromRequest,
   handleApiError,
+  isRequestHttps,
   parseJsonBody,
 } from '@/lib/api/route-helpers';
 import { enforceRequestRateLimit } from '@/lib/api/rate-limit';
@@ -36,7 +37,12 @@ export async function POST(request: NextRequest) {
       { status: 200 }
     );
 
-    setRoomSessionCookie(response, result.room.code, result.sessionToken);
+    setRoomSessionCookie(
+      response,
+      result.room.code,
+      result.sessionToken,
+      isRequestHttps(request)
+    );
     return response;
   } catch (err) {
     return handleApiError(err);

@@ -30,9 +30,10 @@ export async function GET(
       );
     }
 
-    const socketToken = result.currentParticipantId
-      ? signSocketToken(result.currentParticipantId, result.room.id)
-      : null;
+    const socketToken =
+      result.currentParticipantId && result.room.gameMode !== 'single_player'
+        ? signSocketToken(result.currentParticipantId, result.room.id)
+        : null;
 
     return NextResponse.json({
       room: result.room,

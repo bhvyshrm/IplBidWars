@@ -6,11 +6,161 @@ import type { DbAuctionResult } from '@/lib/services/auction-service';
 import { recordGameplayEventSafe } from '@/lib/services/operations-service';
 import { RoomServiceError } from '@/lib/services/room-service';
 
+export function isRequestHttps(request: NextRequest): boolean {
+  const forwardedProto = request.headers
+    .get('x-forwarded-proto')
+    ?.split(',')[0]
+    ?.trim()
+    .toLowerCase();
+  if (forwardedProto) {
+    return forwardedProto === 'https';
+  }
+  return request.nextUrl.protocol === 'https:';
+}
+
 export function getSessionTokenFromRequest(
   request: NextRequest,
   roomCode: string
 ): string | null {
   return request.cookies.get(getRoomCookieName(roomCode))?.value ?? null;
+}
+
+interface ExtractedErrorInfo {
+  message: string;
+  pgCode?: string;
+  constraint?: string;
+  isWebSocketErrorEvent: boolean;
+}
+
+function extractErrorInfo(err: unknown): ExtractedErrorInfo {
+  if (!err || typeof err !== 'object') {
+    return { message: String(err ?? ''), isWebSocketErrorEvent: false };
+  }
+
+  const rec = err as {
+    message?: unknown;
+    code?: unknown;
+    constraint?: unknown;
+    type?: unknown;
+    cause?: {
+      message?: unknown;
+      code?: unknown;
+      constraint?: unknown;
+    };
+  };
+
+  const message =
+    typeof rec.message === 'string' && rec.message.length > 0
+      ? rec.message
+      : typeof rec.cause?.message === 'string'
+      ? rec.cause.message
+      : '';
+  const pgCode =
+    typeof rec.code === 'string'
+      ? rec.code
+      : typeof rec.cause?.code === 'string'
+      ? rec.cause.code
+      : undefined;
+  const constraint =
+    typeof rec.constraint === 'string'
+      ? rec.constraint
+      : typeof rec.cause?.constraint === 'string'
+      ? rec.cause.constraint
+      : undefined;
+  const isWebSocketErrorEvent =
+    rec.type === 'error' && !(err instanceof Error);
+
+  return { message, pgCode, constraint, isWebSocketErrorEvent };
+}
+
+function classifyInfrastructureError(info: ExtractedErrorInfo): {
+  status: number;
+  code: string;
+  error: string;
+  skipDbTelemetry?: boolean;
+} | null {
+  const msgLower = info.message.toLowerCase();
+
+  if (msgLower.includes('database_url environment variable is not set')) {
+    return {
+      status: 503,
+      code: 'DB_NOT_CONFIGURED',
+      error:
+        'Database is not configured on the server (DATABASE_URL is missing). Configure Neon PostgreSQL, run migrations, and seed the player pool.',
+      skipDbTelemetry: true,
+    };
+  }
+
+  if (msgLower.includes('session_secret environment variable must be set')) {
+    return {
+      status: 503,
+      code: 'SERVER_CONFIG_ERROR',
+      error: 'Server session secret is not configured.',
+    };
+  }
+
+  const connPgCodes = new Set(['08001', '08004', '08006', '28P01', '3D000', '57P01']);
+  const connNodeCodes = new Set([
+    'ECONNREFUSED',
+    'ENOTFOUND',
+    'ETIMEDOUT',
+    'ECONNRESET',
+    'EAI_AGAIN',
+  ]);
+  if (
+    info.isWebSocketErrorEvent ||
+    (info.pgCode && (connPgCodes.has(info.pgCode) || connNodeCodes.has(info.pgCode))) ||
+    msgLower.includes('websocket') ||
+    msgLower.includes('connection terminated') ||
+    msgLower.includes('connect econnrefused') ||
+    msgLower.includes('getaddrinfo enotfound') ||
+    msgLower.includes('password authentication failed') ||
+    msgLower.includes('error connecting to database')
+  ) {
+    return {
+      status: 503,
+      code: 'DB_CONNECTION_FAILED',
+      error:
+        'Unable to connect to the Neon PostgreSQL database. Check database connectivity and try again.',
+      skipDbTelemetry: true,
+    };
+  }
+
+  if (info.pgCode === '42P01' || info.pgCode === '42703' || info.pgCode === '42704') {
+    return {
+      status: 500,
+      code: 'DB_SCHEMA_OUTDATED',
+      error:
+        'Database schema is missing required tables or columns. Run database migrations and seed the player pool.',
+      skipDbTelemetry: true,
+    };
+  }
+
+  if (info.pgCode === '23505') {
+    return {
+      status: 409,
+      code: 'DUPLICATE_CONFLICT',
+      error: 'A conflicting record already exists. Please refresh and try again.',
+    };
+  }
+
+  if (info.pgCode === '23503') {
+    return {
+      status: 400,
+      code: 'INVALID_REFERENCE',
+      error: 'Referenced session, participant, or player record could not be found.',
+    };
+  }
+
+  if (info.pgCode === '23514' || info.pgCode === '23502') {
+    return {
+      status: 400,
+      code: 'CONSTRAINT_VIOLATION',
+      error: 'Submitted session configuration violates database rules.',
+    };
+  }
+
+  return null;
 }
 
 export async function parseJsonBody<T>(
@@ -57,11 +207,34 @@ export function handleApiError(err: unknown): NextResponse {
     );
   }
 
-  console.error('[api/rooms] Unexpected error:', err);
+  const info = extractErrorInfo(err);
+  const classified = classifyInfrastructureError(info);
+
+  console.error(
+    `[api] Error code=${classified?.code ?? 'INTERNAL_ERROR'} pgCode=${info.pgCode ?? '-'} constraint=${info.constraint ?? '-'} msg=${info.message || (info.isWebSocketErrorEvent ? 'WebSocket connection error' : 'Unexpected error')}`
+  );
+
+  if (classified) {
+    if (!classified.skipDbTelemetry) {
+      void recordGameplayEventSafe({
+        eventType: 'application_error',
+        severity: 'error',
+        message: `${classified.code}: ${info.message || classified.error}`.slice(0, 290),
+      });
+    }
+    return NextResponse.json(
+      {
+        error: classified.error,
+        code: classified.code,
+      },
+      { status: classified.status }
+    );
+  }
+
   void recordGameplayEventSafe({
     eventType: 'application_error',
     severity: 'error',
-    message: err instanceof Error ? err.message : 'Unexpected API error',
+    message: info.message || 'Unexpected API error',
   });
   return NextResponse.json(
     {
