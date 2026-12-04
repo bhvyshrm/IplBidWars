@@ -1,8 +1,12 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { NextRequest } from 'next/server';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
+import { PGlite } from '@electric-sql/pglite';
+import { drizzle } from 'drizzle-orm/pglite';
+import * as schema from '@/db/schema';
+import { setTestDatabase, type AppDatabase } from '@/db';
 import { setupTestDatabase } from './helpers/test-db';
-import type { AppDatabase } from '@/db';
+import { validateDatabaseReadiness } from '@/lib/services/db-readiness';
 import { gameplayEvents, userFeedback } from '@/db/schema';
 import { GET as healthRoute } from '@/app/api/health/route';
 import { POST as submitFeedbackRoute } from '@/app/api/feedback/route';
@@ -58,11 +62,83 @@ describe('Phase 7 Operations, Health Monitoring, Telemetry & Admin Ops', () => {
     const payload = await res.json();
     expect(payload.ok).toBe(true);
     expect(payload.status).toBe('healthy');
+    expect(payload.readinessCode).toBe('READY');
     expect(payload.database).toBe('connected');
+    expect(payload.schemaReady).toBe(true);
+    expect(payload.playerPoolReady).toBe(true);
+    expect(payload.missingTablesCount).toBe(0);
+    expect(payload.missingColumnsCount).toBe(0);
     expect(payload.playersCount).toBe(300);
+    expect(payload.availablePlayersCount).toBe(300);
     expect(typeof payload.dbLatencyMs).toBe('number');
     expect(typeof payload.uptimeSec).toBe('number');
     expect(typeof payload.timestamp).toBe('string');
+  });
+
+  it('1b. GET /api/health & validateDatabaseReadiness separately detect missing schema, empty player pool, and missing DATABASE_URL', async () => {
+    // 1. Valid schema but empty player pool -> PLAYER_POOL_EMPTY (503)
+    await db.execute(sql`TRUNCATE TABLE players CASCADE`);
+    const emptyPoolRes = await healthRoute();
+    expect(emptyPoolRes.status).toBe(503);
+    const emptyPoolJson = await emptyPoolRes.json();
+    expect(emptyPoolJson.ok).toBe(false);
+    expect(emptyPoolJson.database).toBe('connected');
+    expect(emptyPoolJson.schemaReady).toBe(true);
+    expect(emptyPoolJson.playerPoolReady).toBe(false);
+    expect(emptyPoolJson.readinessCode).toBe('PLAYER_POOL_EMPTY');
+    expect(emptyPoolJson.playersCount).toBe(0);
+
+    // 2. Missing table & missing column -> DB_SCHEMA_OUTDATED (503) with exact missing diagnostics
+    const partialPg = new PGlite();
+    await partialPg.exec(`
+      CREATE TABLE "rooms" (
+        "id" uuid PRIMARY KEY DEFAULT gen_random_uuid() NOT NULL,
+        "code" varchar(12) NOT NULL
+      );
+    `);
+    const partialDb = drizzle(partialPg, { schema }) as unknown as AppDatabase;
+    setTestDatabase(partialDb);
+    try {
+      const schemaReport = await validateDatabaseReadiness();
+      expect(schemaReport.ok).toBe(false);
+      expect(schemaReport.readinessCode).toBe('DB_SCHEMA_OUTDATED');
+      expect(schemaReport.schemaReady).toBe(false);
+      expect(schemaReport.missingTables).toContain('players');
+      expect(schemaReport.missingTables).toContain('auction_sessions');
+      expect(schemaReport.missingColumns).toContainEqual({
+        table: 'rooms',
+        column: 'game_mode',
+      });
+
+      const schemaRes = await healthRoute();
+      expect(schemaRes.status).toBe(503);
+      const schemaJson = await schemaRes.json();
+      expect(schemaJson.readinessCode).toBe('DB_SCHEMA_OUTDATED');
+      expect(schemaJson.schemaReady).toBe(false);
+      expect(schemaJson.missingTablesCount).toBeGreaterThan(0);
+      expect(schemaJson.missingColumnsCount).toBeGreaterThan(0);
+    } finally {
+      await partialPg.close();
+      setTestDatabase(db);
+    }
+
+    // 3. Missing DATABASE_URL -> DB_NOT_CONFIGURED (503)
+    const prevDbUrl = process.env.DATABASE_URL;
+    delete process.env.DATABASE_URL;
+    setTestDatabase(null);
+    try {
+      const noUrlRes = await healthRoute();
+      expect(noUrlRes.status).toBe(503);
+      const noUrlJson = await noUrlRes.json();
+      expect(noUrlJson.ok).toBe(false);
+      expect(noUrlJson.database).toBe('unreachable');
+      expect(noUrlJson.readinessCode).toBe('DB_NOT_CONFIGURED');
+    } finally {
+      setTestDatabase(db);
+      if (prevDbUrl !== undefined) {
+        process.env.DATABASE_URL = prevDbUrl;
+      }
+    }
   });
 
   it('2. POST /api/feedback validates input, persists feedback, and rejects malformed payloads', async () => {

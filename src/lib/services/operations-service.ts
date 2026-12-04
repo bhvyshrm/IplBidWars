@@ -1,16 +1,19 @@
-import { count, desc, eq, inArray, sql } from 'drizzle-orm';
+import { count, desc, eq, inArray } from 'drizzle-orm';
 import { getDb } from '@/db';
 import {
   auctionPlayers,
   auctionSessions,
   gameplayEvents,
-  players,
   rooms,
   userFeedback,
   type FeedbackCategory,
   type FeedbackStatus,
   type GameplayEventType,
 } from '@/db/schema';
+import {
+  validateDatabaseReadiness,
+  type DatabaseReadinessCode,
+} from '@/lib/services/db-readiness';
 
 export interface RecordGameplayEventInput {
   eventType: GameplayEventType;
@@ -66,41 +69,36 @@ export async function recordGameplayEventSafe(
 export async function getSystemHealthSummary(): Promise<{
   ok: boolean;
   status: 'healthy' | 'degraded';
+  readinessCode: DatabaseReadinessCode;
   database: 'connected' | 'unreachable';
+  schemaReady: boolean;
+  playerPoolReady: boolean;
+  missingTablesCount: number;
+  missingColumnsCount: number;
   dbLatencyMs: number;
   playersCount: number;
+  availablePlayersCount: number;
+  message: string;
   uptimeSec: number;
   timestamp: string;
 }> {
-  const start = performance.now();
-  try {
-    const db = getDb();
-    await db.execute(sql`SELECT 1`);
-    const [playerRow] = await db.select({ total: count() }).from(players);
-    return {
-      ok: true,
-      status: 'healthy',
-      database: 'connected',
-      dbLatencyMs: Number((performance.now() - start).toFixed(2)),
-      playersCount: Number(playerRow?.total ?? 0),
-      uptimeSec: Math.round(process.uptime()),
-      timestamp: new Date().toISOString(),
-    };
-  } catch (err) {
-    console.error(
-      '[health] Database connectivity check failed:',
-      err instanceof Error ? err.message : 'Database unreachable'
-    );
-    return {
-      ok: false,
-      status: 'degraded',
-      database: 'unreachable',
-      dbLatencyMs: Number((performance.now() - start).toFixed(2)),
-      playersCount: 0,
-      uptimeSec: Math.round(process.uptime()),
-      timestamp: new Date().toISOString(),
-    };
-  }
+  const report = await validateDatabaseReadiness();
+  return {
+    ok: report.ok,
+    status: report.status,
+    readinessCode: report.readinessCode,
+    database: report.database,
+    schemaReady: report.schemaReady,
+    playerPoolReady: report.playerPoolReady,
+    missingTablesCount: report.missingTables.length,
+    missingColumnsCount: report.missingColumns.length,
+    dbLatencyMs: report.dbLatencyMs,
+    playersCount: report.playersCount,
+    availablePlayersCount: report.availablePlayersCount,
+    message: report.message,
+    uptimeSec: Math.round(process.uptime()),
+    timestamp: new Date().toISOString(),
+  };
 }
 
 export async function submitUserFeedback(input: {
@@ -146,8 +144,30 @@ export async function updateFeedbackStatus(
 }
 
 export async function getAdminOperationsOverview() {
-  const db = getDb();
   const health = await getSystemHealthSummary();
+
+  if (!health.schemaReady) {
+    return {
+      health,
+      rooms: { total: 0, active: 0, multiplayer: 0, singlePlayer: 0 },
+      auctions: {
+        total: 0,
+        active: 0,
+        completed: 0,
+        totalPlayersSold: 0,
+        totalPlayersUnsold: 0,
+      },
+      telemetry: {
+        eventCounts: {},
+        aiFailures: 0,
+        applicationErrors: 0,
+        recentErrors: [],
+      },
+      feedback: [],
+    };
+  }
+
+  const db = getDb();
 
   const [
     allRooms,
