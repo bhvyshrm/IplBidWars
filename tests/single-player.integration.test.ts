@@ -541,8 +541,13 @@ describe('Single-Player Mode Phase 1 Foundation Integration', () => {
     expect(wsErrJson.code).toBe('DB_CONNECTION_FAILED');
 
     const schemaErrRes = handleApiError({
-      code: '42P01',
-      message: 'relation "rooms" does not exist',
+      message: 'Failed query: insert into "rooms" ...',
+      cause: {
+        code: '42703',
+        table: 'auction_sessions',
+        column: 'state_version',
+        message: 'column "state_version" of relation "auction_sessions" does not exist',
+      },
     });
     expect(schemaErrRes.status).toBe(500);
     const schemaErrJson = await schemaErrRes.json();

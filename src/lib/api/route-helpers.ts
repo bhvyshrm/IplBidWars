@@ -27,8 +27,11 @@ export function getSessionTokenFromRequest(
 
 interface ExtractedErrorInfo {
   message: string;
+  causeMessage?: string;
   pgCode?: string;
   constraint?: string;
+  table?: string;
+  column?: string;
   isWebSocketErrorEvent: boolean;
 }
 
@@ -41,20 +44,27 @@ function extractErrorInfo(err: unknown): ExtractedErrorInfo {
     message?: unknown;
     code?: unknown;
     constraint?: unknown;
+    table?: unknown;
+    column?: unknown;
     type?: unknown;
     cause?: {
       message?: unknown;
       code?: unknown;
       constraint?: unknown;
+      table?: unknown;
+      column?: unknown;
     };
   };
 
-  const message =
+  const causeMessage =
+    typeof rec.cause?.message === 'string' && rec.cause.message.length > 0
+      ? rec.cause.message
+      : undefined;
+  const topMessage =
     typeof rec.message === 'string' && rec.message.length > 0
       ? rec.message
-      : typeof rec.cause?.message === 'string'
-      ? rec.cause.message
-      : '';
+      : undefined;
+  const message = causeMessage ?? topMessage ?? '';
   const pgCode =
     typeof rec.code === 'string'
       ? rec.code
@@ -67,10 +77,30 @@ function extractErrorInfo(err: unknown): ExtractedErrorInfo {
       : typeof rec.cause?.constraint === 'string'
       ? rec.cause.constraint
       : undefined;
+  const table =
+    typeof rec.table === 'string'
+      ? rec.table
+      : typeof rec.cause?.table === 'string'
+      ? rec.cause.table
+      : undefined;
+  const column =
+    typeof rec.column === 'string'
+      ? rec.column
+      : typeof rec.cause?.column === 'string'
+      ? rec.cause.column
+      : undefined;
   const isWebSocketErrorEvent =
     rec.type === 'error' && !(err instanceof Error);
 
-  return { message, pgCode, constraint, isWebSocketErrorEvent };
+  return {
+    message,
+    causeMessage,
+    pgCode,
+    constraint,
+    table,
+    column,
+    isWebSocketErrorEvent,
+  };
 }
 
 function classifyInfrastructureError(info: ExtractedErrorInfo): {
@@ -211,7 +241,7 @@ export function handleApiError(err: unknown): NextResponse {
   const classified = classifyInfrastructureError(info);
 
   console.error(
-    `[api] Error code=${classified?.code ?? 'INTERNAL_ERROR'} pgCode=${info.pgCode ?? '-'} constraint=${info.constraint ?? '-'} msg=${info.message || (info.isWebSocketErrorEvent ? 'WebSocket connection error' : 'Unexpected error')}`
+    `[api] Error code=${classified?.code ?? 'INTERNAL_ERROR'} pgCode=${info.pgCode ?? '-'} table=${info.table ?? '-'} column=${info.column ?? '-'} constraint=${info.constraint ?? '-'} msg=${info.causeMessage || info.message || (info.isWebSocketErrorEvent ? 'WebSocket connection error' : 'Unexpected error')}`
   );
 
   if (classified) {

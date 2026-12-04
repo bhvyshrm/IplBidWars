@@ -288,7 +288,7 @@ const isDirectExecution =
   process.argv[1]?.includes('seed-players');
 
 if (isDirectExecution) {
-  for (const envFile of ['.env', '.env.local']) {
+  for (const envFile of ['.env.local', '.env']) {
     const fullPath = path.resolve(process.cwd(), envFile);
     if (fs.existsSync(fullPath) && typeof process.loadEnvFile === 'function') {
       process.loadEnvFile(fullPath);

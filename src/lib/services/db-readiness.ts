@@ -5,12 +5,16 @@ import {
   auctionActivityLog,
   auctionBids,
   auctionFranchiseStates,
+  auctionPlayerStatusEnum,
   auctionPlayers,
+  auctionSessionStatusEnum,
   auctionSessions,
   auctionSetOrders,
   gameplayEvents,
   participants,
+  playerRoleEnum,
   players,
+  roomStatusEnum,
   rooms,
   unsoldPlayersLog,
   userFeedback,
@@ -30,6 +34,16 @@ export interface MissingColumnSpec {
   column: string;
 }
 
+export interface MissingEnumSpec {
+  enumName: string;
+  missingValues: string[];
+}
+
+export interface MissingObjectSpec {
+  table: string;
+  name: string;
+}
+
 export interface DatabaseReadinessReport {
   ok: boolean;
   status: 'healthy' | 'degraded';
@@ -40,6 +54,10 @@ export interface DatabaseReadinessReport {
   playerPoolReady: boolean;
   missingTables: string[];
   missingColumns: MissingColumnSpec[];
+  missingEnums: MissingEnumSpec[];
+  missingRelationships: MissingObjectSpec[];
+  missingIndexes: MissingObjectSpec[];
+  missingConstraints: MissingObjectSpec[];
   appliedMigrationsCount: number | null;
   playersCount: number;
   availablePlayersCount: number;
@@ -69,14 +87,38 @@ const REQUIRED_SCHEMA_TABLES: readonly PgTable[] = [
   userFeedback,
 ];
 
-function getRequiredTableColumns(): Map<string, string[]> {
-  const map = new Map<string, string[]>();
+const REQUIRED_ENUMS = [
+  roomStatusEnum,
+  playerRoleEnum,
+  auctionSessionStatusEnum,
+  auctionPlayerStatusEnum,
+] as const;
+
+const PG_IDENTIFIER_MAX_LEN = 63;
+
+function truncatePgIdentifier(name: string): string {
+  return name.slice(0, PG_IDENTIFIER_MAX_LEN);
+}
+
+interface RequiredTableSpec {
+  columns: string[];
+  foreignKeys: string[];
+  indexes: string[];
+  checks: string[];
+}
+
+function getRequiredSchemaSpec(): Map<string, RequiredTableSpec> {
+  const map = new Map<string, RequiredTableSpec>();
   for (const table of REQUIRED_SCHEMA_TABLES) {
     const cfg = getTableConfig(table);
-    map.set(
-      cfg.name,
-      cfg.columns.map((c) => c.name)
-    );
+    map.set(cfg.name, {
+      columns: cfg.columns.map((c) => c.name),
+      foreignKeys: cfg.foreignKeys.map((fk) => fk.getName()),
+      indexes: cfg.indexes
+        .map((idx) => idx.config.name)
+        .filter((n): n is string => Boolean(n)),
+      checks: cfg.checks.map((chk) => chk.name),
+    });
   }
   return map;
 }
@@ -134,6 +176,10 @@ export async function validateDatabaseReadiness(
       playerPoolReady: false,
       missingTables: [],
       missingColumns: [],
+      missingEnums: [],
+      missingRelationships: [],
+      missingIndexes: [],
+      missingConstraints: [],
       appliedMigrationsCount: null,
       playersCount: 0,
       availablePlayersCount: 0,
@@ -146,11 +192,37 @@ export async function validateDatabaseReadiness(
   }
 
   try {
-    const colResult = await db.execute(sql`
-      SELECT table_name, column_name
-      FROM information_schema.columns
-      WHERE table_schema = 'public'
-    `);
+    const [colResult, constraintResult, indexResult, enumResult] =
+      await Promise.all([
+        db.execute(sql`
+          SELECT table_name, column_name
+          FROM information_schema.columns
+          WHERE table_schema = 'public'
+        `),
+        db.execute(sql`
+          SELECT
+            c.conname AS constraint_name,
+            c.contype AS constraint_type,
+            rel.relname AS table_name
+          FROM pg_constraint c
+          JOIN pg_class rel ON rel.oid = c.conrelid
+          JOIN pg_namespace n ON n.oid = rel.relnamespace
+          WHERE n.nspname = 'public'
+            AND c.contype IN ('f', 'c')
+        `),
+        db.execute(sql`
+          SELECT tablename AS table_name, indexname AS index_name
+          FROM pg_indexes
+          WHERE schemaname = 'public'
+        `),
+        db.execute(sql`
+          SELECT t.typname AS enum_name, e.enumlabel AS enum_label
+          FROM pg_type t
+          JOIN pg_namespace n ON n.oid = t.typnamespace
+          JOIN pg_enum e ON e.enumtypid = t.oid
+          WHERE n.nspname = 'public'
+        `),
+      ]);
 
     const existingByTable = new Map<string, Set<string>>();
     for (const row of (colResult.rows ?? []) as Array<{
@@ -170,20 +242,117 @@ export async function validateDatabaseReadiness(
       cols.add(columnName);
     }
 
-    const required = getRequiredTableColumns();
+    const existingFksByTable = new Map<string, Set<string>>();
+    const existingChecksByTable = new Map<string, Set<string>>();
+    for (const row of (constraintResult.rows ?? []) as Array<{
+      constraint_name?: unknown;
+      constraint_type?: unknown;
+      table_name?: unknown;
+    }>) {
+      const tableName =
+        typeof row.table_name === 'string' ? row.table_name : null;
+      const conName =
+        typeof row.constraint_name === 'string' ? row.constraint_name : null;
+      const conType =
+        typeof row.constraint_type === 'string' ? row.constraint_type : null;
+      if (!tableName || !conName) continue;
+      const targetMap =
+        conType === 'f' ? existingFksByTable : existingChecksByTable;
+      let set = targetMap.get(tableName);
+      if (!set) {
+        set = new Set<string>();
+        targetMap.set(tableName, set);
+      }
+      set.add(conName);
+    }
+
+    const existingIndexesByTable = new Map<string, Set<string>>();
+    for (const row of (indexResult.rows ?? []) as Array<{
+      table_name?: unknown;
+      index_name?: unknown;
+    }>) {
+      const tableName =
+        typeof row.table_name === 'string' ? row.table_name : null;
+      const indexName =
+        typeof row.index_name === 'string' ? row.index_name : null;
+      if (!tableName || !indexName) continue;
+      let set = existingIndexesByTable.get(tableName);
+      if (!set) {
+        set = new Set<string>();
+        existingIndexesByTable.set(tableName, set);
+      }
+      set.add(indexName);
+    }
+
+    const existingEnumValues = new Map<string, Set<string>>();
+    for (const row of (enumResult.rows ?? []) as Array<{
+      enum_name?: unknown;
+      enum_label?: unknown;
+    }>) {
+      const enumName =
+        typeof row.enum_name === 'string' ? row.enum_name : null;
+      const enumLabel =
+        typeof row.enum_label === 'string' ? row.enum_label : null;
+      if (!enumName || !enumLabel) continue;
+      let set = existingEnumValues.get(enumName);
+      if (!set) {
+        set = new Set<string>();
+        existingEnumValues.set(enumName, set);
+      }
+      set.add(enumLabel);
+    }
+
+    const required = getRequiredSchemaSpec();
     const missingTables: string[] = [];
     const missingColumns: MissingColumnSpec[] = [];
+    const missingEnums: MissingEnumSpec[] = [];
+    const missingRelationships: MissingObjectSpec[] = [];
+    const missingIndexes: MissingObjectSpec[] = [];
+    const missingConstraints: MissingObjectSpec[] = [];
 
-    for (const [tableName, requiredCols] of required.entries()) {
+    for (const [tableName, spec] of required.entries()) {
       const existingCols = existingByTable.get(tableName);
       if (!existingCols) {
         missingTables.push(tableName);
         continue;
       }
-      for (const col of requiredCols) {
+      for (const col of spec.columns) {
         if (!existingCols.has(col)) {
           missingColumns.push({ table: tableName, column: col });
         }
+      }
+      const existingFks = existingFksByTable.get(tableName) ?? new Set<string>();
+      for (const fkName of spec.foreignKeys) {
+        if (!existingFks.has(truncatePgIdentifier(fkName))) {
+          missingRelationships.push({ table: tableName, name: fkName });
+        }
+      }
+      const existingIdxs =
+        existingIndexesByTable.get(tableName) ?? new Set<string>();
+      for (const idxName of spec.indexes) {
+        if (!existingIdxs.has(truncatePgIdentifier(idxName))) {
+          missingIndexes.push({ table: tableName, name: idxName });
+        }
+      }
+      const existingChecks =
+        existingChecksByTable.get(tableName) ?? new Set<string>();
+      for (const chkName of spec.checks) {
+        if (!existingChecks.has(truncatePgIdentifier(chkName))) {
+          missingConstraints.push({ table: tableName, name: chkName });
+        }
+      }
+    }
+
+    for (const pgEnumDef of REQUIRED_ENUMS) {
+      const actualValues = existingEnumValues.get(pgEnumDef.enumName);
+      const missingVals = actualValues
+        ? pgEnumDef.enumValues.filter((v) => !actualValues.has(v))
+        : [...pgEnumDef.enumValues];
+      if (missingVals.length > 0) {
+        missingEnums.push({
+          enumName: pgEnumDef.enumName,
+          missingValues: missingVals,
+        });
       }
     }
 
@@ -209,7 +378,12 @@ export async function validateDatabaseReadiness(
     }
 
     const schemaReady =
-      missingTables.length === 0 && missingColumns.length === 0;
+      missingTables.length === 0 &&
+      missingColumns.length === 0 &&
+      missingEnums.length === 0 &&
+      missingRelationships.length === 0 &&
+      missingIndexes.length === 0 &&
+      missingConstraints.length === 0;
 
     let playersCount = 0;
     let availablePlayersCount = 0;
@@ -271,6 +445,14 @@ export async function validateDatabaseReadiness(
           ','
         )}] missingColumns=[${missingColumns
           .map((c) => `${c.table}.${c.column}`)
+          .join(',')}] missingEnums=[${missingEnums
+          .map((e) => `${e.enumName}(${e.missingValues.join('|')})`)
+          .join(',')}] missingRelationships=[${missingRelationships
+          .map((r) => `${r.table}.${r.name}`)
+          .join(',')}] missingIndexes=[${missingIndexes
+          .map((i) => `${i.table}.${i.name}`)
+          .join(',')}] missingConstraints=[${missingConstraints
+          .map((c) => `${c.table}.${c.name}`)
           .join(',')}] appliedMigrations=${appliedMigrationsCount ?? 'unknown'}`
       );
       return {
@@ -283,6 +465,10 @@ export async function validateDatabaseReadiness(
         playerPoolReady: false,
         missingTables,
         missingColumns,
+        missingEnums,
+        missingRelationships,
+        missingIndexes,
+        missingConstraints,
         appliedMigrationsCount,
         playersCount,
         availablePlayersCount,
@@ -309,6 +495,10 @@ export async function validateDatabaseReadiness(
         playerPoolReady: false,
         missingTables: [],
         missingColumns: [],
+        missingEnums: [],
+        missingRelationships: [],
+        missingIndexes: [],
+        missingConstraints: [],
         appliedMigrationsCount,
         playersCount: 0,
         availablePlayersCount: 0,
@@ -337,6 +527,10 @@ export async function validateDatabaseReadiness(
         playerPoolReady: false,
         missingTables: [],
         missingColumns: [],
+        missingEnums: [],
+        missingRelationships: [],
+        missingIndexes: [],
+        missingConstraints: [],
         appliedMigrationsCount,
         playersCount,
         availablePlayersCount,
@@ -359,6 +553,10 @@ export async function validateDatabaseReadiness(
       playerPoolReady: true,
       missingTables: [],
       missingColumns: [],
+      missingEnums: [],
+      missingRelationships: [],
+      missingIndexes: [],
+      missingConstraints: [],
       appliedMigrationsCount,
       playersCount,
       availablePlayersCount,
@@ -383,6 +581,10 @@ export async function validateDatabaseReadiness(
       playerPoolReady: false,
       missingTables: [],
       missingColumns: [],
+      missingEnums: [],
+      missingRelationships: [],
+      missingIndexes: [],
+      missingConstraints: [],
       appliedMigrationsCount: null,
       playersCount: 0,
       availablePlayersCount: 0,

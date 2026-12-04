@@ -109,6 +109,7 @@ describe('Phase 7 Operations, Health Monitoring, Telemetry & Admin Ops', () => {
         table: 'rooms',
         column: 'game_mode',
       });
+      expect(schemaReport.missingEnums.length).toBeGreaterThan(0);
 
       const schemaRes = await healthRoute();
       expect(schemaRes.status).toBe(503);
