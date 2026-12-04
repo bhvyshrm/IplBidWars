@@ -301,7 +301,7 @@ export function LiveAuctionControlRoom({
   } | null>(null);
   const [presenceToast, setPresenceToast] = useState<string | null>(null);
 
-  // Audio refs to avoid duplicate sounds
+  // Audio & clock-sync refs to avoid duplicate sounds and browser clock skew
   const prevStateRef = useRef<{
     playerId: string | null;
     bid: number | null;
@@ -309,6 +309,16 @@ export function LiveAuctionControlRoom({
     status: string | null;
   }>({ playerId: null, bid: null, leadingId: null, status: null });
   const hasStartedAudioRef = useRef(false);
+  const serverClockOffsetMsRef = useRef<number>(0);
+
+  const syncServerClockOffset = useCallback((snapshot?: AuctionStateSnapshot | null) => {
+    if (snapshot?.serverNow) {
+      const serverMs = Date.parse(snapshot.serverNow);
+      if (!Number.isNaN(serverMs)) {
+        serverClockOffsetMsRef.current = serverMs - Date.now();
+      }
+    }
+  }, []);
 
   // Load Demo franchise from sessionStorage if present
   useEffect(() => {
@@ -386,6 +396,7 @@ export function LiveAuctionControlRoom({
           setSessionPlayers(
             spData.session.players.map(mapSessionPlayerToUiPlayer)
           );
+          syncServerClockOffset(spData.auction);
           setAuction(spData.auction);
           return;
         }
@@ -415,6 +426,7 @@ export function LiveAuctionControlRoom({
           setSessionPlayers(
             spData.session.players.map(mapSessionPlayerToUiPlayer)
           );
+          syncServerClockOffset(spData.auction);
           setAuction(spData.auction);
           return;
         }
@@ -485,7 +497,7 @@ export function LiveAuctionControlRoom({
     return () => {
       cancelled = true;
     };
-  }, [isDemo, mode, normalizedCode, router, reloadNonce]);
+  }, [isDemo, mode, normalizedCode, router, reloadNonce, syncServerClockOffset]);
 
   const refreshSocketToken = useCallback(async () => {
     try {
@@ -609,10 +621,11 @@ export function LiveAuctionControlRoom({
 
   const handleServerAuctionState = useCallback(
     (nextAuction: AuctionStateSnapshot) => {
+      syncServerClockOffset(nextAuction);
       setAuction(nextAuction);
       handleAuctionAudioEffects(nextAuction, userFranchiseId);
     },
-    [handleAuctionAudioEffects, userFranchiseId]
+    [handleAuctionAudioEffects, syncServerClockOffset, userFranchiseId]
   );
 
   const handleServerTimerTick = useCallback(
@@ -737,39 +750,14 @@ export function LiveAuctionControlRoom({
   useEffect(() => {
     if (!isSinglePlayerTimerActive || !auction?.currentPlayerId) return;
 
-    const activeLotKey = `${auction.currentPlayerId}:${auction.currentPlayerIndex}`;
     const timer = setInterval(() => {
       setAuction((prev) => {
-        if (!prev || prev.status !== 'ACTIVE') return prev;
+        if (!prev || prev.status !== 'ACTIVE' || prev.remainingSeconds <= 0) {
+          return prev;
+        }
         const nextSec = Math.max(0, prev.remainingSeconds - 1);
         const hammerStage: 0 | 1 | 2 =
           nextSec <= 3 ? 2 : nextSec <= 6 ? 1 : 0;
-
-        if (nextSec > 5) {
-          playSound('countdown-tick');
-        } else if (nextSec > 0) {
-          playSound('countdown-urgent');
-        }
-
-        if (nextSec === 0 && singlePlayerResolvingRef.current !== activeLotKey) {
-          singlePlayerResolvingRef.current = activeLotKey;
-          stopCountdown();
-          void singlePlayerResolveLotApi(normalizedCode)
-            .then((res) => {
-              setSessionPlayers(
-                res.session.players.map(mapSessionPlayerToUiPlayer)
-              );
-              handleServerAuctionState(res.auction);
-            })
-            .catch((err) => {
-              singlePlayerResolvingRef.current = null;
-              playSound('error');
-              showBanner(
-                'error',
-                err instanceof Error ? err.message : 'Unable to resolve lot.'
-              );
-            });
-        }
 
         return {
           ...prev,
@@ -780,10 +768,44 @@ export function LiveAuctionControlRoom({
     }, 1000);
 
     return () => clearInterval(timer);
+  }, [isSinglePlayerTimerActive, auction?.currentPlayerId]);
+
+  useEffect(() => {
+    if (!isSinglePlayerTimerActive || !auction?.currentPlayerId) return;
+
+    if (auction.remainingSeconds > 5) {
+      playSound('countdown-tick');
+      return;
+    }
+    if (auction.remainingSeconds > 0) {
+      playSound('countdown-urgent');
+      return;
+    }
+
+    const activeLotKey = `${auction.currentPlayerId}:${auction.currentPlayerIndex}:${auction.stateVersion ?? 0}`;
+    if (singlePlayerResolvingRef.current === activeLotKey) return;
+    singlePlayerResolvingRef.current = activeLotKey;
+    stopCountdown();
+
+    void singlePlayerResolveLotApi(normalizedCode)
+      .then((res) => {
+        setSessionPlayers(res.session.players.map(mapSessionPlayerToUiPlayer));
+        handleServerAuctionState(res.auction);
+      })
+      .catch((err) => {
+        singlePlayerResolvingRef.current = null;
+        playSound('error');
+        showBanner(
+          'error',
+          err instanceof Error ? err.message : 'Unable to resolve lot.'
+        );
+      });
   }, [
     isSinglePlayerTimerActive,
     auction?.currentPlayerId,
     auction?.currentPlayerIndex,
+    auction?.stateVersion,
+    auction?.remainingSeconds,
     normalizedCode,
     playSound,
     stopCountdown,
@@ -810,7 +832,8 @@ export function LiveAuctionControlRoom({
     if (!shouldScheduleAiTick || !auction?.stateVersion) return;
 
     const targetVersion = auction.stateVersion;
-    const delayMs = Math.max(80, aiPendingTimeMs - Date.now() + 40);
+    const serverNowEstimateMs = Date.now() + serverClockOffsetMsRef.current;
+    const delayMs = Math.max(80, aiPendingTimeMs - serverNowEstimateMs + 40);
     let cancelled = false;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -821,14 +844,18 @@ export function LiveAuctionControlRoom({
       void singlePlayerAiTickApi(normalizedCode, targetVersion)
         .then((res) => {
           if (cancelled) return;
+          if (res.auction) {
+            syncServerClockOffset(res.auction);
+          }
           if (res.reason === 'TOO_EARLY' && retryCount < 8) {
             inFlightAiVersionRef.current = null;
             const nextAtMs = res.auction?.nextAiActionAt
               ? Date.parse(res.auction.nextAiActionAt)
               : NaN;
+            const syncedNowMs = Date.now() + serverClockOffsetMsRef.current;
             const waitMs = !Number.isNaN(nextAtMs)
-              ? Math.min(2000, Math.max(160, nextAtMs - Date.now() + 60))
-              : 220;
+              ? Math.min(2500, Math.max(160, nextAtMs - syncedNowMs + 60))
+              : 240;
             retryTimer = setTimeout(() => triggerTick(retryCount + 1), waitMs);
             return;
           }
@@ -877,6 +904,7 @@ export function LiveAuctionControlRoom({
     auction?.stateVersion,
     aiPendingTimeMs,
     normalizedCode,
+    syncServerClockOffset,
     handleServerAuctionState,
     showBanner,
   ]);
@@ -1041,6 +1069,7 @@ export function LiveAuctionControlRoom({
       setIsSubmitting(true);
       try {
         const res = await singlePlayerBidApi(normalizedCode, auction.nextValidBid);
+        setSessionPlayers(res.session.players.map(mapSessionPlayerToUiPlayer));
         handleServerAuctionState(res.auction);
         showBanner(
           'success',

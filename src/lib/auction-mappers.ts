@@ -290,6 +290,11 @@ export function mapSessionToAuctionStateSnapshot(
         }
       : null;
 
+  const referenceNowMs =
+    session.serverNow && !Number.isNaN(Date.parse(session.serverNow))
+      ? Date.parse(session.serverNow)
+      : Date.now();
+
   const computedRemainingSeconds =
     liveStatus === 'SOLD' ||
     liveStatus === 'UNSOLD' ||
@@ -301,7 +306,7 @@ export function mapSessionToAuctionStateSnapshot(
           0,
           Math.min(
             session.auctionTimerDuration,
-            Math.ceil((Date.parse(session.timerExpiresAt) - Date.now()) / 1000)
+            Math.ceil((Date.parse(session.timerExpiresAt) - referenceNowMs) / 1000)
           )
         )
       : session.auctionTimerDuration;
@@ -357,6 +362,7 @@ export function mapSessionToAuctionStateSnapshot(
     activity: mergedActivity,
     lastOutcome,
     soloInsight: session.soloInsight ?? null,
+    serverNow: session.serverNow,
     updatedAt: session.updatedAt,
   };
 }

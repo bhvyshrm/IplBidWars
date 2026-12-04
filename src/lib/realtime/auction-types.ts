@@ -234,6 +234,7 @@ export interface AuctionStateSnapshot {
   activity: AuctionActivityItem[];
   lastOutcome: AuctionOutcome | null;
   soloInsight?: SoloAiInsight | null;
+  serverNow?: string;
   updatedAt: string;
 }
 

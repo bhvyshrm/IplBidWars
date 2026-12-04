@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module';
 import { Pool, neonConfig } from '@neondatabase/serverless';
 import { drizzle, type NeonDatabase } from 'drizzle-orm/neon-serverless';
 import * as schema from './schema';
@@ -10,6 +11,32 @@ const globalForDb = globalThis as unknown as {
   __iplBidWarsDb?: AppDatabase;
   __iplBidWarsTestDb?: AppDatabase | null;
 };
+
+function configureNeonTransport(): void {
+  // Route single non-transactional queries via stateless HTTP fetch so read endpoints
+  // avoid WebSocket setup overhead or stale frozen-container sockets in serverless.
+  neonConfig.poolQueryViaFetch = true;
+
+  if (typeof WebSocket !== 'undefined') {
+    neonConfig.webSocketConstructor = WebSocket;
+    return;
+  }
+
+  // Fallback for Node.js < 22 runtimes lacking a global WebSocket constructor.
+  try {
+    const req = createRequire(import.meta.url);
+    const wsModule = req('ws') as { default?: unknown } | unknown;
+    const ctor =
+      wsModule && typeof wsModule === 'object' && 'default' in wsModule
+        ? (wsModule as { default: unknown }).default
+        : wsModule;
+    if (ctor) {
+      neonConfig.webSocketConstructor = ctor as typeof WebSocket;
+    }
+  } catch {
+    // No fallback WebSocket constructor available; Neon fetch queries still work.
+  }
+}
 
 /**
  * Allows automated tests to inject an isolated PostgreSQL (e.g. PGlite) Drizzle instance.
@@ -34,21 +61,32 @@ export function getDb(): AppDatabase {
     return globalForDb.__iplBidWarsDb;
   }
 
-  if (typeof WebSocket !== 'undefined') {
-    neonConfig.webSocketConstructor = WebSocket;
+  if (globalForDb.__iplBidWarsPool && globalForDb.__iplBidWarsPoolUrl !== connectionString) {
+    void globalForDb.__iplBidWarsPool.end().catch(() => {});
+    globalForDb.__iplBidWarsPool = undefined;
+    globalForDb.__iplBidWarsDb = undefined;
   }
+
+  configureNeonTransport();
 
   const pool = new Pool({
     connectionString,
     max: 5,
-    idleTimeoutMillis: 10_000,
+    idleTimeoutMillis: 5_000,
     connectionTimeoutMillis: 10_000,
+    allowExitOnIdle: true,
   });
   pool.on('error', (err: unknown) => {
     console.error(
       '[db] Unexpected Neon pool error:',
       err instanceof Error ? err.message : 'Database connection error'
     );
+    if (globalForDb.__iplBidWarsPool === pool) {
+      globalForDb.__iplBidWarsPool = undefined;
+      globalForDb.__iplBidWarsPoolUrl = undefined;
+      globalForDb.__iplBidWarsDb = undefined;
+      void pool.end().catch(() => {});
+    }
   });
 
   const db = drizzle(pool, { schema });

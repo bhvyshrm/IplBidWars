@@ -281,6 +281,7 @@ export interface PublicAuctionSessionSnapshot {
   timerExpiresAt: string | null;
   createdAt: string;
   startedAt: string;
+  serverNow?: string;
   updatedAt: string;
   currentPlayer: SerializedAuctionPlayer | null;
   players: SerializedAuctionPlayer[];
@@ -985,6 +986,7 @@ export async function buildSessionSnapshot(
       : null,
     createdAt: session.createdAt.toISOString(),
     startedAt: session.startedAt.toISOString(),
+    serverNow: new Date().toISOString(),
     updatedAt: session.updatedAt.toISOString(),
     currentPlayer,
     players: serializedPlayers,

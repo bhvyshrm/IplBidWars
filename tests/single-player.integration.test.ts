@@ -2,7 +2,8 @@ import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { NextRequest } from 'next/server';
 import { count } from 'drizzle-orm';
 import { setupTestDatabase } from './helpers/test-db';
-import type { AppDatabase } from '@/db';
+import { getDb, setTestDatabase, type AppDatabase } from '@/db';
+import { mapSessionToAuctionStateSnapshot } from '@/lib/auction-mappers';
 import { players } from '@/db/schema';
 import { FRANCHISE_CATALOG } from '@/lib/franchises';
 import {
@@ -614,6 +615,107 @@ describe('Single-Player Mode Phase 1 Foundation Integration', () => {
         expect(['AI_BID', 'AI_PASS', 'LOT_RESOLVED']).toContain(
           aiOutcome.reason
         );
+      }
+    }
+  });
+
+  it('includes serverNow for clock-skew-safe timer calculation and rejects unauthorized/cross-mode single-player loads cleanly', async () => {
+    const createRes = await createSpSessionRoute(
+      new NextRequest('http://localhost:3000/api/single-player/sessions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          playerName: 'ClockCheck',
+          franchiseId: 'gt',
+          aiOpponentCount: 3,
+          difficulty: 'medium',
+          rulesAcknowledged: true,
+          initialSetCode: 'A',
+        }),
+      })
+    );
+    expect(createRes.status).toBe(201);
+    const created = await createRes.json();
+    const code: string = created.room.code;
+
+    expect(created.redirectUrl).toBe(`/single-player/${code}`);
+    expect(created.session.serverNow).toBeTruthy();
+    expect(created.auction.serverNow).toBeTruthy();
+    expect(created.auction.remainingSeconds).toBeGreaterThan(0);
+    expect(created.auction.remainingSeconds).toBeLessThanOrEqual(
+      created.auction.timerDuration
+    );
+
+    // Even if client local clock is skewed +30s ahead, serverNow keeps remainingSeconds accurate
+    const skewedSnapshot = mapSessionToAuctionStateSnapshot({
+      ...created.session,
+      serverNow: created.session.startedAt,
+      timerExpiresAt: new Date(
+        Date.parse(created.session.startedAt) + 15_000
+      ).toISOString(),
+    });
+    expect(skewedSnapshot.remainingSeconds).toBe(15);
+
+    // Missing cookie -> 401 UNAUTHORIZED (never crashes or returns fake session)
+    const unauthRes = await getSpSessionRoute(
+      new NextRequest(`http://localhost:3000/api/single-player/${code}`, {
+        method: 'GET',
+      }),
+      { params: Promise.resolve({ code }) }
+    );
+    expect(unauthRes.status).toBe(401);
+    const unauthJson = await unauthRes.json();
+    expect(unauthJson.code).toBe('UNAUTHORIZED');
+
+    // Multiplayer room code on single-player endpoint -> 400 NOT_SINGLE_PLAYER_SESSION
+    const mp = await createRoom({
+      hostName: 'MpHost',
+      roomName: 'MP Check',
+      maxParticipants: 4,
+      purse: 100,
+      minSquad: 15,
+      maxSquad: 25,
+      timerSeconds: 15,
+      bidIncrement: 0.1,
+      franchiseId: 'mi',
+    });
+    const wrongModeRes = await getSpSessionRoute(
+      new NextRequest(
+        `http://localhost:3000/api/single-player/${mp.room.code}`,
+        { method: 'GET' }
+      ),
+      { params: Promise.resolve({ code: mp.room.code }) }
+    );
+    expect(wrongModeRes.status).toBe(400);
+    const wrongModeJson = await wrongModeRes.json();
+    expect(wrongModeJson.code).toBe('NOT_SINGLE_PLAYER_SESSION');
+
+    // Missing DATABASE_URL returns 503 DB_NOT_CONFIGURED through route error handler
+    const prevDbUrl = process.env.DATABASE_URL;
+    delete process.env.DATABASE_URL;
+    setTestDatabase(null);
+    try {
+      expect(() => getDb()).toThrow(/DATABASE_URL/i);
+      const res503 = await createSpSessionRoute(
+        new NextRequest('http://localhost:3000/api/single-player/sessions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            playerName: 'NoDb',
+            franchiseId: 'csk',
+            aiOpponentCount: 3,
+            difficulty: 'medium',
+            rulesAcknowledged: true,
+          }),
+        })
+      );
+      expect(res503.status).toBe(503);
+      const json503 = await res503.json();
+      expect(json503.code).toBe('DB_NOT_CONFIGURED');
+    } finally {
+      setTestDatabase(db);
+      if (prevDbUrl !== undefined) {
+        process.env.DATABASE_URL = prevDbUrl;
       }
     }
   });

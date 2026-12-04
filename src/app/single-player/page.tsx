@@ -130,6 +130,13 @@ export default function SinglePlayerSetupPage() {
     } catch {
       // ignore storage errors
     }
+
+    const handlePageShow = () => {
+      submittingRef.current = false;
+      setIsSubmitting(false);
+    };
+    window.addEventListener('pageshow', handlePageShow);
+    return () => window.removeEventListener('pageshow', handlePageShow);
   }, []);
 
   const handleOpenSetsPreview = async () => {
@@ -161,8 +168,7 @@ export default function SinglePlayerSetupPage() {
     rulesAcknowledged &&
     !isSubmitting;
 
-  const handleStartAuction = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const startSinglePlayerSession = async () => {
     if (submittingRef.current || isSubmitting) {
       return;
     }
@@ -236,6 +242,11 @@ export default function SinglePlayerSetupPage() {
       );
       setIsSubmitting(false);
     }
+  };
+
+  const handleStartAuction = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await startSinglePlayerSession();
   };
 
   return (
@@ -361,10 +372,20 @@ export default function SinglePlayerSetupPage() {
         {errorMessage && (
           <div
             role="alert"
-            className="p-3.5 rounded-xl bg-[#FF5D68]/20 border border-[#FF5D68]/60 text-[#FF9CA3] text-xs font-game font-bold flex items-center gap-2"
+            className="p-3.5 rounded-xl bg-[#FF5D68]/20 border border-[#FF5D68]/60 text-[#FF9CA3] text-xs font-game font-bold flex flex-wrap items-center justify-between gap-3"
           >
-            <AlertCircle className="w-4 h-4 shrink-0" />
-            <span>{errorMessage}</span>
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{errorMessage}</span>
+            </div>
+            <button
+              type="button"
+              disabled={isSubmitting}
+              onClick={() => void startSinglePlayerSession()}
+              className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] uppercase shrink-0 cursor-pointer disabled:opacity-50"
+            >
+              Retry
+            </button>
           </div>
         )}
 
@@ -684,6 +705,34 @@ export default function SinglePlayerSetupPage() {
                 )}
               </button>
             </div>
+
+            {!rulesAcknowledged && !errorMessage && (
+              <p className="text-[11px] font-game text-[#FFC94A]/90">
+                Tick the rules acknowledgement checkbox above to enable Start New Auction.
+              </p>
+            )}
+
+            {errorMessage && (
+              <div
+                role="alert"
+                data-testid="sp-bottom-error"
+                className="p-3.5 rounded-xl bg-[#FF5D68]/20 border border-[#FF5D68]/60 text-[#FF9CA3] text-xs font-game font-bold flex flex-wrap items-center justify-between gap-3"
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{errorMessage}</span>
+                </div>
+                <button
+                  type="button"
+                  disabled={isSubmitting || !rulesAcknowledged}
+                  onClick={() => void startSinglePlayerSession()}
+                  data-testid="sp-retry-btn"
+                  className="px-3.5 py-1.5 rounded-lg bg-[#FF5D68]/30 hover:bg-[#FF5D68]/45 border border-[#FF5D68]/60 text-white text-[11px] uppercase shrink-0 cursor-pointer disabled:opacity-50"
+                >
+                  Retry Start
+                </button>
+              </div>
+            )}
           </section>
         </form>
       </main>

@@ -33,9 +33,15 @@ export async function POST(
     });
 
     if (!result.ok) {
+      const status =
+        result.code === 'ROOM_NOT_FOUND' || result.code === 'AUCTION_NOT_INITIALIZED'
+          ? 404
+          : result.code === 'NOT_SINGLE_PLAYER_SESSION'
+          ? 400
+          : 500;
       return NextResponse.json(
         { code: result.code, error: result.error },
-        { status: 500 }
+        { status }
       );
     }
 
