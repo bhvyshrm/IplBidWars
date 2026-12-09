@@ -1130,7 +1130,7 @@ function WaitingLobbyContent() {
         </div>
 
         {/* Mode Navigation Tabs */}
-        <div className="flex items-center gap-2 mb-6 border-b border-white/10 pb-3 flex-wrap">
+        <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 mb-6 border-b border-white/10 pb-3 sm:flex-wrap">
           <button
             type="button"
             onClick={() => {
@@ -1138,15 +1138,15 @@ function WaitingLobbyContent() {
               setActiveTab('lobby');
             }}
             onMouseEnter={handleHover}
-            className={`py-2 px-4 rounded-xl font-game font-black text-xs sm:text-sm uppercase tracking-wider transition-all cursor-pointer flex items-center gap-2 ${
+            className={`py-2.5 px-3 sm:px-4 rounded-xl font-game font-black text-[11px] sm:text-sm uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 ${
               activeTab === 'lobby'
                 ? 'bg-[#B8F34A] text-[#071B35] shadow-md'
                 : 'text-white/60 hover:text-white bg-[#071B35]'
             }`}
           >
-            <Users className="w-4 h-4" />
-            <span>
-              AUCTION PARTICIPANTS ({totalCount}/{room.maxParticipants})
+            <Users className="w-4 h-4 shrink-0" />
+            <span className="truncate">
+              PLAYERS ({totalCount}/{room.maxParticipants})
             </span>
           </button>
 
@@ -1157,16 +1157,15 @@ function WaitingLobbyContent() {
               setActiveTab('franchises');
             }}
             onMouseEnter={handleHover}
-            className={`py-2 px-4 rounded-xl font-game font-black text-xs sm:text-sm uppercase tracking-wider transition-all cursor-pointer flex items-center gap-2 ${
+            className={`py-2.5 px-3 sm:px-4 rounded-xl font-game font-black text-[11px] sm:text-sm uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 ${
               activeTab === 'franchises'
                 ? 'bg-[#35C5E8] text-[#071B35] shadow-md'
                 : 'text-white/60 hover:text-white bg-[#071B35]'
             }`}
           >
-            <Shield className="w-4 h-4" />
-            <span>
-              FRANCHISE SELECTION ({FRANCHISE_CATALOG.length - claimedFranchiseMap.size}{' '}
-              AVAILABLE)
+            <Shield className="w-4 h-4 shrink-0" />
+            <span className="truncate">
+              TEAMS ({FRANCHISE_CATALOG.length - claimedFranchiseMap.size} FREE)
             </span>
           </button>
 
@@ -1178,15 +1177,15 @@ function WaitingLobbyContent() {
             }}
             onMouseEnter={handleHover}
             data-testid="lobby-rules-tab"
-            className={`py-2 px-4 rounded-xl font-game font-black text-xs sm:text-sm uppercase tracking-wider transition-all cursor-pointer flex items-center gap-2 ${
+            className={`py-2.5 px-3 sm:px-4 rounded-xl font-game font-black text-[11px] sm:text-sm uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 ${
               activeTab === 'rules'
                 ? 'bg-[#FF8138] text-[#071B35] shadow-md'
                 : 'text-white/60 hover:text-white bg-[#071B35]'
             }`}
           >
-            <BookOpen className="w-4 h-4" />
-            <span>
-              AUCTION RULES ({acknowledgedCount}/{totalCount})
+            <BookOpen className="w-4 h-4 shrink-0" />
+            <span className="truncate">
+              RULES ({acknowledgedCount}/{totalCount})
             </span>
           </button>
 
@@ -1198,15 +1197,15 @@ function WaitingLobbyContent() {
             }}
             onMouseEnter={handleHover}
             data-testid="lobby-sets-tab"
-            className={`py-2 px-4 rounded-xl font-game font-black text-xs sm:text-sm uppercase tracking-wider transition-all cursor-pointer flex items-center gap-2 ${
+            className={`py-2.5 px-3 sm:px-4 rounded-xl font-game font-black text-[11px] sm:text-sm uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 ${
               activeTab === 'sets'
                 ? 'bg-[#FFC94A] text-[#071B35] shadow-md'
                 : 'text-white/60 hover:text-white bg-[#071B35]'
             }`}
           >
-            <Layers className="w-4 h-4" />
-            <span>
-              AUCTION SETS ({setsOverview.length || 15} SETS)
+            <Layers className="w-4 h-4 shrink-0" />
+            <span className="truncate">
+              SETS ({setsOverview.length || 15})
             </span>
           </button>
         </div>
@@ -1841,7 +1840,7 @@ function WaitingLobbyContent() {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+            <div className="grid grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-4">
               {FRANCHISE_CATALOG.map((f) => {
                 const claimedParticipant = claimedFranchiseMap.get(f.id);
                 const isSelected = f.id === currentParticipant.selectedFranchise;

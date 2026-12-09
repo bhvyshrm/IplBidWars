@@ -21,10 +21,11 @@ import {
   X,
 } from 'lucide-react';
 import { StadiumIllustration } from '@/components/game/StadiumIllustration';
-import { GameLogo } from '@/components/game/GameLogo';
 import { FranchiseBadge } from '@/components/game/FranchiseBadge';
 import { AudioControlPill } from '@/components/audio/AudioControlPill';
 import { SetOverviewBrowser } from '@/components/sets/SetOverviewBrowser';
+import { BottomSheet } from '@/components/ui/BottomSheet';
+import { getSavedManagerProfile } from '@/components/game/ProfileSettingsModal';
 import { FRANCHISE_CATALOG, getFranchiseById } from '@/lib/franchises';
 import {
   DIFFICULTY_MODE_DETAILS,
@@ -65,19 +66,19 @@ const DIFFICULTY_OPTIONS: {
   {
     id: 'easy',
     label: DIFFICULTY_MODE_DETAILS.easy.label,
-    desc: DIFFICULTY_MODE_DETAILS.easy.shortDesc,
+    desc: 'Relaxed AI bidding',
     accent: DIFFICULTY_MODE_DETAILS.easy.accent,
   },
   {
     id: 'medium',
     label: DIFFICULTY_MODE_DETAILS.medium.label,
-    desc: DIFFICULTY_MODE_DETAILS.medium.shortDesc,
+    desc: 'Balanced tactics',
     accent: DIFFICULTY_MODE_DETAILS.medium.accent,
   },
   {
     id: 'hard',
     label: DIFFICULTY_MODE_DETAILS.hard.label,
-    desc: DIFFICULTY_MODE_DETAILS.hard.shortDesc,
+    desc: 'Cutthroat pro AI',
     accent: DIFFICULTY_MODE_DETAILS.hard.accent,
   },
 ];
@@ -101,9 +102,10 @@ export default function SinglePlayerSetupPage() {
     []
   );
 
-  // Optional Set Overview preview modal
+  // Modals / Sheets
   const [showSetsModal, setShowSetsModal] = useState(false);
   const [showPersonalitiesModal, setShowPersonalitiesModal] = useState(false);
+  const [showRulesSheet, setShowRulesSheet] = useState(false);
   const [setsOverview, setSetsOverview] = useState<SetOverviewSummary[]>([]);
   const [playersBySet, setPlayersBySet] = useState<
     Record<string, SetOverviewPlayer[]>
@@ -119,6 +121,14 @@ export default function SinglePlayerSetupPage() {
   const [isLoadingSets, setIsLoadingSets] = useState(false);
 
   useEffect(() => {
+    const profile = getSavedManagerProfile();
+    if (profile.managerName) {
+      setPlayerName(profile.managerName);
+    }
+    if (getFranchiseById(profile.favoriteFranchiseId)) {
+      setSelectedFranchiseId(profile.favoriteFranchiseId);
+    }
+
     try {
       const raw = localStorage.getItem(SOLO_SESSIONS_STORAGE_KEY);
       if (raw) {
@@ -188,7 +198,7 @@ export default function SinglePlayerSetupPage() {
     if (!rulesAcknowledged) {
       playSound('error');
       setErrorMessage(
-        'Please review and acknowledge the auction rules before starting.'
+        'Please tick the auction rules acknowledgement before starting.'
       );
       return;
     }
@@ -250,84 +260,129 @@ export default function SinglePlayerSetupPage() {
   };
 
   return (
-    <div className="relative min-h-screen flex flex-col justify-between bg-[#0B172B] text-white select-none">
+    <div className="relative min-h-[100dvh] flex flex-col justify-between bg-[#0B172B] text-white select-none overflow-x-hidden">
       <StadiumIllustration showCrowd={true} showPitch={true} />
 
-      {/* Top Bar */}
-      <header className="relative z-20 px-4 sm:px-8 py-3 flex items-center justify-between border-b border-white/10 bg-[#071B35]/80 backdrop-blur-md">
-        <div className="flex items-center gap-3">
+      {/* Compact Top Header */}
+      <header className="relative z-20 pt-[max(0.5rem,env(safe-area-inset-top))] px-3.5 sm:px-6 pb-2.5 flex items-center justify-between gap-2 border-b border-white/10 bg-[#071B35]/90 backdrop-blur-md">
+        <div className="flex items-center gap-2 min-w-0">
           <Link
             href="/"
             onClick={() => playSound('button-click')}
-            className="arcade-btn arcade-btn-dark px-3 py-1.5 text-xs flex items-center gap-1.5"
+            className="w-9 h-9 sm:w-auto sm:px-3 rounded-xl bg-[#10223E] border border-white/20 hover:border-[#35C5E8] flex items-center justify-center gap-1.5 text-xs font-game font-bold text-white/90 shrink-0"
+            aria-label="Back to Home"
           >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>MAIN MENU</span>
+            <ArrowLeft className="w-4 h-4" />
+            <span className="hidden sm:inline">HOME</span>
           </Link>
-          <GameLogo size="sm" showTagline={false} />
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5">
+              <Bot className="w-3.5 h-3.5 text-[#FF8138] shrink-0" />
+              <span className="font-display text-xl sm:text-2xl uppercase tracking-wide leading-none truncate">
+                SOLO AUCTION SETUP
+              </span>
+            </div>
+          </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={handleOpenSetsPreview}
+            className="px-2.5 sm:px-3 h-9 rounded-xl bg-[#10223E] border border-[#35C5E8]/40 text-[#35C5E8] text-xs font-game font-bold flex items-center gap-1.5 cursor-pointer"
+          >
+            <Layers className="w-3.5 h-3.5" />
+            <span className="hidden xs:inline">SETS</span>
+          </button>
           <AudioControlPill compact />
           <Link
             href="/rooms"
             onClick={() => playSound('button-click')}
-            className="arcade-btn arcade-btn-dark px-3 py-1.5 text-xs hidden sm:flex items-center gap-1.5"
+            className="hidden md:flex arcade-btn arcade-btn-dark px-3 py-1.5 text-xs items-center gap-1.5"
           >
             <Users className="w-3.5 h-3.5 text-[#B8F34A]" />
-            <span>PLAY WITH FRIENDS</span>
+            <span>FRIENDS MODE</span>
           </Link>
         </div>
       </header>
 
-      <main className="relative z-10 flex-1 max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8 w-full space-y-6">
-        {/* Title Banner */}
-        <div className="game-card-elevated p-5 sm:p-7 border-2 border-[#FF8138]/55 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2 mb-1">
-              <Bot className="w-4 h-4 text-[#FF8138]" />
-              <span className="font-game text-xs font-black tracking-widest text-[#FF8138] uppercase">
-                SINGLE-PLAYER MODE • PLAY AGAINST COMPUTER
-              </span>
-            </div>
-            <h1 className="font-display text-3xl sm:text-5xl text-white uppercase tracking-wide leading-none">
-              SOLO AUCTION CONFIGURATION
-            </h1>
-            <p className="text-xs sm:text-sm text-white/75 mt-1.5 max-w-2xl">
-              Choose your IPL franchise, pick the number of computer-controlled
-              rivals, configure AI difficulty, and launch a persistent solo
-              auction session with ₹100 Cr purses.
-            </p>
-          </div>
-
-          <button
-            type="button"
-            onClick={handleOpenSetsPreview}
-            className="arcade-btn arcade-btn-dark px-4 py-2.5 text-xs uppercase border-[#35C5E8]/50 text-[#35C5E8] flex items-center gap-1.5 shrink-0 cursor-pointer"
+      <main className="relative z-10 flex-1 max-w-5xl mx-auto px-3.5 sm:px-6 py-4 sm:py-6 w-full space-y-4">
+        {/* Selected Franchise & Match Summary Hero */}
+        {selectedFranchise && (
+          <section
+            aria-label="Selected Setup Summary"
+            className="rounded-2xl p-3.5 sm:p-5 bg-[#071B35]/95 border-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-xl transition-colors"
+            style={{
+              borderColor: selectedFranchise.primaryColor,
+              boxShadow: `0 10px 30px ${selectedFranchise.primaryColor}25`,
+            }}
           >
-            <Layers className="w-4 h-4" />
-            <span>PREVIEW PLAYER SETS (A–P)</span>
-          </button>
-        </div>
+            <div className="flex items-center gap-3 min-w-0">
+              <FranchiseBadge
+                shortName={selectedFranchise.shortName}
+                primaryColor={selectedFranchise.primaryColor}
+                secondaryColor={selectedFranchise.secondaryColor}
+                textColor={selectedFranchise.textColor}
+                size="md"
+                isActive={true}
+              />
+              <div className="min-w-0">
+                <span className="text-[10px] font-game font-black uppercase tracking-widest text-[#B8F34A] block">
+                  YOUR SELECTED FRANCHISE
+                </span>
+                <h1 className="font-display text-2xl sm:text-3xl text-white uppercase tracking-wide leading-none truncate">
+                  {selectedFranchise.name}
+                </h1>
+                <p className="text-[11px] font-game text-white/70 truncate mt-0.5">
+                  {selectedFranchise.motto}
+                </p>
+              </div>
+            </div>
 
-        {/* Resume Recent Single-Player Sessions */}
+            <div className="flex items-center justify-between sm:justify-end gap-2 sm:gap-3 pt-2 sm:pt-0 border-t sm:border-t-0 border-white/10 text-xs font-game">
+              <div className="px-2.5 py-1.5 rounded-xl bg-[#101C32] border border-white/12 text-center">
+                <span className="text-[9px] text-white/50 uppercase block">
+                  PURSE
+                </span>
+                <span className="font-numbers font-black text-[#B8F34A]">
+                  {formatCrores(INITIAL_PURSE_CRORES)}
+                </span>
+              </div>
+              <div className="px-2.5 py-1.5 rounded-xl bg-[#101C32] border border-white/12 text-center">
+                <span className="text-[9px] text-white/50 uppercase block">
+                  RIVALS
+                </span>
+                <span className="font-numbers font-black text-[#35C5E8]">
+                  {aiOpponentCount} AI ({1 + aiOpponentCount} Teams)
+                </span>
+              </div>
+              <div className="px-2.5 py-1.5 rounded-xl bg-[#101C32] border border-white/12 text-center">
+                <span className="text-[9px] text-white/50 uppercase block">
+                  LEVEL
+                </span>
+                <span className="font-game font-black text-[#FFC94A] uppercase">
+                  {difficulty}
+                </span>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* Resume Recent Sessions (Compact Horizontal Strip) */}
         {savedSessions.length > 0 && (
           <section
             aria-label="Recent Single-Player Sessions"
-            className="game-card p-4 border border-[#35C5E8]/35 bg-[#071B35]/90"
+            className="rounded-2xl p-3 border border-[#35C5E8]/30 bg-[#071B35]/90"
           >
-            <div className="flex items-center justify-between gap-2 mb-3">
-              <div className="flex items-center gap-2">
-                <Sparkles className="w-4 h-4 text-[#35C5E8]" />
-                <h2 className="font-game font-black text-xs uppercase tracking-wider text-[#35C5E8]">
-                  RECENT SOLO SESSIONS (RESUME WHERE YOU LEFT OFF)
-                </h2>
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <div className="flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-[#35C5E8]" />
+                <span className="font-game font-black text-[11px] uppercase tracking-wider text-[#35C5E8]">
+                  RESUME SOLO SESSION
+                </span>
               </div>
-              <span className="text-[10px] font-game text-white/50">
-                Each new game starts a fresh isolated session
-              </span>
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-0.5">
               {savedSessions.map((entry) => {
                 const f = getFranchiseById(entry.franchiseId);
                 return (
@@ -335,33 +390,26 @@ export default function SinglePlayerSetupPage() {
                     key={entry.code}
                     href={`/single-player/${entry.code}`}
                     onClick={() => playSound('button-click')}
-                    className="flex items-center justify-between gap-2 p-3 rounded-xl bg-[#101C32] border border-white/15 hover:border-[#35C5E8] transition-colors"
+                    className="flex items-center gap-2 px-3 py-2 rounded-xl bg-[#101C32] border border-white/15 hover:border-[#35C5E8] shrink-0 transition-colors"
                   >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      {f && (
-                        <FranchiseBadge
-                          shortName={f.shortName}
-                          primaryColor={f.primaryColor}
-                          secondaryColor={f.secondaryColor}
-                          textColor={f.textColor}
-                          size="xs"
-                        />
-                      )}
-                      <div className="min-w-0">
-                        <span className="font-numbers font-black text-xs text-[#FFC94A] block">
-                          #{entry.code}
-                        </span>
-                        <span className="font-game text-[11px] text-white/80 truncate block">
-                          {f?.shortName ?? entry.franchiseId.toUpperCase()} vs{' '}
-                          {entry.aiOpponentCount} AI •{' '}
-                          {entry.difficulty.toUpperCase()}
-                        </span>
-                      </div>
+                    {f && (
+                      <FranchiseBadge
+                        shortName={f.shortName}
+                        primaryColor={f.primaryColor}
+                        secondaryColor={f.secondaryColor}
+                        textColor={f.textColor}
+                        size="xs"
+                      />
+                    )}
+                    <div className="text-left">
+                      <span className="font-numbers font-black text-xs text-[#FFC94A] block leading-none">
+                        #{entry.code}
+                      </span>
+                      <span className="font-game text-[10px] text-white/75 block mt-0.5">
+                        {entry.aiOpponentCount} AI • {entry.difficulty.toUpperCase()}
+                      </span>
                     </div>
-                    <span className="inline-flex items-center gap-1 text-[10px] font-game font-black text-[#B8F34A] shrink-0">
-                      <Play className="w-3 h-3" />
-                      RESUME
-                    </span>
+                    <Play className="w-3.5 h-3.5 text-[#B8F34A] shrink-0" />
                   </Link>
                 );
               })}
@@ -372,7 +420,7 @@ export default function SinglePlayerSetupPage() {
         {errorMessage && (
           <div
             role="alert"
-            className="p-3.5 rounded-xl bg-[#FF5D68]/20 border border-[#FF5D68]/60 text-[#FF9CA3] text-xs font-game font-bold flex flex-wrap items-center justify-between gap-3"
+            className="p-3 rounded-xl bg-[#FF5D68]/20 border border-[#FF5D68]/60 text-[#FF9CA3] text-xs font-game font-bold flex items-center justify-between gap-3"
           >
             <div className="flex items-center gap-2 min-w-0">
               <AlertCircle className="w-4 h-4 shrink-0" />
@@ -389,137 +437,86 @@ export default function SinglePlayerSetupPage() {
           </div>
         )}
 
-        <form onSubmit={handleStartAuction} className="space-y-6">
-          {/* Step 1: Manager Identity + Franchise Selection */}
-          <section className="game-card p-5 border border-white/15 bg-[#071B35]/90 space-y-4">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div>
-                <label
-                  htmlFor="sp-player-name"
-                  className="block font-game text-[11px] font-black uppercase text-white/80 mb-1.5 tracking-wider"
-                >
-                  YOUR MANAGER NAME
-                </label>
-                <input
-                  id="sp-player-name"
-                  type="text"
-                  required
-                  minLength={2}
-                  maxLength={30}
-                  value={playerName}
-                  onChange={(e) => setPlayerName(e.target.value)}
-                  placeholder="e.g. Captain"
-                  className="w-full bg-[#101C32] border-2 border-white/20 rounded-xl px-4 py-2.5 font-game font-bold text-white text-sm focus:border-[#B8F34A] outline-none"
-                />
-              </div>
-
-              <div className="bg-[#101C32] border border-white/15 rounded-xl px-4 py-2.5 flex items-center justify-between">
-                <div>
-                  <span className="text-[10px] font-game uppercase text-white/55 flex items-center gap-1">
-                    <Wallet className="w-3 h-3 text-[#B8F34A]" />
-                    STARTING PURSE (EVERY TEAM)
-                  </span>
-                  <span className="font-numbers font-black text-xl text-[#B8F34A]">
-                    {formatCrores(INITIAL_PURSE_CRORES)}
-                  </span>
-                </div>
-                <div className="text-right">
-                  <span className="text-[10px] font-game uppercase text-white/55 block">
-                    TOTAL TEAMS
-                  </span>
-                  <span className="font-numbers font-black text-base text-[#35C5E8]">
-                    {1 + aiOpponentCount} ({1} You + {aiOpponentCount} AI)
-                  </span>
-                </div>
-              </div>
+        <form onSubmit={handleStartAuction} className="space-y-4">
+          {/* 1. Select Franchise (Compact 2-column grid on mobile, 5-column on sm+) */}
+          <section className="rounded-2xl p-3.5 sm:p-5 border border-white/15 bg-[#071B35]/90 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-game text-xs font-black uppercase text-white/85 tracking-wider">
+                1. CHOOSE FRANCHISE
+              </span>
+              <span className="text-[11px] font-game text-[#B8F34A] font-bold flex items-center gap-1">
+                <Wallet className="w-3 h-3" />
+                {formatCrores(INITIAL_PURSE_CRORES)} Purse
+              </span>
             </div>
 
-            <div>
-              <div className="flex items-center justify-between mb-2">
-                <span className="font-game text-[11px] font-black uppercase text-white/80 tracking-wider">
-                  1. SELECT YOUR IPL FRANCHISE
-                </span>
-                {selectedFranchise && (
-                  <span
-                    className="font-game text-xs font-black px-2.5 py-0.5 rounded-lg"
-                    style={{
-                      backgroundColor: selectedFranchise.primaryColor,
-                      color: selectedFranchise.textColor,
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+              {FRANCHISE_CATALOG.map((f) => {
+                const isSelected = f.id === selectedFranchiseId;
+                return (
+                  <button
+                    key={f.id}
+                    type="button"
+                    data-testid={`sp-franchise-${f.id}`}
+                    onClick={() => {
+                      playSound('selection');
+                      setSelectedFranchiseId(f.id);
                     }}
+                    className={`relative p-2.5 sm:p-3 rounded-xl border-2 flex sm:flex-col items-center gap-2.5 sm:gap-1.5 text-left sm:text-center cursor-pointer transition-all min-h-[58px] sm:min-h-[92px] ${
+                      isSelected
+                        ? 'bg-white/10'
+                        : 'bg-[#101C32] border-white/12 hover:border-white/35'
+                    }`}
+                    style={
+                      isSelected
+                        ? {
+                            borderColor: f.primaryColor,
+                            boxShadow: `0 0 18px ${f.primaryColor}45`,
+                          }
+                        : undefined
+                    }
                   >
-                    {selectedFranchise.name} ({selectedFranchise.shortName})
-                  </span>
-                )}
-              </div>
-
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
-                {FRANCHISE_CATALOG.map((f) => {
-                  const isSelected = f.id === selectedFranchiseId;
-                  return (
-                    <button
-                      key={f.id}
-                      type="button"
-                      data-testid={`sp-franchise-${f.id}`}
-                      onClick={() => {
-                        playSound('selection');
-                        setSelectedFranchiseId(f.id);
-                      }}
-                      className={`relative p-3 rounded-2xl border-2 flex flex-col items-center text-center cursor-pointer transition-all ${
-                        isSelected
-                          ? 'bg-white/10 scale-[1.02]'
-                          : 'bg-[#101C32] border-white/15 hover:border-white/35'
-                      }`}
-                      style={
-                        isSelected
-                          ? {
-                              borderColor: f.primaryColor,
-                              boxShadow: `0 0 20px ${f.primaryColor}45`,
-                            }
-                          : undefined
-                      }
-                    >
-                      <FranchiseBadge
-                        shortName={f.shortName}
-                        primaryColor={f.primaryColor}
-                        secondaryColor={f.secondaryColor}
-                        textColor={f.textColor}
-                        size="sm"
-                        isActive={isSelected}
-                      />
-                      <span className="font-game font-black text-xs text-white mt-2">
+                    <FranchiseBadge
+                      shortName={f.shortName}
+                      primaryColor={f.primaryColor}
+                      secondaryColor={f.secondaryColor}
+                      textColor={f.textColor}
+                      size="sm"
+                      isActive={isSelected}
+                    />
+                    <div className="min-w-0 flex-1 sm:flex-none">
+                      <span className="font-game font-black text-xs text-white block leading-tight">
                         {f.shortName}
                       </span>
-                      <span className="text-[10px] text-white/65 truncate max-w-full">
-                        {f.name}
+                      <span className="text-[10px] text-white/65 truncate block max-w-[115px]">
+                        {f.city}
                       </span>
-                      <span className="font-numbers text-[10px] text-[#B8F34A] font-bold mt-0.5">
-                        {formatCrores(INITIAL_PURSE_CRORES)}
+                    </div>
+                    {isSelected && (
+                      <span className="w-5 h-5 sm:w-4 sm:h-4 rounded-full bg-[#B8F34A] text-[#071B35] flex items-center justify-center shrink-0 sm:absolute sm:top-1.5 sm:right-1.5">
+                        <Check className="w-3 h-3 stroke-[3]" />
                       </span>
-                      {isSelected && (
-                        <span className="absolute top-2 right-2 w-4 h-4 rounded-full bg-[#B8F34A] text-[#071B35] flex items-center justify-center">
-                          <Check className="w-2.5 h-2.5 stroke-[3]" />
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
+                    )}
+                  </button>
+                );
+              })}
             </div>
           </section>
 
-          {/* Step 2 & 3: AI Opponent Count & Difficulty */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-            <section className="game-card p-5 border border-white/15 bg-[#071B35]/90 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="font-game text-[11px] font-black uppercase text-white/80 tracking-wider">
-                  2. NUMBER OF AI OPPONENTS
+          {/* 2. Opponents, Difficulty & Manager Name */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {/* Computer Opponents */}
+            <section className="rounded-2xl p-3.5 sm:p-5 border border-white/15 bg-[#071B35]/90 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-game text-xs font-black uppercase text-white/85 tracking-wider">
+                  2. COMPUTER OPPONENTS
                 </span>
-                <span className="text-[11px] font-game text-[#35C5E8] font-bold">
-                  Unique Franchises Auto-Assigned
+                <span className="text-[11px] font-numbers font-bold text-[#35C5E8]">
+                  {1 + aiOpponentCount} Teams Total
                 </span>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+              <div className="grid grid-cols-4 gap-2">
                 {ALLOWED_AI_OPPONENT_COUNTS.map((count) => {
                   const active = aiOpponentCount === count;
                   return (
@@ -531,48 +528,43 @@ export default function SinglePlayerSetupPage() {
                         playSound('selection');
                         setAiOpponentCount(count);
                       }}
-                      className={`p-3 rounded-xl border-2 text-center cursor-pointer transition-all ${
+                      className={`py-2.5 px-2 rounded-xl border-2 text-center cursor-pointer transition-all min-h-[60px] flex flex-col items-center justify-center ${
                         active
-                          ? 'bg-[#35C5E8]/15 border-[#35C5E8] text-white'
+                          ? 'bg-[#35C5E8]/18 border-[#35C5E8] text-white shadow-[0_0_12px_rgba(53,197,232,0.25)]'
                           : 'bg-[#101C32] border-white/15 text-white/75 hover:border-white/35'
                       }`}
                     >
-                      <span className="font-numbers font-black text-2xl block leading-none text-[#35C5E8]">
+                      <span className="font-numbers font-black text-xl leading-none text-[#35C5E8]">
                         {count}
                       </span>
-                      <span className="font-game font-bold text-[11px] uppercase block mt-1">
-                        {count === 1 ? '1 AI Rival' : `${count} AI Rivals`}
-                      </span>
-                      <span className="text-[10px] text-white/55 block">
-                        {1 + count} Teams Total
+                      <span className="font-game font-bold text-[10px] uppercase mt-1">
+                        {count === 1 ? 'AI' : 'AIs'}
                       </span>
                     </button>
                   );
                 })}
               </div>
-
-              <p className="text-xs text-white/65">
-                Your selected franchise (
-                <strong className="text-white">
-                  {selectedFranchise?.shortName ?? selectedFranchiseId.toUpperCase()}
-                </strong>
-                ) is reserved exclusively for you. {aiOpponentCount} other
-                unique IPL franchises will be assigned to AI participants, each
-                initialized with ₹100 Cr.
-              </p>
             </section>
 
-            <section className="game-card p-5 border border-white/15 bg-[#071B35]/90 space-y-3">
-              <div className="flex items-center justify-between">
-                <span className="font-game text-[11px] font-black uppercase text-white/80 tracking-wider">
-                  3. AI DIFFICULTY SETTING
+            {/* Difficulty + Manager Name */}
+            <section className="rounded-2xl p-3.5 sm:p-5 border border-white/15 bg-[#071B35]/90 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-game text-xs font-black uppercase text-white/85 tracking-wider">
+                  3. AI DIFFICULTY
                 </span>
-                <span className="text-[11px] font-game text-[#FFC94A] font-bold">
-                  Persisted in Session
-                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    playSound('button-click');
+                    setShowPersonalitiesModal(true);
+                  }}
+                  className="text-[11px] font-game font-bold text-[#35C5E8] hover:underline cursor-pointer"
+                >
+                  AI Profiles →
+                </button>
               </div>
 
-              <div className="grid grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-3 gap-2">
                 {DIFFICULTY_OPTIONS.map((opt) => {
                   const active = difficulty === opt.id;
                   return (
@@ -584,7 +576,7 @@ export default function SinglePlayerSetupPage() {
                         playSound('selection');
                         setDifficulty(opt.id);
                       }}
-                      className={`p-3 rounded-xl border-2 text-left cursor-pointer transition-all ${
+                      className={`p-2.5 rounded-xl border-2 text-center cursor-pointer transition-all min-h-[58px] flex flex-col justify-center ${
                         active
                           ? 'bg-white/10 text-white'
                           : 'bg-[#101C32] border-white/15 text-white/75 hover:border-white/35'
@@ -597,7 +589,7 @@ export default function SinglePlayerSetupPage() {
                       >
                         {opt.label}
                       </span>
-                      <span className="text-[10px] text-white/65 leading-snug block mt-1">
+                      <span className="text-[10px] text-white/65 leading-tight block mt-0.5">
                         {opt.desc}
                       </span>
                     </button>
@@ -605,66 +597,32 @@ export default function SinglePlayerSetupPage() {
                 })}
               </div>
 
-              <div className="flex items-center justify-between gap-2 pt-1">
-                <p className="text-[11px] text-white/55">
-                  Difficulty governs AI evaluation precision, planning horizon, scarcity tracking, and reserve accuracy under identical rules.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => {
-                    playSound('button-click');
-                    setShowPersonalitiesModal(true);
-                  }}
-                  className="shrink-0 px-2.5 py-1.5 rounded-lg bg-[#35C5E8]/15 border border-[#35C5E8]/40 text-[10px] font-game font-black uppercase text-[#35C5E8] hover:bg-[#35C5E8]/25 cursor-pointer"
+              <div>
+                <label
+                  htmlFor="sp-player-name"
+                  className="block font-game text-[10px] font-black uppercase text-white/70 mb-1 tracking-wider"
                 >
-                  Inspect AI Personalities
-                </button>
+                  MANAGER NAME
+                </label>
+                <input
+                  id="sp-player-name"
+                  type="text"
+                  required
+                  minLength={2}
+                  maxLength={30}
+                  value={playerName}
+                  onChange={(e) => setPlayerName(e.target.value)}
+                  placeholder="e.g. Captain"
+                  className="w-full bg-[#101C32] border-2 border-white/15 rounded-xl px-3.5 py-2 font-game font-bold text-white text-sm focus:border-[#B8F34A] outline-none"
+                />
               </div>
             </section>
           </div>
 
-          {/* Step 4: Review Official Auction Rules */}
-          <section className="game-card p-5 border border-white/15 bg-[#071B35]/90 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <BookOpen className="w-4 h-4 text-[#FFC94A]" />
-                <h2 className="font-game font-black text-xs sm:text-sm uppercase tracking-wider text-[#FFC94A]">
-                  4. REVIEW AUCTION RULES
-                </h2>
-              </div>
-              <span className="text-[11px] font-game text-white/60">
-                Same authoritative rules as multiplayer (Sets A–P, Set O, +₹10 L / +₹25 L increments)
-              </span>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {PRE_AUCTION_RULES.map((rule) => (
-                <div
-                  key={rule.number}
-                  className="bg-[#101C32]/90 border border-white/12 rounded-xl p-3.5"
-                >
-                  <div className="flex items-center gap-2 mb-1">
-                    <span className="px-2 py-0.5 rounded bg-[#FFC94A]/15 border border-[#FFC94A]/40 font-game font-black text-[10px] text-[#FFC94A]">
-                      RULE {rule.number}
-                    </span>
-                    <h3 className="font-game font-black text-xs text-white uppercase">
-                      {rule.title}
-                    </h3>
-                  </div>
-                  <p className="text-xs font-game font-bold text-[#35C5E8] mb-1">
-                    {rule.summary}
-                  </p>
-                  <ul className="space-y-0.5 text-[11px] text-white/70">
-                    {rule.details.map((d, i) => (
-                      <li key={i}>• {d}</li>
-                    ))}
-                  </ul>
-                </div>
-              ))}
-            </div>
-
-            <div className="pt-3 border-t border-white/10 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-              <label className="flex items-center gap-3 cursor-pointer select-none p-3 rounded-xl bg-[#101C32] border border-white/15 flex-1">
+          {/* Sticky Bottom Action Bar (Accessible on Mobile Portrait & Desktop) */}
+          <section className="sticky bottom-0 z-30 -mx-3.5 sm:mx-0 px-3.5 sm:px-5 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] bg-[#061428]/95 backdrop-blur-md border-t-2 sm:border-2 sm:rounded-2xl border-[#B8F34A]/40 shadow-[0_-10px_30px_rgba(0,0,0,0.75)] space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <label className="flex items-center gap-2.5 cursor-pointer select-none flex-1 min-w-0">
                 <input
                   type="checkbox"
                   checked={rulesAcknowledged}
@@ -673,170 +631,174 @@ export default function SinglePlayerSetupPage() {
                     setRulesAcknowledged(e.target.checked);
                   }}
                   data-testid="sp-rules-checkbox"
-                  className="w-5 h-5 accent-[#B8F34A] rounded cursor-pointer"
+                  className="w-5 h-5 accent-[#B8F34A] rounded cursor-pointer shrink-0"
                 />
-                <span className="font-game font-bold text-xs sm:text-sm text-white">
-                  I have reviewed and understood the official IPL Bid Wars
-                  auction rules.
+                <span className="font-game font-bold text-xs text-white/90 leading-snug">
+                  I accept the auction rules (₹100 Cr, +₹10L / +₹25L)
                 </span>
               </label>
 
               <button
-                type="submit"
-                disabled={!canStart}
-                data-testid="sp-start-auction-btn"
-                className={`arcade-btn py-3.5 px-7 text-sm sm:text-base font-black uppercase tracking-wider flex items-center justify-center gap-2.5 ${
-                  canStart
-                    ? 'arcade-btn-green cursor-pointer shadow-[0_6px_0_#5E9911,0_12px_28px_rgba(184,243,74,0.4)]'
-                    : 'bg-white/10 text-white/40 border-white/10 cursor-not-allowed shadow-none'
-                }`}
+                type="button"
+                onClick={() => {
+                  playSound('modal-open');
+                  setShowRulesSheet(true);
+                }}
+                className="shrink-0 px-2.5 py-1.5 rounded-lg bg-[#101C32] border border-[#FFC94A]/40 text-[11px] font-game font-bold text-[#FFC94A] flex items-center gap-1 cursor-pointer"
               >
-                {isSubmitting ? (
-                  <>
-                    <Loader2 className="w-5 h-5 animate-spin text-[#071B35]" />
-                    <span>INITIALIZING SESSION...</span>
-                  </>
-                ) : (
-                  <>
-                    <Gavel className="w-5 h-5 text-[#071B35]" />
-                    <span>START NEW AUCTION</span>
-                    <ArrowRight className="w-5 h-5 text-[#071B35]" />
-                  </>
-                )}
+                <BookOpen className="w-3.5 h-3.5" />
+                <span>Rules</span>
               </button>
             </div>
-
-            {!rulesAcknowledged && !errorMessage && (
-              <p className="text-[11px] font-game text-[#FFC94A]/90">
-                Tick the rules acknowledgement checkbox above to enable Start New Auction.
-              </p>
-            )}
 
             {errorMessage && (
               <div
                 role="alert"
                 data-testid="sp-bottom-error"
-                className="p-3.5 rounded-xl bg-[#FF5D68]/20 border border-[#FF5D68]/60 text-[#FF9CA3] text-xs font-game font-bold flex flex-wrap items-center justify-between gap-3"
+                className="p-2.5 rounded-xl bg-[#FF5D68]/20 border border-[#FF5D68]/60 text-[#FF9CA3] text-xs font-game font-bold flex items-center justify-between gap-2"
               >
-                <div className="flex items-center gap-2 min-w-0">
-                  <AlertCircle className="w-4 h-4 shrink-0" />
-                  <span>{errorMessage}</span>
-                </div>
+                <span className="truncate">{errorMessage}</span>
                 <button
                   type="button"
                   disabled={isSubmitting || !rulesAcknowledged}
                   onClick={() => void startSinglePlayerSession()}
                   data-testid="sp-retry-btn"
-                  className="px-3.5 py-1.5 rounded-lg bg-[#FF5D68]/30 hover:bg-[#FF5D68]/45 border border-[#FF5D68]/60 text-white text-[11px] uppercase shrink-0 cursor-pointer disabled:opacity-50"
+                  className="px-2.5 py-1 rounded-lg bg-[#FF5D68]/30 text-white text-[11px] uppercase shrink-0 cursor-pointer"
                 >
-                  Retry Start
+                  Retry
                 </button>
               </div>
             )}
+
+            <button
+              type="submit"
+              disabled={!canStart}
+              data-testid="sp-start-auction-btn"
+              className={`arcade-btn w-full min-h-[52px] py-3.5 px-6 text-base font-black uppercase tracking-wider flex items-center justify-center gap-2.5 ${
+                canStart
+                  ? 'arcade-btn-green cursor-pointer shadow-[0_6px_0_#5E9911,0_12px_28px_rgba(184,243,74,0.35)]'
+                  : 'bg-white/10 text-white/40 border-white/10 cursor-not-allowed shadow-none'
+              }`}
+            >
+              {isSubmitting ? (
+                <>
+                  <Loader2 className="w-5 h-5 animate-spin text-[#071B35]" />
+                  <span>STARTING AUCTION...</span>
+                </>
+              ) : (
+                <>
+                  <Gavel className="w-5 h-5 text-[#071B35]" />
+                  <span>
+                    START AUCTION ({selectedFranchise?.shortName ?? 'TEAM'} vs{' '}
+                    {aiOpponentCount} AI)
+                  </span>
+                  <ArrowRight className="w-5 h-5 text-[#071B35]" />
+                </>
+              )}
+            </button>
           </section>
         </form>
       </main>
 
-      {/* Optional AI Franchise Personalities Preview Modal */}
-      {showPersonalitiesModal && (
-        <div
-          className="fixed inset-0 z-[56] flex items-center justify-center p-2 sm:p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-label="Fictional AI Franchise Personalities"
-        >
-          <div
-            className="fixed inset-0 bg-[#050E1D]/85 backdrop-blur-md"
-            onClick={() => setShowPersonalitiesModal(false)}
-          />
-          <div className="relative z-10 w-full max-w-4xl game-card-elevated border-2 border-[#35C5E8]/55 overflow-hidden max-h-[88vh] flex flex-col">
-            <div className="flex items-center justify-between px-4 py-3 bg-[#071B35] border-b border-white/15">
-              <div className="flex items-center gap-2">
-                <Bot className="w-4 h-4 text-[#35C5E8]" />
-                <div>
-                  <span className="font-game font-black text-xs uppercase text-white block">
-                    AI FRANCHISE STRATEGY PROFILES
-                  </span>
-                  <span className="text-[10px] font-game text-white/55">
-                    Fictional game-strategy tendencies • Equal rules &amp; ₹100 Cr starting purse
-                  </span>
-                </div>
+      {/* Official Rules Bottom Sheet */}
+      <BottomSheet
+        isOpen={showRulesSheet}
+        onClose={() => setShowRulesSheet(false)}
+        title="OFFICIAL AUCTION RULES"
+        subtitle="Sets A–P & Set O • +₹10L / +₹25L Increments"
+        accentColor="#FFC94A"
+        maxWidthClass="sm:max-w-2xl"
+      >
+        <div className="space-y-3">
+          {PRE_AUCTION_RULES.map((rule) => (
+            <div
+              key={rule.number}
+              className="bg-[#0B1E38] border border-white/12 rounded-xl p-3.5"
+            >
+              <div className="flex items-center gap-2 mb-1">
+                <span className="px-2 py-0.5 rounded bg-[#FFC94A]/15 border border-[#FFC94A]/40 font-game font-black text-[10px] text-[#FFC94A]">
+                  RULE {rule.number}
+                </span>
+                <h3 className="font-game font-black text-xs text-white uppercase">
+                  {rule.title}
+                </h3>
               </div>
-              <button
-                type="button"
-                onClick={() => setShowPersonalitiesModal(false)}
-                className="w-8 h-8 rounded-xl bg-[#101C32] border border-white/20 text-white/75 hover:text-white flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <p className="text-xs font-game font-bold text-[#35C5E8] mb-1">
+                {rule.summary}
+              </p>
+              <ul className="space-y-0.5 text-[11px] text-white/75">
+                {rule.details.map((d, i) => (
+                  <li key={i}>• {d}</li>
+                ))}
+              </ul>
             </div>
-            <div className="p-4 overflow-y-auto grid grid-cols-1 md:grid-cols-2 gap-3">
-              {FRANCHISE_CATALOG.map((f) => {
-                const profile = getPublicFranchisePersonality(f.id);
-                const isUserTeam = f.id === selectedFranchiseId;
-                return (
-                  <div
-                    key={f.id}
-                    className="rounded-2xl p-3.5 bg-[#101C32]/90 border-2 space-y-2"
-                    style={{ borderColor: `${f.primaryColor}70` }}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <FranchiseBadge
-                          shortName={f.shortName}
-                          primaryColor={f.primaryColor}
-                          secondaryColor={f.secondaryColor}
-                          textColor={f.textColor}
-                          size="sm"
-                        />
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span className="font-game font-black text-xs text-white truncate">
-                              {f.name}
-                            </span>
-                            {isUserTeam && (
-                              <span className="text-[8px] font-game font-black uppercase px-1.5 py-0.2 rounded bg-[#B8F34A] text-[#071B35]">
-                                YOUR TEAM
-                              </span>
-                            )}
-                          </div>
-                          <span className="text-[10px] font-game font-bold text-[#FFC94A] block">
-                            {profile.personalityName}
+          ))}
+        </div>
+      </BottomSheet>
+
+      {/* AI Franchise Personalities Preview Sheet */}
+      <BottomSheet
+        isOpen={showPersonalitiesModal}
+        onClose={() => setShowPersonalitiesModal(false)}
+        title="AI STRATEGY PROFILES"
+        subtitle="Fictional AI tendencies • Equal ₹100 Cr starting purse"
+        accentColor="#35C5E8"
+        maxWidthClass="sm:max-w-3xl"
+      >
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          {FRANCHISE_CATALOG.map((f) => {
+            const profile = getPublicFranchisePersonality(f.id);
+            const isUserTeam = f.id === selectedFranchiseId;
+            return (
+              <div
+                key={f.id}
+                className="rounded-2xl p-3.5 bg-[#0B1E38] border-2 space-y-2"
+                style={{ borderColor: `${f.primaryColor}70` }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <FranchiseBadge
+                      shortName={f.shortName}
+                      primaryColor={f.primaryColor}
+                      secondaryColor={f.secondaryColor}
+                      textColor={f.textColor}
+                      size="sm"
+                    />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="font-game font-black text-xs text-white truncate">
+                          {f.name}
+                        </span>
+                        {isUserTeam && (
+                          <span className="text-[8px] font-game font-black uppercase px-1.5 py-0.2 rounded bg-[#B8F34A] text-[#071B35]">
+                            YOU
                           </span>
-                        </div>
+                        )}
                       </div>
-                      <span className="text-[9px] font-game uppercase px-1.5 py-0.5 rounded bg-white/10 text-white/70 shrink-0">
-                        {profile.responseStyle} tempo
+                      <span className="text-[10px] font-game font-bold text-[#FFC94A] block">
+                        {profile.personalityName}
                       </span>
                     </div>
-                    <p className="text-[11px] text-white/70 leading-snug">
-                      {profile.shortDescription}
-                    </p>
-                    <div className="flex flex-wrap gap-1">
-                      {profile.strategicTendencies.map((t) => (
-                        <span
-                          key={t}
-                          className="text-[9px] font-game font-bold px-1.5 py-0.5 rounded bg-[#071B35] border border-white/15 text-[#35C5E8]"
-                        >
-                          {t}
-                        </span>
-                      ))}
-                      {profile.typicalPriorities.map((p) => (
-                        <span
-                          key={p}
-                          className="text-[9px] font-game px-1.5 py-0.5 rounded bg-[#071B35] border border-white/10 text-white/65"
-                        >
-                          {p}
-                        </span>
-                      ))}
-                    </div>
                   </div>
-                );
-              })}
-            </div>
-          </div>
+                </div>
+                <p className="text-[11px] text-white/70 leading-snug">
+                  {profile.shortDescription}
+                </p>
+                <div className="flex flex-wrap gap-1">
+                  {profile.strategicTendencies.map((t) => (
+                    <span
+                      key={t}
+                      className="text-[9px] font-game font-bold px-1.5 py-0.5 rounded bg-[#071B35] border border-white/15 text-[#35C5E8]"
+                    >
+                      {t}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
         </div>
-      )}
+      </BottomSheet>
 
       {/* Optional Set Overview Preview Modal */}
       {showSetsModal && (
@@ -850,12 +812,12 @@ export default function SinglePlayerSetupPage() {
             className="fixed inset-0 bg-[#050E1D]/85 backdrop-blur-md"
             onClick={() => setShowSetsModal(false)}
           />
-          <div className="relative z-10 w-full max-w-6xl game-card-elevated border-2 border-[#35C5E8]/55 overflow-hidden max-h-[92vh] flex flex-col">
+          <div className="relative z-10 w-full max-w-6xl game-card-elevated border-2 border-[#35C5E8]/55 overflow-hidden max-h-[92dvh] flex flex-col">
             <div className="flex items-center justify-between px-4 py-3 bg-[#071B35] border-b border-white/15">
               <div className="flex items-center gap-2">
                 <Shield className="w-4 h-4 text-[#35C5E8]" />
                 <span className="font-game font-black text-xs uppercase text-white">
-                  MASTER PLAYER CATALOG &amp; SETS PREVIEW (A → P &amp; SET O)
+                  PLAYER SETS PREVIEW (A → P &amp; SET O)
                 </span>
               </div>
               <button
@@ -866,7 +828,7 @@ export default function SinglePlayerSetupPage() {
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <div className="p-4 overflow-y-auto">
+            <div className="p-3 sm:p-4 overflow-y-auto">
               {isLoadingSets ? (
                 <div className="py-12 flex items-center justify-center gap-2 text-sm font-game text-white/70">
                   <Loader2 className="w-5 h-5 animate-spin text-[#35C5E8]" />

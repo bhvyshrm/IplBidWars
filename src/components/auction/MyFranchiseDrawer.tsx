@@ -100,9 +100,9 @@ export function MyFranchiseDrawer({
     });
 
   return (
-    <div className="fixed inset-0 z-[60] pointer-events-none flex justify-start">
+    <div className="fixed inset-0 z-[70] pointer-events-none flex items-end lg:items-stretch justify-center lg:justify-start">
       <div
-        className="fixed inset-0 bg-black/50 lg:bg-transparent pointer-events-auto lg:pointer-events-none"
+        className="fixed inset-0 bg-[#040D1B]/75 lg:bg-black/50 backdrop-blur-sm lg:backdrop-blur-none pointer-events-auto"
         onClick={() => {
           playSound('button-click');
           onClose();
@@ -111,9 +111,13 @@ export function MyFranchiseDrawer({
 
       <aside
         aria-label={isOwnFranchise ? 'My Franchise' : `${franchise.name} Squad`}
-        className="relative z-50 pointer-events-auto w-full max-w-sm h-full bg-[#071B35]/95 backdrop-blur-xl border-r-4 shadow-[20px_0_60px_rgba(0,0,0,0.85)] flex flex-col animate-in slide-in-from-left duration-200"
+        className="relative z-50 pointer-events-auto w-full lg:max-w-sm max-h-[86dvh] lg:max-h-full lg:h-full bg-[#071B35]/98 backdrop-blur-xl rounded-t-3xl lg:rounded-none border-t-4 lg:border-t-0 lg:border-r-4 shadow-[0_-20px_60px_rgba(0,0,0,0.85)] lg:shadow-[20px_0_60px_rgba(0,0,0,0.85)] flex flex-col animate-sheet-up lg:animate-in lg:slide-in-from-left duration-200 pb-[env(safe-area-inset-bottom)] lg:pb-0"
         style={{ borderColor: franchise.primaryColor }}
       >
+        {/* Mobile Drag Handle */}
+        <div className="lg:hidden pt-2.5 pb-1 flex justify-center shrink-0 bg-[#051225] rounded-t-3xl">
+          <span className="w-10 h-1 rounded-full bg-white/25" />
+        </div>
         {/* Header */}
         <div
           className="p-4 border-b border-white/15 flex items-center justify-between gap-2 bg-[#051225] relative overflow-hidden"

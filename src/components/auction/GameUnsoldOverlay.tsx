@@ -26,7 +26,7 @@ export function GameUnsoldOverlay({
   const isUncapped = player.cappedStatus === 'Uncapped';
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-[#071B35]/85 backdrop-blur-md animate-in fade-in duration-200 select-none">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 pt-12 overflow-y-auto bg-[#071B35]/85 backdrop-blur-md animate-in fade-in duration-200 select-none">
       <div className="relative w-full max-w-md game-card p-6 sm:p-8 text-center border-4 border-[#FF5D68] shadow-[0_20px_80px_rgba(255,93,104,0.4)] z-10 flex flex-col items-center">
         <div className="absolute -top-7 sm:-top-8 z-30 animate-unsold-slam pointer-events-none">
           <div className="px-6 py-2 rounded-2xl bg-[#FF5D68] border-4 border-white shadow-[0_8px_25px_rgba(0,0,0,0.8)] transform rotate-12">

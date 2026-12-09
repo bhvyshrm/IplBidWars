@@ -84,10 +84,10 @@ export function HowToPlayModal({ isOpen, onClose, onOpenPlayNow }: HowToPlayModa
   ];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
-      <div className="fixed inset-0 bg-[#071B35]/85 backdrop-blur-md" onClick={onClose} />
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 animate-in fade-in duration-200">
+      <div className="fixed inset-0 bg-[#071B35]/85 backdrop-blur-md" onClick={handleClose} />
 
-      <div className="relative w-full max-w-xl game-card-elevated p-6 sm:p-8 z-10 text-left border-2 border-[#35C5E8]/60 shadow-[0_20px_60px_rgba(0,0,0,0.85)]">
+      <div className="relative w-full sm:max-w-xl game-card-elevated rounded-t-3xl sm:rounded-3xl p-5 sm:p-8 z-10 text-left border-t-2 sm:border-2 border-[#35C5E8]/60 shadow-[0_20px_60px_rgba(0,0,0,0.85)] max-h-[90dvh] overflow-y-auto pb-[max(1.25rem,env(safe-area-inset-bottom))]">
         {/* Close Button */}
         <button
           onClick={handleClose}
@@ -215,10 +215,10 @@ export function GameRulesModal({ isOpen, onClose }: GameRulesModalProps) {
   ];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 animate-in fade-in duration-200">
       <div className="fixed inset-0 bg-[#071B35]/85 backdrop-blur-md" onClick={handleClose} />
 
-      <div className="relative w-full max-w-2xl game-card-elevated p-6 sm:p-8 z-10 text-left border-2 border-[#FFC94A]/60 shadow-[0_20px_60px_rgba(0,0,0,0.85)] max-h-[90vh] overflow-y-auto">
+      <div className="relative w-full sm:max-w-2xl game-card-elevated rounded-t-3xl sm:rounded-3xl p-5 sm:p-8 z-10 text-left border-t-2 sm:border-2 border-[#FFC94A]/60 shadow-[0_20px_60px_rgba(0,0,0,0.85)] max-h-[90dvh] overflow-y-auto pb-[max(1.25rem,env(safe-area-inset-bottom))]">
         {/* Close Button */}
         <button
           onClick={handleClose}
@@ -390,10 +390,10 @@ export function SetupRoomModal({ isOpen, onClose }: SetupRoomModalProps) {
   const selectedFranchise = getFranchiseById(selectedFranchiseId);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 animate-in fade-in duration-200">
       <div className="fixed inset-0 bg-[#071B35]/90 backdrop-blur-md" onClick={handleClose} />
 
-      <div className="relative w-full max-w-2xl game-card-elevated p-5 sm:p-7 z-10 text-left border-2 border-[#B8F34A]/60 shadow-[0_20px_70px_rgba(0,0,0,0.9)] max-h-[92vh] overflow-y-auto">
+      <div className="relative w-full sm:max-w-2xl game-card-elevated rounded-t-3xl sm:rounded-3xl p-5 sm:p-7 z-10 text-left border-t-2 sm:border-2 border-[#B8F34A]/60 shadow-[0_20px_70px_rgba(0,0,0,0.9)] max-h-[92dvh] overflow-y-auto pb-[max(1.25rem,env(safe-area-inset-bottom))]">
         {/* Close Button */}
         <button
           type="button"

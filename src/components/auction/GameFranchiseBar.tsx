@@ -47,7 +47,7 @@ export function GameFranchiseBar({
               type="button"
               onClick={() => onInspectFranchise?.(f.id)}
               title={`${f.name} (${f.shortName})${f.managerName ? ` • ${f.managerName}` : ''} — Start: ${formatCrores(originalPurse)} | Spent: ${formatCrores(f.spent)} | Remaining: ${formatCrores(f.purse)} | Bought: ${f.slotsFilled} (${remainingSlots} left)`}
-              className={`relative overflow-hidden flex items-center gap-2.5 px-3 py-1.5 rounded-xl transition-all select-none border-2 text-left cursor-pointer ${
+              className={`relative overflow-hidden flex items-center gap-2 px-2.5 py-1.5 rounded-xl transition-all select-none border-2 text-left cursor-pointer shrink-0 ${
                 isLeading
                   ? 'bg-[#102542]'
                   : isUser
@@ -145,14 +145,14 @@ export function GameFranchiseBar({
                   <span className="font-black text-[#B8F34A]">
                     {formatCrores(f.purse)}
                   </span>
-                  <span className="text-white/45 text-[9px]">
+                  <span className="hidden sm:inline text-white/45 text-[9px]">
                     /{formatCrores(originalPurse)}
                   </span>
-                  <span className="text-white/55 text-[9px]">
+                  <span className="hidden sm:inline text-white/55 text-[9px]">
                     • Spent {formatCrores(f.spent)}
                   </span>
-                  <span className="text-white/65 text-[9px]">
-                    • {f.slotsFilled}/{f.totalSlots}P
+                  <span className="text-white/75 text-[9px] font-bold">
+                    • {f.slotsFilled}/{f.totalSlots}
                   </span>
                 </div>
               </div>

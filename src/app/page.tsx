@@ -3,32 +3,62 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import {
+  ArrowRight,
+  BookOpen,
+  Bot,
+  ChevronRight,
   Gavel,
   HelpCircle,
-  BookOpen,
-  Users,
-  Bot,
-  ArrowRight,
+  Layers,
   MessageSquarePlus,
+  Play,
+  Settings,
+  Shield,
+  Sliders,
+  User,
+  Users,
 } from 'lucide-react';
 import { StadiumIllustration } from '@/components/game/StadiumIllustration';
+import { HeroAuctionIllustration } from '@/components/game/HeroAuctionIllustration';
 import { GameLogo } from '@/components/game/GameLogo';
 import {
-  HowToPlayModal,
   GameRulesModal,
+  HowToPlayModal,
   SetupRoomModal,
 } from '@/components/game/GameModals';
-import { FranchiseBadge } from '@/components/game/FranchiseBadge';
+import { FranchiseGuideModal } from '@/components/game/FranchiseGuideModal';
+import { ProfileSettingsModal } from '@/components/game/ProfileSettingsModal';
 import { FeedbackModal } from '@/components/common/FeedbackModal';
-import { useAudio } from '@/context/AudioContext';
 import { AudioControlPill } from '@/components/audio/AudioControlPill';
+import { BottomSheet } from '@/components/ui/BottomSheet';
+import { useAudio } from '@/context/AudioContext';
 
 export default function HomePage() {
   const [showHowToPlay, setShowHowToPlay] = useState(false);
   const [showRules, setShowRules] = useState(false);
   const [showSetup, setShowSetup] = useState(false);
+  const [showPlayChooser, setShowPlayChooser] = useState(false);
+  const [showFranchiseGuide, setShowFranchiseGuide] = useState(false);
+  const [showProfileSettings, setShowProfileSettings] = useState(false);
   const [showFeedback, setShowFeedback] = useState(false);
-  const { playSound, playMusic, unlockAudio } = useAudio();
+  const { playSound, playMusic, unlockAudio, setIsSettingsOpen } = useAudio();
+
+  const handlePlayNow = () => {
+    unlockAudio();
+    playSound('button-click');
+    playSound('modal-open');
+    playMusic('main-menu');
+    setShowPlayChooser(true);
+  };
+
+  const handleOpenFriendsSetup = () => {
+    unlockAudio();
+    playSound('button-click');
+    playSound('modal-open');
+    playMusic('main-menu');
+    setShowPlayChooser(false);
+    setShowSetup(true);
+  };
 
   const handleOpenHowToPlay = () => {
     playSound('button-click');
@@ -42,144 +72,140 @@ export default function HomePage() {
     setShowRules(true);
   };
 
-  const handlePlayNow = () => {
-    unlockAudio();
+  const handleOpenFranchiseGuide = () => {
     playSound('button-click');
     playSound('modal-open');
-    playMusic('main-menu');
-    setShowSetup(true);
+    setShowFranchiseGuide(true);
   };
 
-  const handleHover = () => {
-    playSound('button-hover');
+  const handleOpenProfile = () => {
+    playSound('button-click');
+    playSound('modal-open');
+    setShowProfileSettings(true);
   };
 
   return (
-    <div className="relative min-h-screen h-screen max-h-screen overflow-hidden flex flex-col justify-between bg-[#101C32] text-white select-none">
-      {/* Stadium Environment Background */}
+    <div className="relative min-h-[100dvh] flex flex-col justify-between bg-[#0B172B] text-white select-none overflow-x-hidden">
+      {/* Stadium Background */}
       <StadiumIllustration showCrowd={true} showPitch={true} />
 
-      {/* Top Arcade Bar */}
-      <header className="relative z-20 px-4 sm:px-8 py-3 sm:py-4 flex items-center justify-between border-b border-white/10 bg-[#071B35]/70 backdrop-blur-md">
-        <div className="flex items-center gap-3">
-          <GameLogo size="sm" showTagline={false} />
-          <span className="hidden sm:inline-block px-2.5 py-0.5 rounded-full bg-[#B8F34A]/20 border border-[#B8F34A]/40 text-[#B8F34A] text-[10px] font-game font-bold tracking-wider uppercase">
-            ARCADE EDITION 2026
-          </span>
-        </div>
-
-        {/* Quick Top Controls */}
-        <div className="flex items-center gap-2 sm:gap-3">
-          {/* Audio Speaker & Settings Pill */}
-          <AudioControlPill compact />
-
-          <button
-            onClick={handleOpenHowToPlay}
-            onMouseEnter={handleHover}
-            className="arcade-btn arcade-btn-dark px-3 py-1.5 text-xs flex items-center gap-1.5"
-            title="How to Play"
-          >
-            <HelpCircle className="w-3.5 h-3.5 text-[#35C5E8]" />
-            <span className="hidden xs:inline">HOW TO PLAY</span>
-          </button>
-
-          <button
-            onClick={handleOpenRules}
-            onMouseEnter={handleHover}
-            className="arcade-btn arcade-btn-dark px-3 py-1.5 text-xs flex items-center gap-1.5"
-            title="Game Rules"
-          >
-            <BookOpen className="w-3.5 h-3.5 text-[#FFC94A]" />
-            <span className="hidden xs:inline">GAME RULES</span>
-          </button>
-
+      {/* ===================================================== */}
+      {/* TOP NAVIGATION (Adaptive Mobile Portrait & Desktop)   */}
+      {/* ===================================================== */}
+      <header className="relative z-20 pt-[max(0.5rem,env(safe-area-inset-top))] px-3.5 sm:px-6 lg:px-8 pb-2.5 border-b border-white/10 bg-[#071B35]/85 backdrop-blur-md">
+        <div className="max-w-7xl mx-auto flex items-center justify-between gap-2">
+          {/* Left: Compact Logo */}
           <Link
-            href="/sets"
-            onClick={() => {
-              playSound('button-click');
-            }}
-            onMouseEnter={handleHover}
-            className="arcade-btn arcade-btn-dark px-3 py-1.5 text-xs hidden sm:flex items-center gap-1.5"
+            href="/"
+            onClick={() => playSound('button-click')}
+            className="flex items-center gap-2 min-w-0"
           >
-            <span>PLAYER SETS</span>
+            <GameLogo size="sm" showTagline={false} />
           </Link>
 
-          <Link
-            href="/rooms"
-            onClick={() => {
-              unlockAudio();
-              playSound('button-click');
-            }}
-            onMouseEnter={handleHover}
-            className="arcade-btn arcade-btn-orange px-3.5 py-1.5 text-xs flex items-center gap-1.5 font-black shadow-none"
+          {/* Desktop Center/Right Nav Links */}
+          <nav
+            aria-label="Primary Navigation"
+            className="hidden lg:flex items-center gap-2"
           >
-            <Gavel className="w-3.5 h-3.5" />
-            <span>ROOMS &amp; LOBBY</span>
-          </Link>
+            <button
+              type="button"
+              onClick={handleOpenHowToPlay}
+              className="arcade-btn arcade-btn-dark px-3.5 py-2 text-xs flex items-center gap-1.5"
+            >
+              <HelpCircle className="w-3.5 h-3.5 text-[#35C5E8]" />
+              <span>How to Play</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleOpenRules}
+              className="arcade-btn arcade-btn-dark px-3.5 py-2 text-xs flex items-center gap-1.5"
+            >
+              <BookOpen className="w-3.5 h-3.5 text-[#FFC94A]" />
+              <span>Rules</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleOpenFranchiseGuide}
+              className="arcade-btn arcade-btn-dark px-3.5 py-2 text-xs flex items-center gap-1.5"
+            >
+              <Shield className="w-3.5 h-3.5 text-[#B8F34A]" />
+              <span>Franchises</span>
+            </button>
+
+            <Link
+              href="/sets"
+              onClick={() => playSound('button-click')}
+              className="arcade-btn arcade-btn-dark px-3.5 py-2 text-xs flex items-center gap-1.5"
+            >
+              <Layers className="w-3.5 h-3.5 text-[#35C5E8]" />
+              <span>Player Sets</span>
+            </Link>
+          </nav>
+
+          {/* Right Controls: Sound Toggle + Profile/Settings */}
+          <div className="flex items-center gap-2 shrink-0">
+            <AudioControlPill compact />
+            <button
+              type="button"
+              onClick={handleOpenProfile}
+              className="w-9 h-9 lg:w-auto lg:px-3.5 rounded-xl bg-[#10223E] border border-white/20 hover:border-[#35C5E8] flex items-center justify-center gap-1.5 text-white/85 hover:text-white transition-colors cursor-pointer"
+              aria-label="Profile and Settings"
+              title="Profile & Settings"
+            >
+              <User className="w-4 h-4 text-[#FFC94A]" />
+              <span className="hidden lg:inline font-game font-bold text-xs uppercase tracking-wider">
+                Profile
+              </span>
+            </button>
+          </div>
         </div>
       </header>
 
-      {/* Main Game Menu Center Stage (Fitted for single screen without scrolling) */}
-      <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-4 sm:px-6 text-center max-w-5xl mx-auto w-full my-auto">
-        {/* Floating Cartoon Franchise Shields on Left & Right for Depth */}
-        <div className="hidden lg:flex flex-col gap-3 absolute left-0 top-1/2 -translate-y-1/2 opacity-75 animate-float-bob">
-          <div className="game-card p-2 border-white/20 shadow-lg">
-            <FranchiseBadge shortName="RCB" primaryColor="#EC2028" secondaryColor="#2B2A29" size="md" />
+      {/* ===================================================== */}
+      {/* MOBILE PORTRAIT & LANDSCAPE HOME (< lg)               */}
+      {/* ===================================================== */}
+      <main className="lg:hidden relative z-10 flex-1 w-full max-w-xl mx-auto px-4 py-4 flex flex-col justify-between gap-4">
+        {/* Hero Block */}
+        <section
+          aria-label="Game Hero"
+          className="text-center flex flex-col items-center pt-1"
+        >
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#071B35]/90 border border-[#B8F34A]/50 mb-2">
+            <span className="w-2 h-2 rounded-full bg-[#B8F34A] animate-pulse" />
+            <span className="font-game font-black text-[11px] tracking-[0.18em] text-[#B8F34A] uppercase">
+              BUILD. BID. DOMINATE.
+            </span>
           </div>
-          <div className="game-card p-2 border-white/20 shadow-lg translate-x-4">
-            <FranchiseBadge shortName="MI" primaryColor="#004B8D" secondaryColor="#FFD141" size="md" />
+
+          <h1 className="font-display text-5xl xs:text-6xl text-white uppercase tracking-tight leading-[0.92] drop-shadow-[0_4px_12px_rgba(0,0,0,0.85)]">
+            IPL BID WARS
+          </h1>
+
+          <p className="text-xs sm:text-sm text-white/80 font-medium mt-1.5 max-w-xs">
+            Build your dream squad through strategic bidding.
+          </p>
+
+          <div className="my-2 w-full">
+            <HeroAuctionIllustration compact />
           </div>
-          <div className="game-card p-2 border-white/20 shadow-lg">
-            <FranchiseBadge shortName="CSK" primaryColor="#F9CD05" secondaryColor="#1D418C" textColor="#0F172A" size="md" />
-          </div>
-        </div>
 
-        <div className="hidden lg:flex flex-col gap-3 absolute right-0 top-1/2 -translate-y-1/2 opacity-75 animate-float-bob" style={{ animationDelay: '1.2s' }}>
-          <div className="game-card p-2 border-white/20 shadow-lg">
-            <FranchiseBadge shortName="KKR" primaryColor="#3A225D" secondaryColor="#F7D54E" size="md" />
-          </div>
-          <div className="game-card p-2 border-white/20 shadow-lg -translate-x-4">
-            <FranchiseBadge shortName="DC" primaryColor="#2561AE" secondaryColor="#D71921" size="md" />
-          </div>
-          <div className="game-card p-2 border-white/20 shadow-lg">
-            <FranchiseBadge shortName="SRH" primaryColor="#EE7429" secondaryColor="#221F21" size="md" />
-          </div>
-        </div>
-
-        {/* Center Logo & Heading Cluster */}
-        <div className="mb-2 sm:mb-3">
-          <GameLogo size="lg" showTagline={false} />
-        </div>
-
-        {/* Main Title Heading */}
-        <h1 className="font-display text-4xl sm:text-6xl md:text-7xl lg:text-8xl tracking-tight text-white uppercase leading-none drop-shadow-[0_4px_12px_rgba(0,0,0,0.9)] mb-1 sm:mb-2">
-          BUILD YOUR <span className="text-[#B8F34A] drop-shadow-[0_0_20px_rgba(184,243,74,0.6)]">DREAM XI!</span>
-        </h1>
-
-        {/* Supporting Line */}
-        <h2 className="font-game font-black text-sm sm:text-lg md:text-xl text-[#35C5E8] tracking-widest uppercase mb-2 sm:mb-3 drop-shadow-md">
-          THE ULTIMATE CRICKET AUCTION BATTLE.
-        </h2>
-
-        {/* Short Description */}
-        <p className="text-xs sm:text-sm md:text-base text-white/80 max-w-xl mx-auto leading-relaxed mb-6 sm:mb-8 font-medium">
-          Unofficial cricket auction simulator. Pick a franchise, battle friends online or challenge AI rivals with fictional franchise strategies, and build your champion squad!
-        </p>
-
-        {/* Main Game Mode Selection: Play With Friends vs Play Against Computer */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 sm:gap-4 w-full max-w-2xl">
+          {/* Primary Full-Width PLAY NOW CTA */}
           <button
             type="button"
             onClick={handlePlayNow}
-            onMouseEnter={handleHover}
-            data-testid="play-with-friends-btn"
-            className="arcade-btn arcade-btn-green w-full py-4 sm:py-5 px-5 text-base sm:text-lg flex items-center justify-center gap-2.5 tracking-wider group shadow-[0_8px_0_#5E9911,0_16px_35px_rgba(184,243,74,0.45)] cursor-pointer"
+            data-testid="mobile-play-now-btn"
+            className="arcade-btn arcade-btn-green w-full min-h-[54px] py-3.5 px-6 text-lg tracking-wider flex items-center justify-center gap-2.5 shadow-[0_6px_0_#5E9911,0_14px_28px_rgba(184,243,74,0.35)]"
           >
-            <Users className="w-5 h-5 text-[#071B35] group-hover:scale-110 transition-transform shrink-0" />
-            <span>PLAY WITH FRIENDS</span>
-            <ArrowRight className="w-5 h-5 text-[#071B35] group-hover:translate-x-1 transition-transform shrink-0" />
+            <Play className="w-5 h-5 fill-[#071B35] text-[#071B35]" />
+            <span>PLAY NOW</span>
           </button>
+        </section>
 
+        {/* Two Vertically Stacked Game Modes */}
+        <section aria-label="Game Modes" className="space-y-2.5">
           <Link
             href="/single-player"
             onClick={() => {
@@ -187,64 +213,305 @@ export default function HomePage() {
               playSound('button-click');
               playMusic('main-menu');
             }}
-            onMouseEnter={handleHover}
             data-testid="play-against-computer-btn"
-            className="arcade-btn arcade-btn-orange w-full py-4 sm:py-5 px-5 text-base sm:text-lg flex items-center justify-center gap-2.5 tracking-wider group shadow-[0_8px_0_#B45309,0_16px_35px_rgba(255,129,56,0.4)]"
+            className="group flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-[#071B35]/92 border-2 border-[#FF8138]/55 hover:border-[#FF8138] active:scale-[0.99] transition-all shadow-lg min-h-[72px]"
           >
-            <Bot className="w-5 h-5 text-[#071B35] group-hover:scale-110 transition-transform shrink-0" />
-            <span>PLAY AGAINST COMPUTER</span>
-            <ArrowRight className="w-5 h-5 text-[#071B35] group-hover:translate-x-1 transition-transform shrink-0" />
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-12 h-12 rounded-xl bg-[#FF8138]/18 border border-[#FF8138]/50 flex items-center justify-center shrink-0">
+                <Bot className="w-6 h-6 text-[#FF8138]" />
+              </div>
+              <div className="min-w-0 text-left">
+                <h2 className="font-game font-black text-sm uppercase tracking-wide text-white leading-tight">
+                  PLAY AGAINST COMPUTER
+                </h2>
+                <p className="text-xs text-white/70 mt-0.5 leading-snug">
+                  Build your squad against AI franchises.
+                </p>
+              </div>
+            </div>
+            <span className="shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#FF8138] text-[#071B35] font-game font-black text-xs uppercase">
+              <span>START</span>
+              <ChevronRight className="w-4 h-4" />
+            </span>
           </Link>
-        </div>
 
-        {/* Secondary Compact Navigation Buttons */}
-        <div className="flex items-center justify-center gap-3 mt-4 sm:mt-5">
           <button
-            onClick={handleOpenHowToPlay}
-            onMouseEnter={handleHover}
-            className="arcade-btn arcade-btn-dark px-4 py-2 text-xs sm:text-sm flex items-center gap-2"
+            type="button"
+            onClick={handleOpenFriendsSetup}
+            data-testid="play-with-friends-btn"
+            className="w-full group flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-[#071B35]/92 border-2 border-[#35C5E8]/55 hover:border-[#35C5E8] active:scale-[0.99] transition-all shadow-lg min-h-[72px] cursor-pointer text-left"
           >
-            <HelpCircle className="w-4 h-4 text-[#35C5E8]" />
-            <span>HOW TO PLAY</span>
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-12 h-12 rounded-xl bg-[#35C5E8]/18 border border-[#35C5E8]/50 flex items-center justify-center shrink-0">
+                <Users className="w-6 h-6 text-[#35C5E8]" />
+              </div>
+              <div className="min-w-0">
+                <h2 className="font-game font-black text-sm uppercase tracking-wide text-white leading-tight">
+                  PLAY WITH FRIENDS
+                </h2>
+                <p className="text-xs text-white/70 mt-0.5 leading-snug">
+                  Create or join a private auction.
+                </p>
+              </div>
+            </div>
+            <span className="shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#35C5E8] text-[#071B35] font-game font-black text-xs uppercase">
+              <span>START</span>
+              <ChevronRight className="w-4 h-4" />
+            </span>
           </button>
+        </section>
 
+        {/* Secondary Compact Options */}
+        <section aria-label="Additional Options" className="grid grid-cols-3 gap-2">
           <button
+            type="button"
             onClick={handleOpenRules}
-            onMouseEnter={handleHover}
-            className="arcade-btn arcade-btn-dark px-4 py-2 text-xs sm:text-sm flex items-center gap-2"
+            className="p-2.5 rounded-xl bg-[#071B35]/90 border border-white/15 hover:border-[#FFC94A]/60 flex flex-col items-center justify-center gap-1 text-center min-h-[58px] cursor-pointer"
           >
             <BookOpen className="w-4 h-4 text-[#FFC94A]" />
-            <span>GAME RULES</span>
+            <span className="font-game font-bold text-[11px] text-white/90 leading-tight">
+              Rules &amp; Guide
+            </span>
           </button>
-        </div>
 
-        {/* Compact Quick Feature Badges */}
-        <div className="grid grid-cols-3 gap-2 sm:gap-4 mt-6 sm:mt-8 max-w-lg w-full">
-          <div className="bg-[#071B35]/80 border border-white/15 rounded-xl p-2 sm:p-2.5 text-center">
-            <span className="font-numbers font-black text-xs sm:text-sm text-[#B8F34A] block">10 TEAMS</span>
-            <span className="text-[10px] text-white/60 uppercase font-game">Fictional AI Modes</span>
-          </div>
-          <div className="bg-[#071B35]/80 border border-white/15 rounded-xl p-2 sm:p-2.5 text-center">
-            <span className="font-numbers font-black text-xs sm:text-sm text-[#FFC94A] block">₹100 CR</span>
-            <span className="text-[10px] text-white/60 uppercase font-game">Virtual Purse</span>
-          </div>
-          <div className="bg-[#071B35]/80 border border-white/15 rounded-xl p-2 sm:p-2.5 text-center">
-            <span className="font-numbers font-black text-xs sm:text-sm text-[#35C5E8] block">300 PLAYERS</span>
-            <span className="text-[10px] text-white/60 uppercase font-game">Sets A–P &amp; Set O</span>
-          </div>
-        </div>
+          <button
+            type="button"
+            onClick={handleOpenFranchiseGuide}
+            className="p-2.5 rounded-xl bg-[#071B35]/90 border border-white/15 hover:border-[#B8F34A]/60 flex flex-col items-center justify-center gap-1 text-center min-h-[58px] cursor-pointer"
+          >
+            <Shield className="w-4 h-4 text-[#B8F34A]" />
+            <span className="font-game font-bold text-[11px] text-white/90 leading-tight">
+              Franchise Guide
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleOpenProfile}
+            className="p-2.5 rounded-xl bg-[#071B35]/90 border border-white/15 hover:border-[#35C5E8]/60 flex flex-col items-center justify-center gap-1 text-center min-h-[58px] cursor-pointer"
+          >
+            <Settings className="w-4 h-4 text-[#35C5E8]" />
+            <span className="font-game font-bold text-[11px] text-white/90 leading-tight">
+              Settings
+            </span>
+          </button>
+        </section>
       </main>
 
-      {/* Bottom Compact Footer Ticker */}
-      <footer className="relative z-20 px-4 py-2 bg-[#050D18]/90 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-[11px] text-white/60 font-game">
+      {/* ===================================================== */}
+      {/* DESKTOP HOME LAYOUT (lg+)                             */}
+      {/* ===================================================== */}
+      <main className="hidden lg:flex relative z-10 flex-1 w-full max-w-6xl mx-auto px-8 py-8 flex-col justify-center gap-7">
+        {/* Structured Main Hero: Left Copy + CTA, Right Original Illustration */}
+        <section
+          aria-label="Desktop Hero"
+          className="grid grid-cols-12 gap-8 items-center"
+        >
+          <div className="col-span-7 space-y-4 text-left">
+            <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-[#071B35]/90 border border-[#B8F34A]/50">
+              <span className="w-2 h-2 rounded-full bg-[#B8F34A] animate-pulse" />
+              <span className="font-game font-black text-xs tracking-[0.22em] text-[#B8F34A] uppercase">
+                BUILD. BID. DOMINATE.
+              </span>
+            </div>
+
+            <h1 className="font-display text-7xl xl:text-8xl text-white uppercase tracking-tight leading-[0.9] drop-shadow-[0_6px_16px_rgba(0,0,0,0.85)]">
+              IPL BID <span className="text-[#B8F34A]">WARS</span>
+            </h1>
+
+            <p className="text-base xl:text-lg text-white/80 max-w-lg font-medium leading-relaxed">
+              Build your dream squad through strategic bidding. Manage a ₹100 Cr purse, outwit rival franchises, and dominate the hammer.
+            </p>
+
+            <div className="flex items-center gap-3 pt-1">
+              <button
+                type="button"
+                onClick={handlePlayNow}
+                data-testid="desktop-play-now-btn"
+                className="arcade-btn arcade-btn-green px-8 py-4 text-lg tracking-wider flex items-center gap-2.5 shadow-[0_7px_0_#5E9911,0_16px_32px_rgba(184,243,74,0.4)]"
+              >
+                <Play className="w-5 h-5 fill-[#071B35] text-[#071B35]" />
+                <span>PLAY NOW</span>
+                <ArrowRight className="w-5 h-5 text-[#071B35]" />
+              </button>
+
+              <Link
+                href="/auction/demo"
+                onClick={() => {
+                  unlockAudio();
+                  playSound('button-click');
+                }}
+                className="arcade-btn arcade-btn-dark px-5 py-4 text-sm text-[#35C5E8] border-[#35C5E8]/40 hover:border-[#35C5E8]"
+              >
+                SOLO PRACTICE DEMO
+              </Link>
+            </div>
+          </div>
+
+          <div className="col-span-5 flex items-center justify-center">
+            <HeroAuctionIllustration />
+          </div>
+        </section>
+
+        {/* Game Mode Section: Two Distinct Cards */}
+        <section
+          aria-label="Game Mode Selection"
+          className="grid grid-cols-2 gap-5"
+        >
+          {/* A. PLAY AGAINST COMPUTER */}
+          <div className="game-card-elevated p-6 border-2 border-[#FF8138]/55 flex flex-col justify-between gap-4 hover:border-[#FF8138] transition-colors">
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex items-center gap-3.5">
+                <div className="w-12 h-12 rounded-2xl bg-[#FF8138]/18 border border-[#FF8138]/50 flex items-center justify-center shrink-0">
+                  <Bot className="w-6 h-6 text-[#FF8138]" />
+                </div>
+                <div>
+                  <span className="text-[10px] font-game font-black uppercase tracking-widest text-[#FF8138]">
+                    SINGLE-PLAYER ARENA
+                  </span>
+                  <h2 className="font-display text-3xl text-white uppercase tracking-wide leading-none mt-0.5">
+                    PLAY AGAINST COMPUTER
+                  </h2>
+                </div>
+              </div>
+              <span className="px-2.5 py-1 rounded-lg bg-[#071B35] border border-white/15 font-numbers font-bold text-xs text-[#FFC94A]">
+                1 / 3 / 5 / 9 AI
+              </span>
+            </div>
+
+            <p className="text-sm text-white/75 leading-relaxed">
+              Choose your franchise, pick 1 to 9 AI opponents, select Easy, Medium, or Hard intelligence, and battle across all 300 players.
+            </p>
+
+            <Link
+              href="/single-player"
+              onClick={() => {
+                unlockAudio();
+                playSound('button-click');
+                playMusic('main-menu');
+              }}
+              data-testid="desktop-play-computer-btn"
+              className="arcade-btn arcade-btn-orange w-full py-3.5 px-5 text-sm flex items-center justify-center gap-2"
+            >
+              <span>CONTINUE TO SOLO SETUP</span>
+              <ArrowRight className="w-4 h-4" />
+            </Link>
+          </div>
+
+          {/* B. PLAY WITH FRIENDS */}
+          <div className="game-card-elevated p-6 border-2 border-[#35C5E8]/55 flex flex-col justify-between gap-4 hover:border-[#35C5E8] transition-colors">
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex items-center gap-3.5">
+                <div className="w-12 h-12 rounded-2xl bg-[#35C5E8]/18 border border-[#35C5E8]/50 flex items-center justify-center shrink-0">
+                  <Users className="w-6 h-6 text-[#35C5E8]" />
+                </div>
+                <div>
+                  <span className="text-[10px] font-game font-black uppercase tracking-widest text-[#35C5E8]">
+                    LIVE MULTIPLAYER ROOMS
+                  </span>
+                  <h2 className="font-display text-3xl text-white uppercase tracking-wide leading-none mt-0.5">
+                    PLAY WITH FRIENDS
+                  </h2>
+                </div>
+              </div>
+              <span className="px-2.5 py-1 rounded-lg bg-[#071B35] border border-white/15 font-numbers font-bold text-xs text-[#B8F34A]">
+                2–10 PLAYERS
+              </span>
+            </div>
+
+            <p className="text-sm text-white/75 leading-relaxed">
+              Create a private auction room or join an existing match with a room code. Compete live in real time with synced timers.
+            </p>
+
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                onClick={handleOpenFriendsSetup}
+                data-testid="desktop-create-room-btn"
+                className="arcade-btn arcade-btn-blue py-3.5 px-4 text-sm flex items-center justify-center gap-2"
+              >
+                <Gavel className="w-4 h-4" />
+                <span>CREATE ROOM</span>
+              </button>
+              <Link
+                href="/rooms?tab=join"
+                onClick={() => {
+                  unlockAudio();
+                  playSound('button-click');
+                }}
+                data-testid="desktop-join-room-btn"
+                className="arcade-btn arcade-btn-dark py-3.5 px-4 text-sm flex items-center justify-center gap-2 border-[#35C5E8]/45 text-[#35C5E8]"
+              >
+                <span>JOIN WITH CODE</span>
+                <ArrowRight className="w-4 h-4" />
+              </Link>
+            </div>
+          </div>
+        </section>
+
+        {/* Additional Options Bar */}
+        <section
+          aria-label="Additional Options"
+          className="flex flex-wrap items-center justify-center gap-3 pt-1"
+        >
+          <button
+            type="button"
+            onClick={handleOpenHowToPlay}
+            className="px-4 py-2 rounded-xl bg-[#071B35]/90 border border-white/15 hover:border-[#35C5E8] text-xs font-game font-bold text-white/85 flex items-center gap-2 cursor-pointer transition-colors"
+          >
+            <HelpCircle className="w-3.5 h-3.5 text-[#35C5E8]" />
+            <span>How to Play</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleOpenRules}
+            className="px-4 py-2 rounded-xl bg-[#071B35]/90 border border-white/15 hover:border-[#FFC94A] text-xs font-game font-bold text-white/85 flex items-center gap-2 cursor-pointer transition-colors"
+          >
+            <BookOpen className="w-3.5 h-3.5 text-[#FFC94A]" />
+            <span>Auction Rules</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleOpenFranchiseGuide}
+            className="px-4 py-2 rounded-xl bg-[#071B35]/90 border border-white/15 hover:border-[#B8F34A] text-xs font-game font-bold text-white/85 flex items-center gap-2 cursor-pointer transition-colors"
+          >
+            <Shield className="w-3.5 h-3.5 text-[#B8F34A]" />
+            <span>Franchise Guide</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              playSound('modal-open');
+              setIsSettingsOpen(true);
+            }}
+            className="px-4 py-2 rounded-xl bg-[#071B35]/90 border border-white/15 hover:border-[#35C5E8] text-xs font-game font-bold text-white/85 flex items-center gap-2 cursor-pointer transition-colors"
+          >
+            <Sliders className="w-3.5 h-3.5 text-[#35C5E8]" />
+            <span>Sound Settings</span>
+          </button>
+        </section>
+      </main>
+
+      {/* Compact Footer */}
+      <footer className="relative z-20 px-4 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] bg-[#050D18]/90 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-[11px] text-white/60 font-game">
         <div className="flex items-center gap-2 min-w-0">
-          <span className="w-2 h-2 rounded-full bg-[#B8F34A] animate-pulse shrink-0" />
-          <span className="text-[#B8F34A] font-bold shrink-0">READY TO BID</span>
-          <span className="hidden md:inline text-white/45 truncate">
-            • Independent Unofficial Simulation (Not affiliated with IPL or BCCI)
+          <span className="w-2 h-2 rounded-full bg-[#B8F34A] shrink-0" />
+          <span className="text-white/75 truncate">
+            Unofficial Cricket Auction Simulation
           </span>
         </div>
-        <div className="flex items-center gap-3 sm:gap-4">
+        <div className="flex items-center gap-3">
+          <Link
+            href="/sets"
+            onClick={() => playSound('button-click')}
+            className="hover:text-[#35C5E8] transition-colors"
+          >
+            Player Sets
+          </Link>
+          <span className="text-white/30">•</span>
           <button
             type="button"
             onClick={() => setShowFeedback(true)}
@@ -253,24 +520,95 @@ export default function HomePage() {
             <MessageSquarePlus className="w-3 h-3" />
             <span>Feedback</span>
           </button>
-          <span className="text-white/30">|</span>
-          <button
-            type="button"
-            onClick={() => setShowRules(true)}
-            className="hover:text-white transition-colors underline decoration-white/20 cursor-pointer"
-          >
-            Auction Rules
-          </button>
-          <span className="text-white/30">|</span>
-          <span className="text-[#FFC94A]">IPL Bid Wars © 2026</span>
         </div>
       </footer>
 
-      {/* Modals */}
+      {/* Play Now Quick Mode Chooser Sheet */}
+      <BottomSheet
+        isOpen={showPlayChooser}
+        onClose={() => setShowPlayChooser(false)}
+        title="CHOOSE YOUR MODE"
+        subtitle="Select how you want to start your cricket auction"
+        accentColor="#B8F34A"
+        maxWidthClass="sm:max-w-lg"
+      >
+        <div className="space-y-3">
+          <Link
+            href="/single-player"
+            onClick={() => {
+              playSound('button-click');
+              setShowPlayChooser(false);
+            }}
+            className="flex items-center justify-between gap-3 p-4 rounded-2xl bg-[#0B1E38] border-2 border-[#FF8138]/60 hover:border-[#FF8138] transition-all"
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-11 h-11 rounded-xl bg-[#FF8138]/20 border border-[#FF8138]/50 flex items-center justify-center shrink-0">
+                <Bot className="w-6 h-6 text-[#FF8138]" />
+              </div>
+              <div>
+                <h3 className="font-game font-black text-sm text-white uppercase">
+                  Play Against Computer
+                </h3>
+                <p className="text-xs text-white/70 mt-0.5">
+                  Pick franchise, 1–9 AI rivals &amp; difficulty
+                </p>
+              </div>
+            </div>
+            <ArrowRight className="w-5 h-5 text-[#FF8138] shrink-0" />
+          </Link>
+
+          <button
+            type="button"
+            onClick={handleOpenFriendsSetup}
+            className="w-full flex items-center justify-between gap-3 p-4 rounded-2xl bg-[#0B1E38] border-2 border-[#35C5E8]/60 hover:border-[#35C5E8] transition-all text-left cursor-pointer"
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-11 h-11 rounded-xl bg-[#35C5E8]/20 border border-[#35C5E8]/50 flex items-center justify-center shrink-0">
+                <Users className="w-6 h-6 text-[#35C5E8]" />
+              </div>
+              <div>
+                <h3 className="font-game font-black text-sm text-white uppercase">
+                  Play With Friends
+                </h3>
+                <p className="text-xs text-white/70 mt-0.5">
+                  Create private room or join with room code
+                </p>
+              </div>
+            </div>
+            <ArrowRight className="w-5 h-5 text-[#35C5E8] shrink-0" />
+          </button>
+
+          <Link
+            href="/auction/demo"
+            onClick={() => {
+              playSound('button-click');
+              setShowPlayChooser(false);
+            }}
+            className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-[#0B1E38]/70 border border-white/15 hover:border-[#B8F34A]/50 transition-all"
+          >
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-[#B8F34A]/15 border border-[#B8F34A]/40 flex items-center justify-center shrink-0">
+                <Gavel className="w-4 h-4 text-[#B8F34A]" />
+              </div>
+              <div>
+                <h3 className="font-game font-bold text-xs text-white uppercase">
+                  Quick Interactive Demo
+                </h3>
+                <p className="text-[11px] text-white/60">
+                  Practice bidding mechanics solo
+                </p>
+              </div>
+            </div>
+            <ArrowRight className="w-4 h-4 text-[#B8F34A] shrink-0" />
+          </Link>
+        </div>
+      </BottomSheet>
+
+      {/* Existing & New Modals */}
       <HowToPlayModal
         isOpen={showHowToPlay}
         onClose={() => setShowHowToPlay(false)}
-        onOpenPlayNow={() => setShowSetup(true)}
+        onOpenPlayNow={() => setShowPlayChooser(true)}
       />
       <GameRulesModal
         isOpen={showRules}
@@ -279,6 +617,15 @@ export default function HomePage() {
       <SetupRoomModal
         isOpen={showSetup}
         onClose={() => setShowSetup(false)}
+      />
+      <FranchiseGuideModal
+        isOpen={showFranchiseGuide}
+        onClose={() => setShowFranchiseGuide(false)}
+      />
+      <ProfileSettingsModal
+        isOpen={showProfileSettings}
+        onClose={() => setShowProfileSettings(false)}
+        onOpenFranchiseGuide={() => setShowFranchiseGuide(true)}
       />
       <FeedbackModal
         isOpen={showFeedback}

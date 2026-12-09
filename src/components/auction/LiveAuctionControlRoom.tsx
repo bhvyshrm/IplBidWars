@@ -22,10 +22,11 @@ import {
   BookOpen,
   Shield,
   ArrowRight,
-  Smartphone,
   MessageSquarePlus,
 } from 'lucide-react';
 import { StadiumIllustration } from '@/components/game/StadiumIllustration';
+import { MobileAuctionArena } from '@/components/auction/MobileAuctionArena';
+import { ConfirmModal } from '@/components/ui/ConfirmModal';
 import { GameFranchiseBar } from '@/components/auction/GameFranchiseBar';
 import { GamePlayerStage } from '@/components/auction/GamePlayerStage';
 import { GameBiddingPanel } from '@/components/auction/GameBiddingPanel';
@@ -289,7 +290,7 @@ export function LiveAuctionControlRoom({
   const [setsModalInitialCode, setSetsModalInitialCode] = useState<string | null>(null);
   const [isEnteringSet, setIsEnteringSet] = useState<boolean>(false);
   const [overlayDismissedLotId, setOverlayDismissedLotId] = useState<string | null>(null);
-  const [portraitNoticeDismissed, setPortraitNoticeDismissed] = useState<boolean>(false);
+  const [showExitConfirm, setShowExitConfirm] = useState<boolean>(false);
   const [showFeedbackModal, setShowFeedbackModal] = useState<boolean>(false);
 
   // Feedback, Copy & Toasts
@@ -2350,11 +2351,82 @@ export function LiveAuctionControlRoom({
     setOUnsoldCount: auction.setOUnSoldLog.length,
   };
 
+  const exitDestination = isDemo ? '/' : isSinglePlayer ? '/single-player' : '/rooms';
+
+  const handleConfirmExit = () => {
+    playSound('button-click');
+    stopCountdown();
+    stopMusic(500);
+    setShowExitConfirm(false);
+    router.push(exitDestination);
+  };
+
   return (
-    <div className="relative min-h-screen flex flex-col justify-between bg-[#081529] text-white select-none overflow-x-hidden">
+    <div className="relative min-h-[100dvh] flex flex-col justify-between bg-[#081529] text-white select-none overflow-x-hidden">
       {/* 1. Night Cricket Stadium Background */}
       <StadiumIllustration showCrowd={true} showPitch={true} />
 
+      {/* ================================================= */}
+      {/* MOBILE PORTRAIT & LANDSCAPE ARENA (< lg)          */}
+      {/* ================================================= */}
+      <MobileAuctionArena
+        roomCode={normalizedCode}
+        roomName={room?.name || 'Interactive Auction Demo'}
+        isDemo={isDemo}
+        isSinglePlayer={isSinglePlayer}
+        isHost={isHost}
+        connectionStatus={connectionStatus}
+        aiDifficulty={auction.aiDifficulty ?? room?.aiDifficulty ?? null}
+        aiOpponentCount={room?.aiOpponentCount ?? Math.max(0, auction.franchises.length - 1)}
+        onlineCount={onlineCount}
+        totalParticipants={room?.participants.length ?? 0}
+        auction={auction}
+        activePlayer={activePlayer}
+        catalogPlayers={catalogPlayers}
+        activeSetCode={activeSetCode}
+        activeSetProgress={{
+          processedOrActiveInSet: activeSetProcessedOrLive,
+          totalInSet: activeSetPlayers.length,
+          remainingInSet: activeSetRemaining,
+        }}
+        userFranchise={userFranchise}
+        leadingFranchise={leadingFranchise}
+        aiPendingFranchise={
+          auction.aiPendingFranchiseId
+            ? auction.franchises.find((f) => f.id === auction.aiPendingFranchiseId)
+            : undefined
+        }
+        hasPassed={hasPassed}
+        isSubmitting={isSubmitting}
+        copiedCode={copiedCode}
+        feedbackBanner={feedbackBanner}
+        onPlaceBid={handlePlaceBid}
+        onPass={handlePass}
+        onTogglePause={handleTogglePause}
+        onSinglePlayerDropHammer={
+          isSinglePlayer ? handleSinglePlayerDropHammer : undefined
+        }
+        onSimulateRivalBid={isDemo ? handleDemoRivalBid : undefined}
+        onDemoDropHammer={isDemo ? handleDemoEndLotNow : undefined}
+        onDemoNextPlayer={isDemo ? handleNextPlayer : undefined}
+        onInspectPlayer={(p) => setProfilePlayer(p)}
+        onInspectFranchise={(id) => setInspectedFranchiseId(id)}
+        onOpenSets={(setCode) => {
+          setSetsModalInitialCode(setCode ?? null);
+          setShowSetsModal(true);
+        }}
+        onOpenComparison={() => setShowComparisonModal(true)}
+        onOpenParticipants={() => setShowParticipantsDrawer(true)}
+        onOpenGuide={() => setShowGuideModal(true)}
+        onOpenFeedback={() => setShowFeedbackModal(true)}
+        onCopyRoomCode={handleCopyRoomCode}
+        onRequestExit={() => setShowExitConfirm(true)}
+      />
+
+      {/* ================================================= */}
+      {/* DESKTOP WIDE-SCREEN AUCTION ARENA (lg+)           */}
+      {/* ================================================= */}
+      <div className="hidden lg:flex flex-col justify-between flex-1 min-h-0">
       {/* 2. Top Utility Header (Room Controls separated from Bidding Controls) + Scoreboard */}
       <header className="relative z-30 flex flex-col bg-[#06152A]/95 border-b border-white/15 backdrop-blur-md">
         <div className="px-2.5 sm:px-5 py-2 flex items-center justify-between gap-2 max-w-7xl mx-auto w-full">
@@ -2551,18 +2623,17 @@ export function LiveAuctionControlRoom({
 
             <AudioControlPill compact />
 
-            <Link
-              href={isDemo ? '/' : isSinglePlayer ? '/single-player' : '/rooms'}
+            <button
+              type="button"
               onClick={() => {
                 playSound('button-click');
-                stopCountdown();
-                stopMusic(500);
+                setShowExitConfirm(true);
               }}
-              className="arcade-btn arcade-btn-dark px-2.5 py-1.5 text-xs flex items-center gap-1 text-[#FF5D68] border-[#FF5D68]/35 hover:border-[#FF5D68]"
+              className="arcade-btn arcade-btn-dark px-2.5 py-1.5 text-xs flex items-center gap-1 text-[#FF5D68] border-[#FF5D68]/35 hover:border-[#FF5D68] cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">EXIT</span>
-            </Link>
+            </button>
           </div>
         </div>
 
@@ -2727,6 +2798,7 @@ export function LiveAuctionControlRoom({
         currentSetCode={activeSetCode}
         onInspectPlayer={(p) => setProfilePlayer(p)}
       />
+      </div>
 
       {/* 5. Sold, Unsold & Set Completion Overlays */}
       {showSoldOverlay && leadingFranchise && (
@@ -2779,35 +2851,22 @@ export function LiveAuctionControlRoom({
         />
       )}
 
-      {/* Mobile Portrait Rotate-Device Recommendation (non-blocking dismissible fallback) */}
-      {!portraitNoticeDismissed && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="sm:hidden portrait:flex hidden fixed bottom-3 inset-x-3 z-40 rounded-2xl bg-[#071B35]/95 border-2 border-[#35C5E8]/60 px-3.5 py-2.5 shadow-[0_12px_32px_rgba(0,0,0,0.85)] items-center justify-between gap-3"
-        >
-          <div className="flex items-center gap-2.5 min-w-0">
-            <div className="w-8 h-8 rounded-xl bg-[#35C5E8]/15 border border-[#35C5E8]/40 flex items-center justify-center shrink-0">
-              <Smartphone className="w-4 h-4 text-[#35C5E8] animate-rotate-phone" />
-            </div>
-            <div className="min-w-0">
-              <span className="font-game font-black text-[11px] text-white uppercase block leading-tight">
-                Rotate for Best Arena View
-              </span>
-              <span className="text-[10px] text-white/65 block truncate">
-                Landscape keeps player, bids &amp; scoreboard together.
-              </span>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => setPortraitNoticeDismissed(true)}
-            className="shrink-0 px-2.5 py-1 rounded-lg bg-[#101C32] border border-white/20 text-[10px] font-game font-bold text-white/80 hover:text-white cursor-pointer"
-          >
-            Continue
-          </button>
-        </div>
-      )}
+      <ConfirmModal
+        isOpen={showExitConfirm}
+        title="EXIT AUCTION?"
+        message={
+          isSinglePlayer
+            ? 'Your solo auction progress is saved on the server. You can resume later from the Solo Setup screen.'
+            : isDemo
+            ? 'Leaving Demo Mode will reset your local practice session.'
+            : 'Are you sure you want to leave the live auction arena? You can rejoin from the room lobby.'
+        }
+        confirmLabel="EXIT AUCTION"
+        cancelLabel="KEEP BIDDING"
+        tone="danger"
+        onConfirm={handleConfirmExit}
+        onCancel={() => setShowExitConfirm(false)}
+      />
 
       {/* 6. Modals & Drawers */}
       <PlayerProfileModal

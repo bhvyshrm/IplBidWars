@@ -3,8 +3,8 @@
 import React, { useState, useEffect, Suspense } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { TopNavigation } from '@/components/layout/TopNavigation';
-import { Footer } from '@/components/layout/Footer';
+import { AudioControlPill } from '@/components/audio/AudioControlPill';
+import { getSavedManagerProfile } from '@/components/game/ProfileSettingsModal';
 import { FranchiseBadge } from '@/components/game/FranchiseBadge';
 import { StadiumIllustration } from '@/components/game/StadiumIllustration';
 import { FRANCHISE_CATALOG, getFranchiseById } from '@/lib/franchises';
@@ -63,6 +63,11 @@ function RoomsContent() {
   const [copiedCode, setCopiedCode] = useState(false);
 
   useEffect(() => {
+    const profile = getSavedManagerProfile();
+    if (profile.managerName && profile.managerName !== 'Captain') {
+      setHostName((prev) => prev || profile.managerName);
+      setJoinPlayerName((prev) => prev || profile.managerName);
+    }
     const tabParam = searchParams?.get('tab');
     if (tabParam === 'join' || tabParam === 'create') {
       setActiveTab(tabParam);
@@ -202,40 +207,54 @@ function RoomsContent() {
   };
 
   return (
-    <div className="relative min-h-screen flex flex-col justify-between bg-[#101C32] text-white select-none">
+    <div className="relative min-h-[100dvh] flex flex-col justify-between bg-[#0B172B] text-white select-none overflow-x-hidden">
       <StadiumIllustration showCrowd={true} showPitch={true} />
 
-      <TopNavigation showDemoBadge={false} />
-
-      <main className="relative z-10 flex-1 max-w-5xl mx-auto px-4 sm:px-6 py-6 sm:py-8 w-full">
-        {/* Navigation Breadcrumb & Live Multiplayer Status */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
+      {/* Mobile-First Header */}
+      <header className="relative z-20 pt-[max(0.5rem,env(safe-area-inset-top))] px-3.5 sm:px-6 pb-2.5 flex items-center justify-between gap-2 border-b border-white/10 bg-[#071B35]/90 backdrop-blur-md">
+        <div className="flex items-center gap-2 min-w-0">
           <Link
             href="/"
             onClick={() => playSound('button-click')}
             onMouseEnter={handleHover}
-            className="inline-flex items-center gap-1.5 text-xs font-game font-bold text-white/70 hover:text-[#B8F34A] transition-colors py-1.5 px-3 rounded-xl bg-[#071B35]/80 border border-white/15 w-fit"
+            className="w-9 h-9 sm:w-auto sm:px-3 rounded-xl bg-[#10223E] border border-white/20 hover:border-[#35C5E8] flex items-center justify-center gap-1.5 text-xs font-game font-bold text-white/90 shrink-0"
+            aria-label="Back to Home"
           >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>BACK TO HOME</span>
+            <ArrowLeft className="w-4 h-4" />
+            <span className="hidden sm:inline">HOME</span>
           </Link>
-
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#B8F34A]/10 border border-[#B8F34A]/30 text-[11px] font-game text-[#B8F34A]">
-            <Radio className="w-3.5 h-3.5 shrink-0 animate-pulse" />
-            <span>LIVE MULTIPLAYER • Private Database-Backed Rooms</span>
+          <div className="flex items-center gap-1.5 min-w-0">
+            <Users className="w-4 h-4 text-[#35C5E8] shrink-0" />
+            <span className="font-display text-xl sm:text-2xl uppercase tracking-wide leading-none truncate">
+              PLAY WITH FRIENDS
+            </span>
           </div>
         </div>
 
+        <div className="flex items-center gap-2 shrink-0">
+          <AudioControlPill compact />
+          <Link
+            href="/single-player"
+            onClick={() => playSound('button-click')}
+            className="hidden sm:flex arcade-btn arcade-btn-dark px-3 py-1.5 text-xs"
+          >
+            SOLO VS AI
+          </Link>
+        </div>
+      </header>
+
+      <main className="relative z-10 flex-1 max-w-4xl mx-auto px-3.5 sm:px-6 py-4 sm:py-7 w-full">
         {/* Section Header */}
-        <div className="text-center mb-6">
-          <span className="font-game text-xs font-black tracking-widest text-[#B8F34A] uppercase">
-            MULTIPLAYER MATCHMAKING
-          </span>
-          <h1 className="font-display text-4xl sm:text-5xl md:text-6xl text-white tracking-wide uppercase leading-none mt-1">
-            CRICKET AUCTION ROOMS
+        <div className="text-center mb-4 sm:mb-6">
+          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#B8F34A]/10 border border-[#B8F34A]/30 text-[11px] font-game text-[#B8F34A] mb-2">
+            <Radio className="w-3.5 h-3.5 shrink-0 animate-pulse" />
+            <span>LIVE MULTIPLAYER AUCTION</span>
+          </div>
+          <h1 className="font-display text-3xl sm:text-5xl text-white tracking-wide uppercase leading-none">
+            CREATE OR JOIN ROOM
           </h1>
-          <p className="text-xs sm:text-sm text-white/70 max-w-lg mx-auto mt-2 font-medium">
-            Host a private auction lobby and invite friends from any device with your unique room code.
+          <p className="text-xs sm:text-sm text-white/70 max-w-md mx-auto mt-1 font-medium">
+            Host a private room or enter a room code to join friends.
           </p>
         </div>
 
@@ -756,7 +775,9 @@ function RoomsContent() {
         )}
       </main>
 
-      <Footer />
+      <footer className="relative z-20 px-4 py-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] bg-[#050D18]/90 border-t border-white/10 text-center text-[11px] text-white/55 font-game">
+        IPL Bid Wars • Private Multiplayer Rooms • ₹100 Cr Virtual Purse
+      </footer>
     </div>
   );
 }
