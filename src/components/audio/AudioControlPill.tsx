@@ -7,11 +7,13 @@ import { useAudio } from '@/context/AudioContext';
 interface AudioControlPillProps {
   className?: string;
   compact?: boolean;
+  hideSettingsButton?: boolean;
 }
 
 export function AudioControlPill({
   className = '',
   compact = false,
+  hideSettingsButton = false,
 }: AudioControlPillProps) {
   const { settings, toggleMute, setIsSettingsOpen, playSound, unlockAudio } = useAudio();
 
@@ -49,15 +51,17 @@ export function AudioControlPill({
             <Volume2 className="w-4 h-4 text-[#B8F34A] group-hover:scale-110 transition-transform" />
           )}
         </button>
-        <button
-          type="button"
-          onClick={handleOpenSettings}
-          className="w-8 h-8 rounded-xl bg-[#071B35] border border-white/20 flex items-center justify-center text-white/60 hover:text-white hover:border-[#35C5E8] transition-colors cursor-pointer"
-          title="Audio Settings"
-          aria-label="Audio Settings"
-        >
-          <Sliders className="w-3.5 h-3.5 text-[#35C5E8]" />
-        </button>
+        {!hideSettingsButton && (
+          <button
+            type="button"
+            onClick={handleOpenSettings}
+            className="w-8 h-8 rounded-xl bg-[#071B35] border border-white/20 flex items-center justify-center text-white/60 hover:text-white hover:border-[#35C5E8] transition-colors cursor-pointer"
+            title="Audio Settings"
+            aria-label="Audio Settings"
+          >
+            <Sliders className="w-3.5 h-3.5 text-[#35C5E8]" />
+          </button>
+        )}
       </div>
     );
   }

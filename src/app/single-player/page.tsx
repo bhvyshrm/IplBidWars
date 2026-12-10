@@ -294,7 +294,12 @@ export default function SinglePlayerSetupPage() {
             <Layers className="w-3.5 h-3.5" />
             <span className="hidden xs:inline">SETS</span>
           </button>
-          <AudioControlPill compact />
+          <div className="sm:hidden">
+            <AudioControlPill compact hideSettingsButton />
+          </div>
+          <div className="hidden sm:block">
+            <AudioControlPill compact />
+          </div>
           <Link
             href="/rooms"
             onClick={() => playSound('button-click')}

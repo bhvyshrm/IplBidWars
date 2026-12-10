@@ -2,6 +2,7 @@
 @import "tailwindcss";
 
 @theme {
+  --breakpoint-xs: 23.4375rem;
   --color-stadium-blue: #071B35;
   --color-night: #101C32;
   --color-electric-green: #B8F34A;
@@ -110,7 +111,8 @@ body {
   background: conic-gradient(from 200deg at 100% 0%, rgba(255, 255, 255, 0.18) 0deg, rgba(184, 243, 74, 0.12) 25deg, transparent 45deg);
 }
 
-/* 3D Cartoon Arcade Buttons */
+/* 3D Cartoon Arcade Buttons & Game Cards */
+@layer components {
 .arcade-btn {
   position: relative;
   display: inline-flex;
@@ -229,6 +231,7 @@ select:focus-visible {
   border: 2px solid rgba(184, 243, 74, 0.35);
   box-shadow: 0 16px 40px rgba(0, 0, 0, 0.7), inset 0 2px 2px rgba(255, 255, 255, 0.2);
   border-radius: 1.5rem;
+}
 }
 
 /* Glow effects */

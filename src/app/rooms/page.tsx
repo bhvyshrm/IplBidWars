@@ -232,7 +232,12 @@ function RoomsContent() {
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          <AudioControlPill compact />
+          <div className="sm:hidden">
+            <AudioControlPill compact hideSettingsButton />
+          </div>
+          <div className="hidden sm:block">
+            <AudioControlPill compact />
+          </div>
           <Link
             href="/single-player"
             onClick={() => playSound('button-click')}
