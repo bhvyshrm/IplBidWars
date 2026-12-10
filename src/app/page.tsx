@@ -9,7 +9,6 @@ import {
   ChevronRight,
   Gavel,
   HelpCircle,
-  Layers,
   MessageSquarePlus,
   Play,
   Settings,
@@ -123,7 +122,7 @@ export default function HomePage() {
               className="arcade-btn arcade-btn-dark px-3.5 py-2 text-xs flex items-center gap-1.5"
             >
               <BookOpen className="w-3.5 h-3.5 text-[#FFC94A]" />
-              <span>Rules</span>
+              <span>Auction Rules</span>
             </button>
 
             <button
@@ -132,22 +131,18 @@ export default function HomePage() {
               className="arcade-btn arcade-btn-dark px-3.5 py-2 text-xs flex items-center gap-1.5"
             >
               <Shield className="w-3.5 h-3.5 text-[#B8F34A]" />
-              <span>Franchises</span>
+              <span>Franchise Guide</span>
             </button>
-
-            <Link
-              href="/sets"
-              onClick={() => playSound('button-click')}
-              className="arcade-btn arcade-btn-dark px-3.5 py-2 text-xs flex items-center gap-1.5"
-            >
-              <Layers className="w-3.5 h-3.5 text-[#35C5E8]" />
-              <span>Player Sets</span>
-            </Link>
           </nav>
 
           {/* Right Controls: Sound Toggle + Profile/Settings */}
           <div className="flex items-center gap-2 shrink-0">
-            <AudioControlPill compact />
+            <div className="lg:hidden">
+              <AudioControlPill compact hideSettingsButton />
+            </div>
+            <div className="hidden lg:block">
+              <AudioControlPill compact />
+            </div>
             <button
               type="button"
               onClick={handleOpenProfile}
@@ -165,9 +160,9 @@ export default function HomePage() {
       </header>
 
       {/* ===================================================== */}
-      {/* MOBILE PORTRAIT & LANDSCAPE HOME (< lg)               */}
+      {/* MOBILE & TABLET PORTRAIT HOME (< lg)                  */}
       {/* ===================================================== */}
-      <main className="lg:hidden relative z-10 flex-1 w-full max-w-xl mx-auto px-4 py-4 flex flex-col justify-between gap-4">
+      <main className="lg:hidden relative z-10 flex-1 w-full max-w-xl md:max-w-2xl mx-auto px-3.5 xs:px-4 py-4 flex flex-col justify-between gap-4">
         {/* Hero Block */}
         <section
           aria-label="Game Hero"
@@ -175,16 +170,16 @@ export default function HomePage() {
         >
           <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#071B35]/90 border border-[#B8F34A]/50 mb-2">
             <span className="w-2 h-2 rounded-full bg-[#B8F34A] animate-pulse" />
-            <span className="font-game font-black text-[11px] tracking-[0.18em] text-[#B8F34A] uppercase">
+            <span className="font-game font-black text-[10px] xs:text-[11px] tracking-[0.18em] text-[#B8F34A] uppercase">
               BUILD. BID. DOMINATE.
             </span>
           </div>
 
-          <h1 className="font-display text-5xl xs:text-6xl text-white uppercase tracking-tight leading-[0.92] drop-shadow-[0_4px_12px_rgba(0,0,0,0.85)]">
-            IPL BID WARS
+          <h1 className="font-display text-5xl xs:text-6xl md:text-7xl text-white uppercase tracking-tight leading-[0.92] drop-shadow-[0_4px_12px_rgba(0,0,0,0.85)]">
+            IPL BID <span className="text-[#B8F34A]">WARS</span>
           </h1>
 
-          <p className="text-xs sm:text-sm text-white/80 font-medium mt-1.5 max-w-xs">
+          <p className="text-xs sm:text-sm text-white/80 font-medium mt-1.5 max-w-xs sm:max-w-md">
             Build your dream squad through strategic bidding.
           </p>
 
@@ -197,15 +192,15 @@ export default function HomePage() {
             type="button"
             onClick={handlePlayNow}
             data-testid="mobile-play-now-btn"
-            className="arcade-btn arcade-btn-green w-full min-h-[54px] py-3.5 px-6 text-lg tracking-wider flex items-center justify-center gap-2.5 shadow-[0_6px_0_#5E9911,0_14px_28px_rgba(184,243,74,0.35)]"
+            className="arcade-btn arcade-btn-green w-full min-h-[52px] py-3.5 px-6 text-base xs:text-lg tracking-wider flex items-center justify-center gap-2.5 shadow-[0_6px_0_#5E9911,0_14px_28px_rgba(184,243,74,0.35)]"
           >
             <Play className="w-5 h-5 fill-[#071B35] text-[#071B35]" />
             <span>PLAY NOW</span>
           </button>
         </section>
 
-        {/* Two Vertically Stacked Game Modes */}
-        <section aria-label="Game Modes" className="space-y-2.5">
+        {/* Two Vertically Stacked Game Modes (2-col on md tablet) */}
+        <section aria-label="Game Modes" className="grid grid-cols-1 md:grid-cols-2 gap-2.5 md:gap-3.5">
           <Link
             href="/single-player"
             onClick={() => {
@@ -214,24 +209,24 @@ export default function HomePage() {
               playMusic('main-menu');
             }}
             data-testid="play-against-computer-btn"
-            className="group flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-[#071B35]/92 border-2 border-[#FF8138]/55 hover:border-[#FF8138] active:scale-[0.99] transition-all shadow-lg min-h-[72px]"
+            className="game-card-elevated group flex items-center justify-between gap-2.5 p-3.5 rounded-2xl border-2 border-[#FF8138]/55 hover:border-[#FF8138] active:scale-[0.99] transition-all min-h-[72px]"
           >
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-12 h-12 rounded-xl bg-[#FF8138]/18 border border-[#FF8138]/50 flex items-center justify-center shrink-0">
-                <Bot className="w-6 h-6 text-[#FF8138]" />
+            <div className="flex items-center gap-2.5 xs:gap-3 min-w-0">
+              <div className="w-11 h-11 rounded-xl bg-[#FF8138]/18 border border-[#FF8138]/50 flex items-center justify-center shrink-0">
+                <Bot className="w-5 h-5 xs:w-6 xs:h-6 text-[#FF8138]" />
               </div>
               <div className="min-w-0 text-left">
-                <h2 className="font-game font-black text-sm uppercase tracking-wide text-white leading-tight">
+                <h2 className="font-game font-black text-xs xs:text-sm uppercase tracking-wide text-white leading-tight">
                   PLAY AGAINST COMPUTER
                 </h2>
-                <p className="text-xs text-white/70 mt-0.5 leading-snug">
+                <p className="text-[11px] xs:text-xs text-white/70 mt-0.5 leading-snug">
                   Build your squad against AI franchises.
                 </p>
               </div>
             </div>
-            <span className="shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#FF8138] text-[#071B35] font-game font-black text-xs uppercase">
+            <span className="shrink-0 inline-flex items-center gap-0.5 px-2.5 py-1.5 rounded-xl bg-[#FF8138] text-[#071B35] font-game font-black text-[11px] uppercase">
               <span>START</span>
-              <ChevronRight className="w-4 h-4" />
+              <ChevronRight className="w-3.5 h-3.5" />
             </span>
           </Link>
 
@@ -239,24 +234,24 @@ export default function HomePage() {
             type="button"
             onClick={handleOpenFriendsSetup}
             data-testid="play-with-friends-btn"
-            className="w-full group flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-[#071B35]/92 border-2 border-[#35C5E8]/55 hover:border-[#35C5E8] active:scale-[0.99] transition-all shadow-lg min-h-[72px] cursor-pointer text-left"
+            className="game-card-elevated w-full group flex items-center justify-between gap-2.5 p-3.5 rounded-2xl border-2 border-[#35C5E8]/55 hover:border-[#35C5E8] active:scale-[0.99] transition-all min-h-[72px] cursor-pointer text-left"
           >
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-12 h-12 rounded-xl bg-[#35C5E8]/18 border border-[#35C5E8]/50 flex items-center justify-center shrink-0">
-                <Users className="w-6 h-6 text-[#35C5E8]" />
+            <div className="flex items-center gap-2.5 xs:gap-3 min-w-0">
+              <div className="w-11 h-11 rounded-xl bg-[#35C5E8]/18 border border-[#35C5E8]/50 flex items-center justify-center shrink-0">
+                <Users className="w-5 h-5 xs:w-6 xs:h-6 text-[#35C5E8]" />
               </div>
               <div className="min-w-0">
-                <h2 className="font-game font-black text-sm uppercase tracking-wide text-white leading-tight">
+                <h2 className="font-game font-black text-xs xs:text-sm uppercase tracking-wide text-white leading-tight">
                   PLAY WITH FRIENDS
                 </h2>
-                <p className="text-xs text-white/70 mt-0.5 leading-snug">
+                <p className="text-[11px] xs:text-xs text-white/70 mt-0.5 leading-snug">
                   Create or join a private auction.
                 </p>
               </div>
             </div>
-            <span className="shrink-0 inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-[#35C5E8] text-[#071B35] font-game font-black text-xs uppercase">
+            <span className="shrink-0 inline-flex items-center gap-0.5 px-2.5 py-1.5 rounded-xl bg-[#35C5E8] text-[#071B35] font-game font-black text-[11px] uppercase">
               <span>START</span>
-              <ChevronRight className="w-4 h-4" />
+              <ChevronRight className="w-3.5 h-3.5" />
             </span>
           </button>
         </section>
@@ -266,10 +261,10 @@ export default function HomePage() {
           <button
             type="button"
             onClick={handleOpenRules}
-            className="p-2.5 rounded-xl bg-[#071B35]/90 border border-white/15 hover:border-[#FFC94A]/60 flex flex-col items-center justify-center gap-1 text-center min-h-[58px] cursor-pointer"
+            className="p-2.5 rounded-xl bg-[#071B35]/90 border border-white/15 hover:border-[#FFC94A]/60 flex flex-col items-center justify-center gap-1 text-center min-h-[56px] cursor-pointer"
           >
             <BookOpen className="w-4 h-4 text-[#FFC94A]" />
-            <span className="font-game font-bold text-[11px] text-white/90 leading-tight">
+            <span className="font-game font-bold text-[10px] xs:text-[11px] text-white/90 leading-tight">
               Rules &amp; Guide
             </span>
           </button>
@@ -277,10 +272,10 @@ export default function HomePage() {
           <button
             type="button"
             onClick={handleOpenFranchiseGuide}
-            className="p-2.5 rounded-xl bg-[#071B35]/90 border border-white/15 hover:border-[#B8F34A]/60 flex flex-col items-center justify-center gap-1 text-center min-h-[58px] cursor-pointer"
+            className="p-2.5 rounded-xl bg-[#071B35]/90 border border-white/15 hover:border-[#B8F34A]/60 flex flex-col items-center justify-center gap-1 text-center min-h-[56px] cursor-pointer"
           >
             <Shield className="w-4 h-4 text-[#B8F34A]" />
-            <span className="font-game font-bold text-[11px] text-white/90 leading-tight">
+            <span className="font-game font-bold text-[10px] xs:text-[11px] text-white/90 leading-tight">
               Franchise Guide
             </span>
           </button>
@@ -288,10 +283,10 @@ export default function HomePage() {
           <button
             type="button"
             onClick={handleOpenProfile}
-            className="p-2.5 rounded-xl bg-[#071B35]/90 border border-white/15 hover:border-[#35C5E8]/60 flex flex-col items-center justify-center gap-1 text-center min-h-[58px] cursor-pointer"
+            className="p-2.5 rounded-xl bg-[#071B35]/90 border border-white/15 hover:border-[#35C5E8]/60 flex flex-col items-center justify-center gap-1 text-center min-h-[56px] cursor-pointer"
           >
             <Settings className="w-4 h-4 text-[#35C5E8]" />
-            <span className="font-game font-bold text-[11px] text-white/90 leading-tight">
+            <span className="font-game font-bold text-[10px] xs:text-[11px] text-white/90 leading-tight">
               Settings
             </span>
           </button>

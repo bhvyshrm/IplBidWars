@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Gavel,
   Clock,
@@ -76,6 +76,14 @@ export function GameBiddingPanel({
   onDemoNextPlayer,
 }: GameBiddingPanelProps) {
   const { playSound } = useAudio();
+  const [bidCooldownActive, setBidCooldownActive] = useState(false);
+  const cooldownRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (cooldownRef.current) clearTimeout(cooldownRef.current);
+    };
+  }, []);
 
   const activeIncrement =
     currentBid !== null ? getNextBidIncrement(currentBid) : 0;
@@ -118,7 +126,16 @@ export function GameBiddingPanel({
     bidDisabledReason = `Insufficient purse (Need ${formatCrores(nextValidBid)}, Have ${formatCrores(userFranchise.purse)})`;
   }
 
-  const canBid = !bidDisabledReason && !isSubmitting && isLotActive;
+  const canBid =
+    !bidDisabledReason && !isSubmitting && !bidCooldownActive && isLotActive;
+
+  const handleSafePlaceBid = () => {
+    if (!canBid) return;
+    setBidCooldownActive(true);
+    if (cooldownRef.current) clearTimeout(cooldownRef.current);
+    cooldownRef.current = setTimeout(() => setBidCooldownActive(false), 400);
+    onPlaceBid();
+  };
   const canPass =
     isLotActive &&
     Boolean(userFranchise) &&
@@ -317,10 +334,7 @@ export function GameBiddingPanel({
           <button
             type="button"
             disabled={!canBid}
-            onClick={() => {
-              if (!canBid) return;
-              onPlaceBid();
-            }}
+            onClick={handleSafePlaceBid}
             onMouseEnter={() => {
               if (canBid) playSound('button-hover');
             }}

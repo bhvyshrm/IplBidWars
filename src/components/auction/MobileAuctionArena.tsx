@@ -24,6 +24,7 @@ import {
   Pause,
   Play,
   SkipForward,
+  Sliders,
   Swords,
   Users,
   Wallet,
@@ -131,7 +132,7 @@ export function MobileAuctionArena({
   onCopyRoomCode,
   onRequestExit,
 }: MobileAuctionArenaProps) {
-  const { playSound } = useAudio();
+  const { playSound, setIsSettingsOpen } = useAudio();
   const [showActivitySheet, setShowActivitySheet] = useState(false);
   const [showScoutSheet, setShowScoutSheet] = useState(false);
   const [showMenuSheet, setShowMenuSheet] = useState(false);
@@ -283,7 +284,7 @@ export function MobileAuctionArena({
             aria-label="Exit auction"
           >
             <ArrowLeft className="w-4 h-4 text-[#FF5D68]" />
-            <span>EXIT</span>
+            <span className="hidden xs:inline">EXIT</span>
           </button>
 
           {/* Center: Status + Set & Progress */}
@@ -353,7 +354,7 @@ export function MobileAuctionArena({
                 </button>
               )}
 
-            <AudioControlPill compact />
+            <AudioControlPill compact hideSettingsButton />
 
             <button
               type="button"
@@ -392,7 +393,7 @@ export function MobileAuctionArena({
       {/* PORTRAIT ARENA BODY (Visible in Portrait Only)    */}
       {/* ================================================= */}
       <main
-        className={`flex-1 px-3 pt-2.5 space-y-2.5 landscape:hidden ${
+        className={`flex-1 w-full md:max-w-3xl md:mx-auto px-2.5 xs:px-3 pt-2.5 space-y-2.5 landscape:hidden ${
           isDemo || isSinglePlayer ? 'pb-[168px]' : 'pb-[132px]'
         }`}
       >
@@ -447,7 +448,7 @@ export function MobileAuctionArena({
           <div className="flex items-center gap-3">
             {/* Avatar Card */}
             <div
-              className="relative w-24 h-28 xs:w-28 xs:h-32 rounded-2xl border-2 border-[#35C5E8]/55 flex items-center justify-center shrink-0 overflow-hidden animate-avatar-pop"
+              className="relative w-20 h-24 xs:w-28 xs:h-32 rounded-2xl border-2 border-[#35C5E8]/55 flex items-center justify-center shrink-0 overflow-hidden animate-avatar-pop"
               style={{
                 background: `linear-gradient(180deg, ${
                   activePlayer.accentColor || '#35C5E8'
@@ -543,13 +544,13 @@ export function MobileAuctionArena({
                   ? 'CURRENT HIGHEST BID'
                   : 'OPENING BID'}
               </span>
-              <div className="flex items-baseline gap-2 mt-0.5">
+              <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 mt-0.5">
                 <span
                   key={flashKey}
-                  className={`font-numbers font-black text-2xl xs:text-3xl leading-none ${
+                  className={`font-numbers font-black text-2xl xs:text-3xl leading-none whitespace-nowrap ${
                     auction.currentBid !== null
                       ? 'text-[#B8F34A] animate-bid-flash'
-                      : 'text-white/75'
+                      : 'text-white/80'
                   }`}
                 >
                   {auction.currentBid !== null
@@ -557,7 +558,7 @@ export function MobileAuctionArena({
                     : formatCrores(activePlayer.basePrice)}
                 </span>
                 {auction.currentBid === null && (
-                  <span className="text-[10px] font-game text-white/55 uppercase">
+                  <span className="text-[10px] font-game text-white/55 uppercase whitespace-nowrap">
                     No bids yet
                   </span>
                 )}
@@ -815,7 +816,8 @@ export function MobileAuctionArena({
       {/* ================================================= */}
       {/* E. FIXED BOTTOM BIDDING CONTROLS (PORTRAIT ONLY)  */}
       {/* ================================================= */}
-      <div className="landscape:hidden fixed bottom-0 inset-x-0 z-30 bg-[#051020]/96 border-t-2 border-[#35C5E8]/35 backdrop-blur-lg px-3 pt-2 pb-[max(0.65rem,env(safe-area-inset-bottom))] shadow-[0_-12px_36px_rgba(0,0,0,0.85)] space-y-1.5">
+      <div className="landscape:hidden fixed bottom-0 inset-x-0 z-30 bg-[#051020]/96 border-t-2 border-[#35C5E8]/35 backdrop-blur-lg px-3 pt-2 pb-[max(0.65rem,env(safe-area-inset-bottom))] shadow-[0_-12px_36px_rgba(0,0,0,0.85)]">
+        <div className="w-full md:max-w-3xl md:mx-auto space-y-1.5">
         {/* Status / Feedback Pill */}
         {feedbackBanner ? (
           <div
@@ -940,6 +942,7 @@ export function MobileAuctionArena({
             )}
           </div>
         )}
+        </div>
       </div>
 
       {/* ================================================= */}
@@ -1306,17 +1309,31 @@ export function MobileAuctionArena({
             </button>
           </div>
 
-          <button
-            type="button"
-            onClick={() => {
-              setShowMenuSheet(false);
-              onOpenFeedback();
-            }}
-            className="w-full p-3 rounded-2xl bg-[#0B1E38] border border-white/15 flex items-center justify-center gap-2 text-xs font-game font-bold text-white/80 cursor-pointer"
-          >
-            <MessageSquarePlus className="w-4 h-4 text-[#35C5E8]" />
-            <span>SEND FEEDBACK</span>
-          </button>
+          <div className="grid grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                setShowMenuSheet(false);
+                setIsSettingsOpen(true);
+              }}
+              className="p-3 rounded-2xl bg-[#0B1E38] border border-white/15 flex items-center justify-center gap-2 text-xs font-game font-bold text-white/85 cursor-pointer"
+            >
+              <Sliders className="w-4 h-4 text-[#FFC94A]" />
+              <span>SOUND MIXER</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowMenuSheet(false);
+                onOpenFeedback();
+              }}
+              className="p-3 rounded-2xl bg-[#0B1E38] border border-white/15 flex items-center justify-center gap-2 text-xs font-game font-bold text-white/85 cursor-pointer"
+            >
+              <MessageSquarePlus className="w-4 h-4 text-[#35C5E8]" />
+              <span>FEEDBACK</span>
+            </button>
+          </div>
         </div>
       </BottomSheet>
     </div>
