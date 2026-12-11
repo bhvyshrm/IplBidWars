@@ -756,9 +756,26 @@ export function LiveAuctionControlRoom({
         if (!prev || prev.status !== 'ACTIVE' || prev.remainingSeconds <= 0) {
           return prev;
         }
-        const nextSec = Math.max(0, prev.remainingSeconds - 1);
+        const expiresAtMs = prev.timerExpiresAt
+          ? Date.parse(prev.timerExpiresAt)
+          : NaN;
+        const nextSec = !Number.isNaN(expiresAtMs)
+          ? Math.max(
+              0,
+              Math.ceil(
+                (expiresAtMs - (Date.now() + serverClockOffsetMsRef.current)) /
+                  1000
+              )
+            )
+          : Math.max(0, prev.remainingSeconds - 1);
+
+        if (nextSec === prev.remainingSeconds) {
+          return prev;
+        }
+
+        const urgentThreshold = Math.max(4, Math.floor(prev.timerDuration * 0.4));
         const hammerStage: 0 | 1 | 2 =
-          nextSec <= 3 ? 2 : nextSec <= 6 ? 1 : 0;
+          nextSec <= 3 ? 2 : nextSec <= urgentThreshold ? 1 : 0;
 
         return {
           ...prev,
@@ -766,7 +783,7 @@ export function LiveAuctionControlRoom({
           hammerStage,
         };
       });
-    }, 1000);
+    }, 500);
 
     return () => clearInterval(timer);
   }, [isSinglePlayerTimerActive, auction?.currentPlayerId]);
@@ -2406,6 +2423,8 @@ export function LiveAuctionControlRoom({
         onSinglePlayerDropHammer={
           isSinglePlayer ? handleSinglePlayerDropHammer : undefined
         }
+        onNextPlayer={!isDemo && isHost ? handleNextPlayer : undefined}
+        onReAuction={!isDemo && isHost ? handleReauction : undefined}
         onSimulateRivalBid={isDemo ? handleDemoRivalBid : undefined}
         onDemoDropHammer={isDemo ? handleDemoEndLotNow : undefined}
         onDemoNextPlayer={isDemo ? handleNextPlayer : undefined}
@@ -2714,6 +2733,7 @@ export function LiveAuctionControlRoom({
               isConnected={isSinglePlayer ? true : connectionStatus === 'connected'}
               isDemo={isDemo}
               isSinglePlayer={isSinglePlayer}
+              isHost={isHost}
               isSubmitting={isSubmitting}
               feedbackBanner={feedbackBanner}
               onPlaceBid={handlePlaceBid}
@@ -2721,6 +2741,8 @@ export function LiveAuctionControlRoom({
               onSinglePlayerDropHammer={
                 isSinglePlayer ? handleSinglePlayerDropHammer : undefined
               }
+              onNextPlayer={!isDemo && isHost ? handleNextPlayer : undefined}
+              onReAuction={!isDemo && isHost ? handleReauction : undefined}
               onSimulateRivalBid={isDemo ? handleDemoRivalBid : undefined}
               onDemoDropHammer={isDemo ? handleDemoEndLotNow : undefined}
               onDemoNextPlayer={isDemo ? handleNextPlayer : undefined}

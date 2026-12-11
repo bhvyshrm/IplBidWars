@@ -79,6 +79,8 @@ interface MobileAuctionArenaProps {
   onPass: () => void;
   onTogglePause: () => void;
   onSinglePlayerDropHammer?: () => void;
+  onNextPlayer?: () => void;
+  onReAuction?: () => void;
   onSimulateRivalBid?: () => void;
   onDemoDropHammer?: () => void;
   onDemoNextPlayer?: () => void;
@@ -119,6 +121,8 @@ export function MobileAuctionArena({
   onPass,
   onTogglePause,
   onSinglePlayerDropHammer,
+  onNextPlayer,
+  onReAuction,
   onSimulateRivalBid,
   onDemoDropHammer,
   onDemoNextPlayer,
@@ -906,6 +910,34 @@ export function MobileAuctionArena({
           </div>
         )}
 
+        {/* Host Next Player / Re-Auction (visible if Sold/Unsold overlay was dismissed) */}
+        {!isDemo &&
+          isHost &&
+          (auction.status === 'SOLD' || auction.status === 'UNSOLD') &&
+          onNextPlayer && (
+            <div className="flex items-center justify-between gap-2 pt-0.5">
+              {auction.status === 'UNSOLD' && onReAuction && (
+                <button
+                  type="button"
+                  disabled={isSubmitting}
+                  onClick={onReAuction}
+                  className="py-1.5 px-3 rounded-lg bg-[#FF8138]/20 border border-[#FF8138]/55 text-[#FF8138] font-game font-black text-[10px] uppercase cursor-pointer disabled:opacity-40"
+                >
+                  RE-AUCTION
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={onNextPlayer}
+                className="flex-1 py-1.5 px-3 rounded-lg bg-[#35C5E8]/20 border border-[#35C5E8]/55 text-[#35C5E8] font-game font-black text-[11px] uppercase flex items-center justify-center gap-1 cursor-pointer disabled:opacity-40"
+              >
+                <span>NEXT PLAYER</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
+
         {/* Demo Mode Controls */}
         {isDemo && (
           <div className="grid grid-cols-3 gap-1.5 pt-0.5">
@@ -1154,6 +1186,20 @@ export function MobileAuctionArena({
                   HAMMER
                 </button>
               )}
+              {!isDemo &&
+                isHost &&
+                (auction.status === 'SOLD' || auction.status === 'UNSOLD') &&
+                onNextPlayer && (
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={onNextPlayer}
+                    className="arcade-btn arcade-btn-cyan px-2.5 py-2 text-[10px] min-h-[38px] flex items-center gap-1"
+                  >
+                    <span>NEXT</span>
+                    <ArrowRight className="w-3 h-3" />
+                  </button>
+                )}
             </div>
           </div>
         </div>

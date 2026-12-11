@@ -39,11 +39,14 @@ interface GameBiddingPanelProps {
   isConnected: boolean;
   isDemo: boolean;
   isSinglePlayer?: boolean;
+  isHost?: boolean;
   isSubmitting?: boolean;
   feedbackBanner?: { type: 'success' | 'error' | 'info'; message: string } | null;
   onPlaceBid: () => void;
   onPass: () => void;
   onSinglePlayerDropHammer?: () => void;
+  onNextPlayer?: () => void;
+  onReAuction?: () => void;
   // Demo-only simulation controls
   onSimulateRivalBid?: () => void;
   onDemoDropHammer?: () => void;
@@ -66,11 +69,14 @@ export function GameBiddingPanel({
   isConnected,
   isDemo,
   isSinglePlayer = false,
+  isHost = false,
   isSubmitting = false,
   feedbackBanner,
   onPlaceBid,
   onPass,
   onSinglePlayerDropHammer,
+  onNextPlayer,
+  onReAuction,
   onSimulateRivalBid,
   onDemoDropHammer,
   onDemoNextPlayer,
@@ -427,6 +433,41 @@ export function GameBiddingPanel({
           )}
         </div>
       )}
+
+      {/* 4b. Host Lot-Resolved Controls (visible if Sold/Unsold overlay was dismissed) */}
+      {!isDemo &&
+        isHost &&
+        (auctionStatus === 'SOLD' || auctionStatus === 'UNSOLD') &&
+        onNextPlayer && (
+          <div className="mt-3.5 pt-3 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[10px] font-game font-black uppercase tracking-wider text-[#FFC94A]">
+              {auctionStatus === 'SOLD'
+                ? 'LOT SOLD • READY FOR NEXT PLAYER'
+                : 'LOT UNSOLD • ADVANCE OR RE-AUCTION'}
+            </span>
+            <div className="flex items-center gap-2">
+              {auctionStatus === 'UNSOLD' && onReAuction && (
+                <button
+                  type="button"
+                  disabled={isSubmitting}
+                  onClick={onReAuction}
+                  className="arcade-btn arcade-btn-orange px-3.5 py-1.5 text-xs disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                >
+                  RE-AUCTION
+                </button>
+              )}
+              <button
+                type="button"
+                disabled={isSubmitting}
+                onClick={onNextPlayer}
+                className="arcade-btn arcade-btn-cyan px-4 py-1.5 text-xs flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+              >
+                <span>NEXT PLAYER</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
 
       {/* 5. Demo-Only Simulator Bar */}
       {isDemo && (
