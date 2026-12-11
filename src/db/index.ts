@@ -1,6 +1,7 @@
 import { createRequire } from 'node:module';
 import { Pool, neonConfig } from '@neondatabase/serverless';
 import { drizzle, type NeonDatabase } from 'drizzle-orm/neon-serverless';
+import { getNeonPostgresUrl } from '@/lib/neon-env';
 import * as schema from './schema';
 
 export type AppDatabase = NeonDatabase<typeof schema>;
@@ -50,12 +51,7 @@ export function getDb(): AppDatabase {
     return globalForDb.__iplBidWarsTestDb;
   }
 
-  const connectionString = process.env.DATABASE_URL?.trim();
-  if (!connectionString) {
-    throw new Error(
-      'DATABASE_URL environment variable is not set. Configure your Neon PostgreSQL connection string.'
-    );
-  }
+  const connectionString = getNeonPostgresUrl();
 
   if (globalForDb.__iplBidWarsDb && globalForDb.__iplBidWarsPoolUrl === connectionString) {
     return globalForDb.__iplBidWarsDb;

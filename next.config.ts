@@ -1,7 +1,7 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  serverExternalPackages: ['ws'],
+  serverExternalPackages: ['ws', '@neon/config', 'jiti'],
 };
 
 export default nextConfig;

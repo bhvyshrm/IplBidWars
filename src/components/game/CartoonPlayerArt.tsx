@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useId } from 'react';
+import React, { useEffect, useId, useState } from 'react';
 import type { PlayerRole } from '@/lib/types';
 import {
   generateDeterministicAvatarConfig,
@@ -14,6 +14,7 @@ interface CartoonPlayerArtProps {
   playerTier?: string | null;
   cappedStatus?: string | null;
   avatarConfig?: CartoonAvatarConfig | null;
+  profileImageUrl?: string | null;
   accentColor?: string;
   size?: 'xs' | 'sm' | 'md' | 'lg' | 'hero';
   isOverseas?: boolean;
@@ -27,12 +28,18 @@ export function CartoonPlayerArt({
   playerTier,
   cappedStatus,
   avatarConfig,
+  profileImageUrl,
   accentColor,
   size = 'hero',
   isOverseas = false,
   showJerseyNumber = true,
 }: CartoonPlayerArtProps) {
   const reactUid = useId().replace(/:/g, '');
+  const [imageFailed, setImageFailed] = useState(false);
+
+  useEffect(() => {
+    setImageFailed(false);
+  }, [profileImageUrl]);
   const config =
     avatarConfig ??
     generateDeterministicAvatarConfig({
@@ -463,6 +470,23 @@ export function CartoonPlayerArt({
       </g>
     );
   };
+
+  if (profileImageUrl && !imageFailed) {
+    return (
+      <div
+        className={`relative ${sizeClasses} flex items-center justify-center select-none overflow-hidden rounded-xl`}
+        data-avatar-id={config.avatarId}
+      >
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img
+          src={profileImageUrl}
+          alt={name}
+          onError={() => setImageFailed(true)}
+          className="w-full h-full object-cover object-top"
+        />
+      </div>
+    );
+  }
 
   return (
     <div

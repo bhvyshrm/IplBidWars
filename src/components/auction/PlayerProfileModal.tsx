@@ -124,6 +124,7 @@ export function PlayerProfileModal({
                 playerTier={player.playerTier}
                 cappedStatus={player.cappedStatus}
                 avatarConfig={player.avatarConfig}
+                profileImageUrl={player.profileImageUrl}
                 accentColor={player.accentColor}
                 size="lg"
                 isOverseas={player.isOverseas}

@@ -14,6 +14,7 @@ import {
   loginAdminSessionApi,
   logoutAdminSessionApi,
   updatePlayerApi,
+  uploadPlayerImageApi,
 } from '@/lib/api/players-client';
 import type { PublicPlayerRecord } from '@/lib/services/player-service';
 import type { PlayerCategoryRole } from '@/db/schema';
@@ -35,6 +36,7 @@ import {
   Search,
   ShieldCheck,
   Unlock,
+  Upload,
   UserCheck,
   UserX,
   X,
@@ -111,6 +113,7 @@ export default function AdminPlayersPage() {
   );
   const [formState, setFormState] = useState<PlayerFormState>(EMPTY_FORM);
   const [isSaving, setIsSaving] = useState<boolean>(false);
+  const [isUploadingImage, setIsUploadingImage] = useState<boolean>(false);
   const [togglingId, setTogglingId] = useState<string | null>(null);
 
   const [banner, setBanner] = useState<{
@@ -253,6 +256,34 @@ export default function AdminPlayersPage() {
       );
     } finally {
       setIsSaving(false);
+    }
+  };
+
+  const handleImageFileSelect = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setIsUploadingImage(true);
+    try {
+      const uploaded = await uploadPlayerImageApi(file);
+      setFormState((s) => ({
+        ...s,
+        profileImageUrl: uploaded.url,
+      }));
+      showNotice(
+        'success',
+        `Uploaded image to Neon Object Storage (${uploaded.key}).`
+      );
+    } catch (err) {
+      showNotice(
+        'error',
+        err instanceof Error ? err.message : 'Failed to upload image.'
+      );
+    } finally {
+      setIsUploadingImage(false);
     }
   };
 
@@ -568,6 +599,7 @@ export default function AdminPlayersPage() {
                               playerTier={p.playerTier}
                               cappedStatus={p.cappedStatus}
                               avatarConfig={p.avatarConfig}
+                              profileImageUrl={p.profileImageUrl}
                               size="xs"
                               isOverseas={p.isOverseas}
                             />
@@ -884,18 +916,31 @@ export default function AdminPlayersPage() {
                   <label className="block font-game font-bold uppercase text-white/70 mb-1">
                     Profile Image URL (Optional)
                   </label>
-                  <input
-                    type="text"
-                    placeholder="https://..."
-                    value={formState.profileImageUrl}
-                    onChange={(e) =>
-                      setFormState((s) => ({
-                        ...s,
-                        profileImageUrl: e.target.value,
-                      }))
-                    }
-                    className="w-full bg-[#071B35] border border-white/20 rounded-xl px-3 py-2 text-white outline-none focus:border-[#35C5E8]"
-                  />
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      placeholder="https://... or upload to Neon Storage"
+                      value={formState.profileImageUrl}
+                      onChange={(e) =>
+                        setFormState((s) => ({
+                          ...s,
+                          profileImageUrl: e.target.value,
+                        }))
+                      }
+                      className="w-full bg-[#071B35] border border-white/20 rounded-xl px-3 py-2 text-white outline-none focus:border-[#35C5E8]"
+                    />
+                    <label className="arcade-btn arcade-btn-cyan px-3 py-2 text-[11px] shrink-0 cursor-pointer inline-flex items-center gap-1.5">
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>{isUploadingImage ? 'UPLOADING...' : 'UPLOAD'}</span>
+                      <input
+                        type="file"
+                        accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+                        onChange={handleImageFileSelect}
+                        disabled={isUploadingImage}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
                 </div>
               </div>
 

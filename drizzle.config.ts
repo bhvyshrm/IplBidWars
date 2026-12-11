@@ -14,7 +14,9 @@ export default defineConfig({
   out: './drizzle',
   dialect: 'postgresql',
   dbCredentials: {
+    // Prefer direct (unpooled) connection string for Drizzle schema migrations/pushes
     url:
+      process.env.DATABASE_URL_UNPOOLED?.trim() ||
       process.env.DATABASE_URL?.trim() ||
       'postgresql://postgres:postgres@localhost:5432/ipl_bid_wars',
   },

@@ -11,6 +11,11 @@ import {
   type GameplayEventType,
 } from '@/db/schema';
 import {
+  getNeonBranchMetadata,
+  isNeonStorageConfigured,
+  NEON_UPLOADS_BUCKET,
+} from '@/lib/neon-env';
+import {
   validateDatabaseReadiness,
   type DatabaseReadinessCode,
 } from '@/lib/services/db-readiness';
@@ -78,11 +83,17 @@ export async function getSystemHealthSummary(): Promise<{
   dbLatencyMs: number;
   playersCount: number;
   availablePlayersCount: number;
+  neonBranch: string | null;
+  objectStorage: {
+    configured: boolean;
+    bucket: string;
+  };
   message: string;
   uptimeSec: number;
   timestamp: string;
 }> {
   const report = await validateDatabaseReadiness();
+  const branch = getNeonBranchMetadata();
   return {
     ok: report.ok,
     status: report.status,
@@ -95,6 +106,11 @@ export async function getSystemHealthSummary(): Promise<{
     dbLatencyMs: report.dbLatencyMs,
     playersCount: report.playersCount,
     availablePlayersCount: report.availablePlayersCount,
+    neonBranch: branch.branchName,
+    objectStorage: {
+      configured: isNeonStorageConfigured(),
+      bucket: NEON_UPLOADS_BUCKET,
+    },
     message: report.message,
     uptimeSec: Math.round(process.uptime()),
     timestamp: new Date().toISOString(),

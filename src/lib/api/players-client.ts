@@ -103,3 +103,31 @@ export function logoutAdminSessionApi(): Promise<{ authenticated: boolean }> {
     method: 'DELETE',
   });
 }
+
+export async function uploadPlayerImageApi(file: File): Promise<{
+  ok: boolean;
+  bucket: string;
+  key: string;
+  url: string;
+  signedUrl: string;
+}> {
+  const formData = new FormData();
+  formData.append('file', file);
+  formData.append('folder', 'players');
+
+  const response = await fetch('/api/storage/upload', {
+    method: 'POST',
+    credentials: 'include',
+    body: formData,
+  });
+
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new PlayerApiError(
+      data?.error || 'Image upload failed. Please try again.',
+      response.status,
+      data?.code || 'UPLOAD_ERROR'
+    );
+  }
+  return data;
+}
