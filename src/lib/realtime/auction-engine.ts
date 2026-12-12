@@ -3,9 +3,11 @@ import {
   calculateNextValidBid,
   croresToInr,
   croresToLakhs,
+  formatCroresShort,
   getNextBidIncrement,
   isMainSetCode,
   lakhsToCrores,
+  MAX_OVERSEAS_PLAYERS,
 } from '@/lib/auction-rules';
 import { getFranchiseById } from '@/lib/franchises';
 import {
@@ -45,14 +47,6 @@ function formatTimeNow(): string {
 
 function roundCrores(val: number): number {
   return lakhsToCrores(croresToLakhs(val));
-}
-
-function formatCrShort(val: number): string {
-  const lakhs = croresToLakhs(val);
-  if (lakhs < 100 && lakhs > 0) {
-    return `₹${lakhs} L`;
-  }
-  return `₹${(lakhs / 100).toFixed(2)} Cr`;
 }
 
 export interface AuctionActionSuccess {
@@ -106,7 +100,7 @@ export function createInitialFranchisesFromRoom(
       spentInr: 0,
       totalSlots: room.maxSquad,
       minSquad: room.minSquad,
-      maxOverseas: 8,
+      maxOverseas: MAX_OVERSEAS_PLAYERS,
       slotsFilled: 0,
       overseasFilled: 0,
       purchasedPlayers: [],
@@ -135,7 +129,7 @@ export function createInitialAuctionState(
     playerId: firstPlayer.id,
     playerName: firstPlayer.name,
     amount: firstPlayer.basePrice,
-    message: `Auction opened for ${firstPlayer.name} at base price ${formatCrShort(firstPlayer.basePrice)}.`,
+    message: `Auction opened for ${firstPlayer.name} at base price ${formatCroresShort(firstPlayer.basePrice)}.`,
   };
 
   return {
@@ -284,7 +278,7 @@ export class AuctionEngineManager {
         spentInr: 0,
         totalSlots: room.maxSquad,
         minSquad: room.minSquad,
-        maxOverseas: 8,
+        maxOverseas: MAX_OVERSEAS_PLAYERS,
         slotsFilled: 0,
         overseasFilled: 0,
         purchasedPlayers: [],
@@ -463,7 +457,7 @@ export class AuctionEngineManager {
         return {
           ok: false,
           code: 'STALE_BID',
-          error: `Bid updated! Next valid bid is ${formatCrShort(requiredBid)}.`,
+          error: `Bid updated! Next valid bid is ${formatCroresShort(requiredBid)}.`,
         };
       }
 
@@ -495,8 +489,8 @@ export class AuctionEngineManager {
           sequenceInLot: latestBidRecord?.sequenceInLot,
           message:
             prevBid === null
-              ? `${bidderName} (${franchise.shortName}) opened bidding at ${formatCrShort(requiredBid)}`
-              : `${bidderName} (${franchise.shortName}) bid ${formatCrShort(requiredBid)} (from ${formatCrShort(prevBid)})`,
+              ? `${bidderName} (${franchise.shortName}) opened bidding at ${formatCroresShort(requiredBid)}`
+              : `${bidderName} (${franchise.shortName}) bid ${formatCroresShort(requiredBid)} (from ${formatCroresShort(prevBid)})`,
         });
         return { ok: true, auction: this.cloneState(entry.state) };
       }
@@ -522,7 +516,7 @@ export class AuctionEngineManager {
         return {
           ok: false,
           code: 'INSUFFICIENT_PURSE',
-          error: `Insufficient purse! Need ${formatCrShort(requiredBid)}, remaining ${formatCrShort(franchise.purse)}.`,
+          error: `Insufficient purse! Need ${formatCroresShort(requiredBid)}, remaining ${formatCroresShort(franchise.purse)}.`,
         };
       }
 
@@ -548,8 +542,8 @@ export class AuctionEngineManager {
         amount: requiredBid,
         message:
           prevBid === null
-            ? `${franchise.shortName} opened bidding at ${formatCrShort(requiredBid)}`
-            : `${franchise.shortName} bid ${formatCrShort(requiredBid)} (from ${formatCrShort(prevBid)})`,
+            ? `${franchise.shortName} opened bidding at ${formatCroresShort(requiredBid)}`
+            : `${franchise.shortName} bid ${formatCroresShort(requiredBid)} (from ${formatCroresShort(prevBid)})`,
       });
 
       state.updatedAt = new Date().toISOString();
@@ -732,7 +726,7 @@ export class AuctionEngineManager {
               playerId: nextP.id,
               playerName: nextP.name,
               amount: nextP.basePrice,
-              message: `Auction opened for ${nextP.name} (${nextP.playerCode ?? `Set ${nextP.setCode}`}) at base price ${formatCrShort(nextP.basePrice)}.`,
+              message: `Auction opened for ${nextP.name} (${nextP.playerCode ?? `Set ${nextP.setCode}`}) at base price ${formatCroresShort(nextP.basePrice)}.`,
             });
           }
         }
@@ -778,7 +772,7 @@ export class AuctionEngineManager {
         playerId: nextCatalogPlayer.id,
         playerName: nextCatalogPlayer.name,
         amount: nextCatalogPlayer.basePrice,
-        message: `Auction opened for ${nextCatalogPlayer.name} at base price ${formatCrShort(nextCatalogPlayer.basePrice)}.`,
+        message: `Auction opened for ${nextCatalogPlayer.name} at base price ${formatCroresShort(nextCatalogPlayer.basePrice)}.`,
       });
 
       state.updatedAt = new Date().toISOString();
@@ -840,7 +834,7 @@ export class AuctionEngineManager {
             playerId: nextP.id,
             playerName: nextP.name,
             amount: nextP.basePrice,
-            message: `Entered Set ${setCode} — Auction opened for ${nextP.name} (${nextP.playerCode ?? `Set ${setCode}`}) at ${formatCrShort(nextP.basePrice)}.`,
+            message: `Entered Set ${setCode} — Auction opened for ${nextP.name} (${nextP.playerCode ?? `Set ${setCode}`}) at ${formatCroresShort(nextP.basePrice)}.`,
           });
         }
         return { ok: true, auction: this.cloneState(entry.state) };
@@ -915,7 +909,7 @@ export class AuctionEngineManager {
         playerId: nextCatalogPlayer.id,
         playerName: nextCatalogPlayer.name,
         amount: nextCatalogPlayer.basePrice,
-        message: `Entered Set ${setCode} — Auction opened for ${nextCatalogPlayer.name} at ${formatCrShort(nextCatalogPlayer.basePrice)}.`,
+        message: `Entered Set ${setCode} — Auction opened for ${nextCatalogPlayer.name} at ${formatCroresShort(nextCatalogPlayer.basePrice)}.`,
       });
 
       state.updatedAt = new Date().toISOString();
@@ -972,7 +966,7 @@ export class AuctionEngineManager {
           playerId: catalogPlayer.id,
           playerName: catalogPlayer.name,
           amount: catalogPlayer.basePrice,
-          message: `${catalogPlayer.name} brought back to the block at ${formatCrShort(catalogPlayer.basePrice)}.`,
+          message: `${catalogPlayer.name} brought back to the block at ${formatCroresShort(catalogPlayer.basePrice)}.`,
         });
         return { ok: true, auction: this.cloneState(entry.state) };
       }
@@ -1001,7 +995,7 @@ export class AuctionEngineManager {
         playerId: catalogPlayer.id,
         playerName: catalogPlayer.name,
         amount: catalogPlayer.basePrice,
-        message: `${catalogPlayer.name} brought back to the block at ${formatCrShort(catalogPlayer.basePrice)}.`,
+        message: `${catalogPlayer.name} brought back to the block at ${formatCroresShort(catalogPlayer.basePrice)}.`,
       });
 
       state.updatedAt = new Date().toISOString();
@@ -1175,7 +1169,7 @@ export class AuctionEngineManager {
         franchiseId: winner?.id,
         actorName: winner?.shortName,
         amount: outcome.price,
-        message: `SOLD! ${outcome.playerName} acquired by ${winner?.name ?? 'Winner'} for ${formatCrShort(outcome.price)}.`,
+        message: `SOLD! ${outcome.playerName} acquired by ${winner?.name ?? 'Winner'} for ${formatCroresShort(outcome.price)}.`,
       });
     } else {
       const setONote = outcome.addedToSetO
@@ -1273,7 +1267,7 @@ export class AuctionEngineManager {
           basePriceInr:
             catalogPlayer.basePriceInr ??
             croresToLakhs(catalogPlayer.basePrice) * 100_000,
-          auctionRemarks: `Marked Unsold at ${formatCrShort(catalogPlayer.basePrice)}.`,
+          auctionRemarks: `Marked Unsold at ${formatCroresShort(catalogPlayer.basePrice)}.`,
           createdAt: new Date().toISOString(),
         });
         addedToSetO = true;

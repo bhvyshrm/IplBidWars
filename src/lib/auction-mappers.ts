@@ -2,9 +2,11 @@ import type { AuctionPlayerStatus, PlayerCategoryRole } from '@/db/schema';
 import {
   calculateNextValidBid,
   croresToInr,
+  formatCroresShort,
   getNextBidIncrement,
   getPriceTierFromBasePrice,
   inrToCrores,
+  MAX_OVERSEAS_PLAYERS,
 } from '@/lib/auction-rules';
 import { generateDeterministicAvatarConfig } from '@/lib/avatar-system';
 import type {
@@ -123,12 +125,6 @@ function mapSessionStatusToLiveStatus(
   return 'ACTIVE';
 }
 
-function formatCroresShort(val: number): string {
-  const lakhs = Math.round(val * 100);
-  if (lakhs < 100 && lakhs > 0) return `₹${lakhs} L`;
-  return `₹${(lakhs / 100).toFixed(2)} Cr`;
-}
-
 export function mapSessionToAuctionStateSnapshot(
   session: PublicAuctionSessionSnapshot
 ): AuctionStateSnapshot {
@@ -183,7 +179,7 @@ export function mapSessionToAuctionStateSnapshot(
       spentInr,
       totalSlots: session.maxSquadSize,
       minSquad: session.minSquadSize,
-      maxOverseas: 8,
+      maxOverseas: MAX_OVERSEAS_PLAYERS,
       slotsFilled: f.playersPurchased,
       overseasFilled,
       purchasedPlayers: purchases.map(({ playerId, price }) => ({

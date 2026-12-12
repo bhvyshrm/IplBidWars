@@ -9,7 +9,7 @@ for (const envFile of ['.env.local', '.env']) {
   }
 }
 
-validateDatabaseReadiness()
+validateDatabaseReadiness(undefined, { forceRefresh: true })
   .then((report) => {
     console.log(JSON.stringify(report, null, 2));
     process.exit(report.ok ? 0 : 1);

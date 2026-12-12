@@ -422,6 +422,7 @@ export async function processPendingAiTurnInSession(
             expectedAmount: nextValidBidCrores,
             overrideAiDelayMs: options?.forceImmediate ? 0 : undefined,
             activityMetadata: decisionMetadata,
+            allFranchises,
           }
         );
 
@@ -429,9 +430,10 @@ export async function processPendingAiTurnInSession(
           return {
             ok: true,
             acted: true,
-            reason: 'AI_BID',
+            reason: bidRes.resolvedOutcome ? 'LOT_RESOLVED' : 'AI_BID',
             decision,
             session: bidRes.session,
+            resolvedOutcome: bidRes.resolvedOutcome,
           };
         }
         // If bid execution rejected (e.g. edge budget/limit), safely pass instead of stalling

@@ -7,6 +7,7 @@ import {
   auctionFranchiseStates,
   auctionPlayers,
   auctionSessions,
+  players,
 } from '@/db/schema';
 import { getRoomCookieName } from '@/lib/auth/guest-session';
 import { processPendingAiTurnInSession } from '@/lib/services/ai-auction-service';
@@ -15,6 +16,7 @@ import { POST as spBidRoute } from '@/app/api/single-player/[code]/bid/route';
 import { POST as spPassRoute } from '@/app/api/single-player/[code]/pass/route';
 import { POST as spResolveRoute } from '@/app/api/single-player/[code]/resolve/route';
 import { POST as spNextRoute } from '@/app/api/single-player/[code]/next/route';
+import { POST as spEnterSetRoute } from '@/app/api/single-player/[code]/enter-set/route';
 import { GET as getSpSessionRoute } from '@/app/api/single-player/[code]/route';
 
 describe('Phase 9 Play Against Computer Full End-to-End Scenario', () => {
@@ -254,5 +256,199 @@ describe('Phase 9 Play Against Computer Full End-to-End Scenario', () => {
       0
     );
     expect(totalSpentAfter).toBe(winningRow.spentInr);
+  });
+
+  it('enforces timer expiry, reconciles expired lots on reconnect, auto-resolves after all AI pass, and completes sets through final auction summary', async () => {
+    // Restrict pool to 2 short sets (Set G: 10 players, Set P: 10 players) to complete a full multi-set computer auction end-to-end
+    await db.update(players).set({ isAvailable: false });
+    await db.update(players).set({ isAvailable: true }).where(eq(players.setCode, 'G'));
+    await db.update(players).set({ isAvailable: true }).where(eq(players.setCode, 'P'));
+
+    const createRes = await createSpSessionRoute(
+      new NextRequest('http://localhost:3000/api/single-player/sessions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          playerName: 'FullJourneyBoss',
+          franchiseId: 'mi',
+          aiOpponentCount: 1,
+          difficulty: 'hard',
+          rulesAcknowledged: true,
+          initialSetCode: 'G',
+        }),
+      })
+    );
+    expect(createRes.status).toBe(201);
+    const created = await createRes.json();
+    const roomCode = created.room.code as string;
+    const roomId = created.room.id as string;
+    const sessionId = created.session.id as string;
+    const cookieVal = createRes.cookies.get(getRoomCookieName(roomCode))!.value;
+    const cookieHeader = `${getRoomCookieName(roomCode)}=${cookieVal}`;
+
+    // 1. Force the single AI opponent to pass (interestThreshold: 101), then human bids -> should auto-resolve SOLD immediately!
+    const aiPassTurn = await processPendingAiTurnInSession(roomId, {
+      forceImmediate: true,
+      configOverrides: { interestThreshold: 101 },
+    });
+    expect(aiPassTurn.ok).toBe(true);
+    if (aiPassTurn.ok) {
+      expect(aiPassTurn.reason).toBe('AI_PASS');
+    }
+
+    const basePriceLot1 = created.session.currentPlayer.basePrice as number;
+    const humanAutoWinRes = await spBidRoute(
+      new NextRequest(`http://localhost:3000/api/single-player/${roomCode}/bid`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', cookie: cookieHeader },
+        body: JSON.stringify({ expectedAmount: basePriceLot1 }),
+      }),
+      { params: Promise.resolve({ code: roomCode }) }
+    );
+    expect(humanAutoWinRes.status).toBe(200);
+    const humanAutoWinJson = await humanAutoWinRes.json();
+    expect(humanAutoWinJson.resolvedOutcome?.type).toBe('SOLD');
+    expect(humanAutoWinJson.resolvedOutcome?.winningFranchiseId).toBe('mi');
+    expect(humanAutoWinJson.auction.status).toBe('SOLD');
+
+    // Advance to Lot 2, simulate timer expiry in the past
+    const next2 = await spNextRoute(
+      new NextRequest(`http://localhost:3000/api/single-player/${roomCode}/next`, {
+        method: 'POST',
+        headers: { cookie: cookieHeader },
+        body: '{}',
+      }),
+      { params: Promise.resolve({ code: roomCode }) }
+    );
+    expect(next2.status).toBe(200);
+    const next2Json = await next2.json();
+    const lot2BasePrice = next2Json.session.currentPlayer.basePrice as number;
+
+    await db
+      .update(auctionSessions)
+      .set({ timerExpiresAt: new Date(Date.now() - 3_000) })
+      .where(eq(auctionSessions.id, sessionId));
+
+    // Late bid after timer expiry is rejected with TIMER_EXPIRED
+    const lateBidRes = await spBidRoute(
+      new NextRequest(`http://localhost:3000/api/single-player/${roomCode}/bid`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', cookie: cookieHeader },
+        body: JSON.stringify({ expectedAmount: lot2BasePrice }),
+      }),
+      { params: Promise.resolve({ code: roomCode }) }
+    );
+    expect(lateBidRes.status).toBe(400);
+    const lateBidJson = await lateBidRes.json();
+    expect(lateBidJson.code).toBe('TIMER_EXPIRED');
+
+    // Reconnecting via GET reconciles the expired lot atomically as UNSOLD
+    const reconnectRes = await getSpSessionRoute(
+      new NextRequest(`http://localhost:3000/api/single-player/${roomCode}`, {
+        method: 'GET',
+        headers: { cookie: cookieHeader },
+      }),
+      { params: Promise.resolve({ code: roomCode }) }
+    );
+    expect(reconnectRes.status).toBe(200);
+    const reconnectJson = await reconnectRes.json();
+    expect(reconnectJson.auction.status).toBe('UNSOLD');
+
+    // Complete remaining 8 lots of Set G -> transitions to set_completed with nextSetSummary = Set P
+    for (let i = 2; i < 10; i++) {
+      const adv = await spNextRoute(
+        new NextRequest(`http://localhost:3000/api/single-player/${roomCode}/next`, {
+          method: 'POST',
+          headers: { cookie: cookieHeader },
+          body: '{}',
+        }),
+        { params: Promise.resolve({ code: roomCode }) }
+      );
+      expect(adv.status).toBe(200);
+
+      // Let AI take a turn, then resolve lot
+      await processPendingAiTurnInSession(roomId, { forceImmediate: true });
+      await spResolveRoute(
+        new NextRequest(`http://localhost:3000/api/single-player/${roomCode}/resolve`, {
+          method: 'POST',
+          headers: { cookie: cookieHeader },
+          body: '{}',
+        }),
+        { params: Promise.resolve({ code: roomCode }) }
+      );
+    }
+
+    const completeSetGRes = await spNextRoute(
+      new NextRequest(`http://localhost:3000/api/single-player/${roomCode}/next`, {
+        method: 'POST',
+        headers: { cookie: cookieHeader },
+        body: '{}',
+      }),
+      { params: Promise.resolve({ code: roomCode }) }
+    );
+    expect(completeSetGRes.status).toBe(200);
+    const completeSetGJson = await completeSetGRes.json();
+    expect(completeSetGJson.auction.status).toBe('SET_COMPLETED');
+    expect(completeSetGJson.session.completedSetSummary?.setCode).toBe('G');
+    expect(completeSetGJson.session.nextSetSummary?.code).toBe('P');
+
+    // Enter Set P and finish all 10 lots -> transitions to COMPLETED
+    const enterPRes = await spEnterSetRoute(
+      new NextRequest(`http://localhost:3000/api/single-player/${roomCode}/enter-set`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', cookie: cookieHeader },
+        body: JSON.stringify({ setCode: 'P' }),
+      }),
+      { params: Promise.resolve({ code: roomCode }) }
+    );
+    expect(enterPRes.status).toBe(200);
+    const enterPJson = await enterPRes.json();
+    expect(enterPJson.auction.status).toBe('ACTIVE');
+    expect(enterPJson.session.currentSetCode).toBe('P');
+
+    for (let i = 0; i < 10; i++) {
+      if (i > 0) {
+        const adv = await spNextRoute(
+          new NextRequest(`http://localhost:3000/api/single-player/${roomCode}/next`, {
+            method: 'POST',
+            headers: { cookie: cookieHeader },
+            body: '{}',
+          }),
+          { params: Promise.resolve({ code: roomCode }) }
+        );
+        expect(adv.status).toBe(200);
+      }
+      await processPendingAiTurnInSession(roomId, { forceImmediate: true });
+      await spResolveRoute(
+        new NextRequest(`http://localhost:3000/api/single-player/${roomCode}/resolve`, {
+          method: 'POST',
+          headers: { cookie: cookieHeader },
+          body: '{}',
+        }),
+        { params: Promise.resolve({ code: roomCode }) }
+      );
+    }
+
+    const finishRes = await spNextRoute(
+      new NextRequest(`http://localhost:3000/api/single-player/${roomCode}/next`, {
+        method: 'POST',
+        headers: { cookie: cookieHeader },
+        body: '{}',
+      }),
+      { params: Promise.resolve({ code: roomCode }) }
+    );
+    expect(finishRes.status).toBe(200);
+    const finishJson = await finishRes.json();
+    expect(finishJson.auction.status).toBe('COMPLETED');
+    expect(finishJson.session.status).toBe('completed');
+
+    // Verify final purse & squad accounting invariants
+    for (const f of finishJson.session.franchises) {
+      expect(f.remainingPurseInr).toBeGreaterThanOrEqual(0);
+      expect(f.remainingPurseInr + f.spentInr).toBe(f.initialPurseInr);
+      expect(f.playersPurchased + f.remainingSquadSlots).toBe(
+        finishJson.session.maxSquadSize
+      );
+    }
   });
 });

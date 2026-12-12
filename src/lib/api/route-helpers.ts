@@ -156,12 +156,37 @@ function classifyInfrastructureError(info: ExtractedErrorInfo): {
     };
   }
 
-  if (info.pgCode === '42P01' || info.pgCode === '42703' || info.pgCode === '42704') {
+  if (info.pgCode === '42P01') {
+    const tableDetail = info.table ? ` (${info.table})` : '';
+    return {
+      status: 500,
+      code: 'DB_SCHEMA_OUTDATED',
+      error: `Missing required database table${tableDetail}. Run database migrations (npm run db:migrate) and seed the player pool.`,
+      skipDbTelemetry: true,
+    };
+  }
+
+  if (info.pgCode === '42703') {
+    const colDetail =
+      info.table && info.column
+        ? ` (${info.table}.${info.column})`
+        : info.column
+        ? ` (${info.column})`
+        : '';
+    return {
+      status: 500,
+      code: 'DB_SCHEMA_OUTDATED',
+      error: `Missing required database column${colDetail}. Run pending database migrations (npm run db:migrate).`,
+      skipDbTelemetry: true,
+    };
+  }
+
+  if (info.pgCode === '42704') {
     return {
       status: 500,
       code: 'DB_SCHEMA_OUTDATED',
       error:
-        'Database schema is missing required tables or columns. Run database migrations and seed the player pool.',
+        'Database migration pending (missing required enum or type). Run database migrations (npm run db:migrate).',
       skipDbTelemetry: true,
     };
   }

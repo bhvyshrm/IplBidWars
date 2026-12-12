@@ -48,7 +48,7 @@ import { AudioControlPill } from '@/components/audio/AudioControlPill';
 import { FeedbackModal } from '@/components/common/FeedbackModal';
 import { useAudio } from '@/context/AudioContext';
 import { FRANCHISE_CATALOG, normalizeFranchiseId } from '@/lib/franchises';
-import { AUCTION_PLAYER_CATALOG } from '@/lib/player-catalog';
+import { buildInitialDemoAuction } from '@/lib/demo-auction';
 import {
   calculateNextValidBid,
   croresToLakhs,
@@ -57,11 +57,8 @@ import {
   getNextBidIncrement,
   getSetMeta,
   INITIAL_PURSE_CRORES,
-  INITIAL_PURSE_INR,
-  isMainSetCode,
   isRulesVersionCurrent,
   lakhsToCrores,
-  MAIN_SET_CODES,
   PRE_AUCTION_RULES,
 } from '@/lib/auction-rules';
 import {
@@ -93,7 +90,6 @@ import { useRoomSocket } from '@/lib/realtime/use-room-socket';
 import type { PublicRoomSnapshot } from '@/lib/services/room-service';
 import type {
   AuctionActivityItem,
-  AuctionFranchiseState,
   AuctionStateSnapshot,
   AuctionTimerPayload,
   CompletedSetSummary,
@@ -113,129 +109,6 @@ function formatTimeNow(): string {
   return `${String(now.getHours()).padStart(2, '0')}:${String(
     now.getMinutes()
   ).padStart(2, '0')}:${String(now.getSeconds()).padStart(2, '0')}`;
-}
-
-function buildDemoOrderedCatalog(initialSetCode?: string): {
-  startSetCode: string;
-  catalog: Player[];
-  randomizedStartIds: string[];
-} {
-  const bySet = new Map<string, Player[]>();
-  for (const p of AUCTION_PLAYER_CATALOG) {
-    const code = (p.setCode || 'A').toUpperCase();
-    const list = bySet.get(code) ?? [];
-    list.push(p);
-    bySet.set(code, list);
-  }
-  const requested =
-    initialSetCode && isMainSetCode(initialSetCode)
-      ? initialSetCode.toUpperCase()
-      : null;
-  const startSetCode =
-    requested && bySet.has(requested)
-      ? requested
-      : MAIN_SET_CODES.find((c) => bySet.has(c)) ?? 'A';
-
-  const orderedCodes = [
-    startSetCode,
-    ...MAIN_SET_CODES.filter((c) => c !== startSetCode && bySet.has(c)),
-  ];
-  const catalog: Player[] = [];
-  let randomizedStartIds: string[] = [];
-
-  for (const code of orderedCodes) {
-    const group = bySet.get(code) ?? [];
-    if (code === startSetCode) {
-      const shuffled = fisherYatesShuffle(group);
-      randomizedStartIds = shuffled.map((p) => p.id);
-      catalog.push(...shuffled);
-    } else {
-      catalog.push(...group);
-    }
-  }
-
-  return { startSetCode, catalog, randomizedStartIds };
-}
-
-function buildInitialDemoAuction(
-  roomCode: string,
-  userFranchiseId: string,
-  initialSetCode?: string
-): { auction: AuctionStateSnapshot; catalog: Player[] } {
-  const { startSetCode, catalog, randomizedStartIds } =
-    buildDemoOrderedCatalog(initialSetCode);
-  const firstPlayer = catalog[0] ?? AUCTION_PLAYER_CATALOG[0];
-  const franchises: AuctionFranchiseState[] = FRANCHISE_CATALOG.map((meta) => ({
-    ...meta,
-    initialPurse: INITIAL_PURSE_CRORES,
-    initialPurseInr: INITIAL_PURSE_INR,
-    purse: INITIAL_PURSE_CRORES,
-    purseInr: INITIAL_PURSE_INR,
-    spent: 0,
-    spentInr: 0,
-    totalSlots: 25,
-    minSquad: 15,
-    maxOverseas: 8,
-    slotsFilled: 0,
-    overseasFilled: 0,
-    purchasedPlayers: [],
-    participantId: meta.id === userFranchiseId ? 'demo-user' : null,
-    managerName: meta.id === userFranchiseId ? 'You (Demo)' : null,
-    isOnline: true,
-  }));
-
-  return {
-    catalog,
-    auction: {
-      roomId: 'demo-room',
-      roomCode,
-      status: 'ACTIVE',
-      currentSetCode: startSetCode,
-      currentPlayerIndex: 0,
-      currentPlayerId: firstPlayer.id,
-      currentBid: null,
-      previousBid: null,
-      leadingFranchiseId: null,
-      leadingParticipantId: null,
-      bidIncrement: getNextBidIncrement(firstPlayer.basePrice),
-      nextValidBid: firstPlayer.basePrice,
-      timerDuration: 15,
-      remainingSeconds: 15,
-      hammerStage: 0,
-      passedFranchiseIds: [],
-      franchises,
-      players: catalog.map((p, idx) => ({
-        id: p.id,
-        status: idx === 0 ? 'IN_AUCTION' : 'UPCOMING',
-      })),
-      setOrders: [
-        {
-          setCode: startSetCode,
-          randomizedPlayerIds: randomizedStartIds,
-          currentPosition: 0,
-          status: 'active',
-        },
-      ],
-      completedSetSummary: null,
-      nextSetSummary: null,
-      setOUnSoldLog: [],
-      activity: [
-        {
-          id: `demo-open-${Date.now()}`,
-          timestamp: formatTimeNow(),
-          type: 'LOT_OPEN',
-          playerId: firstPlayer.id,
-          playerName: firstPlayer.name,
-          amount: firstPlayer.basePrice,
-          message: `Demo opened for ${firstPlayer.name} (Set ${startSetCode}) at base price ${formatCrores(
-            firstPlayer.basePrice
-          )}.`,
-        },
-      ],
-      lastOutcome: null,
-      updatedAt: new Date().toISOString(),
-    },
-  };
 }
 
 export function LiveAuctionControlRoom({
@@ -311,6 +184,7 @@ export function LiveAuctionControlRoom({
   }>({ playerId: null, bid: null, leadingId: null, status: null });
   const hasStartedAudioRef = useRef(false);
   const serverClockOffsetMsRef = useRef<number>(0);
+  const singlePlayerResolvingRef = useRef<string | null>(null);
 
   const syncServerClockOffset = useCallback((snapshot?: AuctionStateSnapshot | null) => {
     if (snapshot?.serverNow) {
@@ -623,6 +497,9 @@ export function LiveAuctionControlRoom({
   const handleServerAuctionState = useCallback(
     (nextAuction: AuctionStateSnapshot) => {
       syncServerClockOffset(nextAuction);
+      if (nextAuction.status === 'ACTIVE' && nextAuction.remainingSeconds > 0) {
+        singlePlayerResolvingRef.current = null;
+      }
       setAuction(nextAuction);
       handleAuctionAudioEffects(nextAuction, userFranchiseId);
     },
@@ -741,7 +618,6 @@ export function LiveAuctionControlRoom({
   // =====================================================
   // SINGLE-PLAYER PERSISTENT TIMER LOOP
   // =====================================================
-  const singlePlayerResolvingRef = useRef<string | null>(null);
   const isSinglePlayerTimerActive =
     isSinglePlayer &&
     hasValidParticipantAccess &&
@@ -843,6 +719,7 @@ export function LiveAuctionControlRoom({
     hasValidParticipantAccess &&
     sessionInitialized &&
     auction?.status === 'ACTIVE' &&
+    auction.remainingSeconds > 0 &&
     Boolean(auction?.nextAiActionAt) &&
     !Number.isNaN(aiPendingTimeMs);
 
@@ -865,7 +742,7 @@ export function LiveAuctionControlRoom({
           if (res.auction) {
             syncServerClockOffset(res.auction);
           }
-          if (res.reason === 'TOO_EARLY' && retryCount < 8) {
+          if (res.reason === 'TOO_EARLY' && retryCount < 15) {
             inFlightAiVersionRef.current = null;
             const nextAtMs = res.auction?.nextAiActionAt
               ? Date.parse(res.auction.nextAiActionAt)
@@ -1096,7 +973,11 @@ export function LiveAuctionControlRoom({
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Unable to place bid.';
         const errCode = (err as { code?: string } | null)?.code;
-        if (errCode === 'STALE_BID' || msg.toLowerCase().includes('bid updated')) {
+        if (
+          errCode === 'STALE_BID' ||
+          errCode === 'TIMER_EXPIRED' ||
+          msg.toLowerCase().includes('bid updated')
+        ) {
           try {
             const latest = await fetchSinglePlayerSessionApi(normalizedCode);
             setSessionPlayers(
@@ -2855,6 +2736,7 @@ export function LiveAuctionControlRoom({
           isSubmittingNextSet={isEnteringSet}
           hasUserFranchise={Boolean(userFranchise)}
           isDemo={isDemo}
+          isSinglePlayer={isSinglePlayer}
           onContinueToNextSet={(nextCode) => handleEnterSet(nextCode)}
           onPreviewNextSet={(nextCode) => {
             setSetsModalInitialCode(nextCode);

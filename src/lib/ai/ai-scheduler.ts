@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { MAX_OVERSEAS_PLAYERS } from '@/lib/auction-rules';
 import type { AiDifficulty } from '@/db/schema';
 import { getAiConfigForDifficulty } from '@/lib/ai/ai-config';
 import type { AiResponseStyle } from '@/lib/ai/ai-types';
@@ -26,7 +27,7 @@ export function pickNextEligibleAiFranchise(
     maxOverseas?: number;
   }
 ): SchedulableFranchise | null {
-  const maxOverseas = options.maxOverseas ?? 8;
+  const maxOverseas = options.maxOverseas ?? MAX_OVERSEAS_PLAYERS;
   const passedSet = new Set(options.passedFranchiseIds);
 
   const aiCandidates = franchises.filter((f) => f.isAi);

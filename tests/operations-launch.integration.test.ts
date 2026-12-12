@@ -56,13 +56,14 @@ describe('Phase 7 Operations, Health Monitoring, Telemetry & Admin Ops', () => {
   }
 
   it('1. GET /api/health reports connected database and seeded 300-player pool', async () => {
-    const res = await healthRoute();
+    const res = await healthRoute(new NextRequest('http://localhost:3000/api/health'));
     expect(res.status).toBe(200);
 
     const payload = await res.json();
     expect(payload.ok).toBe(true);
     expect(payload.status).toBe('healthy');
     expect(payload.readinessCode).toBe('READY');
+    expect(payload.diagnosticCategory).toBe('READY');
     expect(payload.database).toBe('connected');
     expect(payload.schemaReady).toBe(true);
     expect(payload.playerPoolReady).toBe(true);
@@ -78,7 +79,9 @@ describe('Phase 7 Operations, Health Monitoring, Telemetry & Admin Ops', () => {
   it('1b. GET /api/health & validateDatabaseReadiness separately detect missing schema, empty player pool, and missing DATABASE_URL', async () => {
     // 1. Valid schema but empty player pool -> PLAYER_POOL_EMPTY (503)
     await db.execute(sql`TRUNCATE TABLE players CASCADE`);
-    const emptyPoolRes = await healthRoute();
+    const emptyPoolRes = await healthRoute(
+      new NextRequest('http://localhost:3000/api/health?refresh=true')
+    );
     expect(emptyPoolRes.status).toBe(503);
     const emptyPoolJson = await emptyPoolRes.json();
     expect(emptyPoolJson.ok).toBe(false);
@@ -86,6 +89,7 @@ describe('Phase 7 Operations, Health Monitoring, Telemetry & Admin Ops', () => {
     expect(emptyPoolJson.schemaReady).toBe(true);
     expect(emptyPoolJson.playerPoolReady).toBe(false);
     expect(emptyPoolJson.readinessCode).toBe('PLAYER_POOL_EMPTY');
+    expect(emptyPoolJson.diagnosticCategory).toBe('PLAYER_POOL_EMPTY');
     expect(emptyPoolJson.playersCount).toBe(0);
 
     // 2. Missing table & missing column -> DB_SCHEMA_OUTDATED (503) with exact missing diagnostics
@@ -102,6 +106,7 @@ describe('Phase 7 Operations, Health Monitoring, Telemetry & Admin Ops', () => {
       const schemaReport = await validateDatabaseReadiness();
       expect(schemaReport.ok).toBe(false);
       expect(schemaReport.readinessCode).toBe('DB_SCHEMA_OUTDATED');
+      expect(schemaReport.diagnosticCategory).toBe('MISSING_REQUIRED_TABLE');
       expect(schemaReport.schemaReady).toBe(false);
       expect(schemaReport.missingTables).toContain('players');
       expect(schemaReport.missingTables).toContain('auction_sessions');
@@ -111,7 +116,9 @@ describe('Phase 7 Operations, Health Monitoring, Telemetry & Admin Ops', () => {
       });
       expect(schemaReport.missingEnums.length).toBeGreaterThan(0);
 
-      const schemaRes = await healthRoute();
+      const schemaRes = await healthRoute(
+        new NextRequest('http://localhost:3000/api/health')
+      );
       expect(schemaRes.status).toBe(503);
       const schemaJson = await schemaRes.json();
       expect(schemaJson.readinessCode).toBe('DB_SCHEMA_OUTDATED');
@@ -123,17 +130,48 @@ describe('Phase 7 Operations, Health Monitoring, Telemetry & Admin Ops', () => {
       setTestDatabase(db);
     }
 
-    // 3. Missing DATABASE_URL -> DB_NOT_CONFIGURED (503)
+    // 3. Missing column (all tables present, 1 column dropped) -> MISSING_REQUIRED_COLUMN
+    await db.execute(sql`ALTER TABLE auction_sessions DROP COLUMN state_version`);
+    const missingColRes = await healthRoute(
+      new NextRequest('http://localhost:3000/api/health?refresh=true')
+    );
+    expect(missingColRes.status).toBe(503);
+    const missingColJson = await missingColRes.json();
+    expect(missingColJson.readinessCode).toBe('DB_SCHEMA_OUTDATED');
+    expect(missingColJson.diagnosticCategory).toBe('MISSING_REQUIRED_COLUMN');
+    expect(missingColJson.missingColumns).toContain('auction_sessions.state_version');
+    expect(missingColJson.message).toContain('auction_sessions.state_version');
+
+    // Restore column, then drop a check constraint -> MIGRATION_PENDING
+    await db.execute(
+      sql`ALTER TABLE auction_sessions ADD COLUMN state_version integer DEFAULT 1 NOT NULL`
+    );
+    await db.execute(
+      sql`ALTER TABLE rooms DROP CONSTRAINT rooms_game_mode_check`
+    );
+    const pendingMigRes = await healthRoute(
+      new NextRequest('http://localhost:3000/api/health?refresh=true')
+    );
+    expect(pendingMigRes.status).toBe(503);
+    const pendingMigJson = await pendingMigRes.json();
+    expect(pendingMigJson.readinessCode).toBe('DB_SCHEMA_OUTDATED');
+    expect(pendingMigJson.diagnosticCategory).toBe('MIGRATION_PENDING');
+    expect(pendingMigJson.message.toLowerCase()).toContain('migration');
+
+    // 4. Missing DATABASE_URL -> DB_NOT_CONFIGURED (503)
     const prevDbUrl = process.env.DATABASE_URL;
     delete process.env.DATABASE_URL;
     setTestDatabase(null);
     try {
-      const noUrlRes = await healthRoute();
+      const noUrlRes = await healthRoute(
+        new NextRequest('http://localhost:3000/api/health')
+      );
       expect(noUrlRes.status).toBe(503);
       const noUrlJson = await noUrlRes.json();
       expect(noUrlJson.ok).toBe(false);
       expect(noUrlJson.database).toBe('unreachable');
       expect(noUrlJson.readinessCode).toBe('DB_NOT_CONFIGURED');
+      expect(noUrlJson.diagnosticCategory).toBe('DB_NOT_CONFIGURED');
     } finally {
       setTestDatabase(db);
       if (prevDbUrl !== undefined) {

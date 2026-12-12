@@ -32,12 +32,14 @@ import {
   croresToLakhs,
   findNextMainSetCode,
   fisherYatesShuffle,
+  formatCroresShort,
   getEffectiveRoomRulesVersion,
   getSetMeta,
   inrToCrores,
   isMainSetCode,
   lakhsToCrores,
   MAIN_SET_CODES,
+  MAX_OVERSEAS_PLAYERS,
 } from '@/lib/auction-rules';
 import type { CartoonAvatarConfig } from '@/lib/avatar-system';
 import {
@@ -467,7 +469,7 @@ export async function initializeAuctionSessionInTx(
       playerId: firstPlayer.id,
       playerName: firstPlayer.fullName,
       amount: Number(firstPlayer.basePrice),
-      message: `Lot #1: ${firstPlayer.fullName} (${firstPlayer.playerCode ?? `Set ${firstPlayer.setCode}`}) opened at base price ${formatCroresText(Number(firstPlayer.basePrice))}.`,
+      message: `Lot #1: ${firstPlayer.fullName} (${firstPlayer.playerCode ?? `Set ${firstPlayer.setCode}`}) opened at base price ${formatCroresShort(Number(firstPlayer.basePrice))}.`,
     });
   }
 
@@ -496,54 +498,58 @@ export async function buildSessionSnapshot(
     return null;
   }
 
-  const playerEntries = await executor
-    .select({
-      auctionPlayer: auctionPlayers,
-      player: players,
-    })
-    .from(auctionPlayers)
-    .innerJoin(players, eq(auctionPlayers.playerId, players.id))
-    .where(eq(auctionPlayers.auctionSessionId, session.id))
-    .orderBy(asc(auctionPlayers.sequenceNumber));
-
-  const franchiseEntries = await executor
-    .select({
-      state: auctionFranchiseStates,
-      participant: participants,
-    })
-    .from(auctionFranchiseStates)
-    .innerJoin(
-      participants,
-      eq(auctionFranchiseStates.participantId, participants.id)
-    )
-    .where(eq(auctionFranchiseStates.auctionSessionId, session.id))
-    .orderBy(asc(participants.joinedAt));
-
-  const recentBidRows = await executor
-    .select()
-    .from(auctionBids)
-    .where(eq(auctionBids.auctionSessionId, session.id))
-    .orderBy(desc(auctionBids.createdAt), desc(auctionBids.sequenceInLot))
-    .limit(40);
-
-  const setORows = await executor
-    .select()
-    .from(unsoldPlayersLog)
-    .where(eq(unsoldPlayersLog.auctionSessionId, session.id))
-    .orderBy(desc(unsoldPlayersLog.createdAt));
-
-  const setOrderRows = await executor
-    .select()
-    .from(auctionSetOrders)
-    .where(eq(auctionSetOrders.auctionSessionId, session.id))
-    .orderBy(asc(auctionSetOrders.initializedAt));
-
-  const activityRows = await executor
-    .select()
-    .from(auctionActivityLog)
-    .where(eq(auctionActivityLog.auctionSessionId, session.id))
-    .orderBy(desc(auctionActivityLog.createdAt))
-    .limit(60);
+  const [
+    playerEntries,
+    franchiseEntries,
+    recentBidRows,
+    setORows,
+    setOrderRows,
+    activityRows,
+  ] = await Promise.all([
+    executor
+      .select({
+        auctionPlayer: auctionPlayers,
+        player: players,
+      })
+      .from(auctionPlayers)
+      .innerJoin(players, eq(auctionPlayers.playerId, players.id))
+      .where(eq(auctionPlayers.auctionSessionId, session.id))
+      .orderBy(asc(auctionPlayers.sequenceNumber)),
+    executor
+      .select({
+        state: auctionFranchiseStates,
+        participant: participants,
+      })
+      .from(auctionFranchiseStates)
+      .innerJoin(
+        participants,
+        eq(auctionFranchiseStates.participantId, participants.id)
+      )
+      .where(eq(auctionFranchiseStates.auctionSessionId, session.id))
+      .orderBy(asc(participants.joinedAt)),
+    executor
+      .select()
+      .from(auctionBids)
+      .where(eq(auctionBids.auctionSessionId, session.id))
+      .orderBy(desc(auctionBids.createdAt), desc(auctionBids.sequenceInLot))
+      .limit(40),
+    executor
+      .select()
+      .from(unsoldPlayersLog)
+      .where(eq(unsoldPlayersLog.auctionSessionId, session.id))
+      .orderBy(desc(unsoldPlayersLog.createdAt)),
+    executor
+      .select()
+      .from(auctionSetOrders)
+      .where(eq(auctionSetOrders.auctionSessionId, session.id))
+      .orderBy(asc(auctionSetOrders.initializedAt)),
+    executor
+      .select()
+      .from(auctionActivityLog)
+      .where(eq(auctionActivityLog.auctionSessionId, session.id))
+      .orderBy(desc(auctionActivityLog.createdAt))
+      .limit(60),
+  ]);
 
   const serializedPlayers: SerializedAuctionPlayer[] = playerEntries.map(
     ({ auctionPlayer, player }) => ({
@@ -1101,12 +1107,6 @@ export interface DbMutationError {
 
 export type DbAuctionResult = DbMutationResult | DbMutationError;
 
-export function formatCroresText(amount: number): string {
-  const lakhs = croresToLakhs(amount);
-  if (lakhs < 100 && lakhs > 0) return `₹${lakhs} L`;
-  return `₹${(lakhs / 100).toFixed(2)} Cr`;
-}
-
 let lastActivityTsMs = 0;
 
 export function nextActivityTimestamp(): Date {
@@ -1383,6 +1383,13 @@ export async function resolveCurrentLotInTx(
       .for('update');
 
     if (winnerState) {
+      if (winnerState.remainingSquadSlots <= 0) {
+        throw new RoomServiceError(
+          'SQUAD_FULL',
+          'Winning franchise squad is already full.',
+          409
+        );
+      }
       const currentRemainingInr = Math.min(
         winnerState.remainingPurseInr,
         croresToInr(Number(winnerState.remainingPurse))
@@ -1435,7 +1442,7 @@ export async function resolveCurrentLotInTx(
       actorName: winnerMeta?.shortName ?? session.leadingFranchiseId,
       isAi: winnerState?.isAi ?? false,
       amount: finalPrice,
-      message: `Player sold to ${winnerMeta?.shortName ?? session.leadingFranchiseId} for ${formatCroresText(finalPrice)}.`,
+      message: `Player sold to ${winnerMeta?.shortName ?? session.leadingFranchiseId} for ${formatCroresShort(finalPrice)}.`,
     });
 
     return {
@@ -1485,7 +1492,7 @@ export async function resolveCurrentLotInTx(
         playerStatus: player.cappedStatus,
         basePrice: auctionPlayer.basePrice,
         basePriceInr: player.basePriceInr,
-        auctionRemarks: `Marked Unsold at base price ${formatCroresText(
+        auctionRemarks: `Marked Unsold at base price ${formatCroresShort(
           Number(auctionPlayer.basePrice)
         )} (Original Set ${player.setCode}).`,
       })
@@ -1529,6 +1536,31 @@ export async function resolveCurrentLotInTx(
   };
 }
 
+function haveAllEligibleRivalsPassed(
+  allFranchises: readonly AuctionFranchiseStateRow[],
+  options: {
+    leadingFranchiseId: string | null;
+    passedFranchiseIds: readonly string[];
+    isOverseasPlayer: boolean;
+    overseasCountByFranchise: ReadonlyMap<string, number>;
+  }
+): boolean {
+  const passedSet = new Set(options.passedFranchiseIds);
+  const eligibleOthers = allFranchises.filter((f) => {
+    if (f.franchiseId === options.leadingFranchiseId) return false;
+    if (f.remainingSquadSlots <= 0) return false;
+    if (
+      options.isOverseasPlayer &&
+      (options.overseasCountByFranchise.get(f.franchiseId) ?? 0) >=
+        MAX_OVERSEAS_PLAYERS
+    ) {
+      return false;
+    }
+    return true;
+  });
+  return eligibleOthers.every((f) => passedSet.has(f.franchiseId));
+}
+
 export async function executeBidInTx(
   tx: DbExecutor,
   room: RoomRow,
@@ -1540,6 +1572,7 @@ export async function executeBidInTx(
     expectedAmount?: number;
     overrideAiDelayMs?: number;
     activityMetadata?: AuctionActivityMetadata | null;
+    allFranchises?: AuctionFranchiseStateRow[];
   }
 ): Promise<DbAuctionResult> {
   const passed = session.passedFranchiseIds ?? [];
@@ -1588,11 +1621,11 @@ export async function executeBidInTx(
           eq(players.isOverseas, true)
         )
       );
-    if (Number(overseasRow?.count ?? 0) >= 8) {
+    if (Number(overseasRow?.count ?? 0) >= MAX_OVERSEAS_PLAYERS) {
       return {
         ok: false,
         code: 'OVERSEAS_LIMIT',
-        error: 'Overseas limit reached (8/8).',
+        error: `Overseas limit reached (${MAX_OVERSEAS_PLAYERS}/${MAX_OVERSEAS_PLAYERS}).`,
       };
     }
   }
@@ -1609,7 +1642,7 @@ export async function executeBidInTx(
     return {
       ok: false,
       code: 'STALE_BID',
-      error: `Bid updated! Next valid bid is ${formatCroresText(requiredBid)}.`,
+      error: `Bid updated! Next valid bid is ${formatCroresShort(requiredBid)}.`,
     };
   }
 
@@ -1623,9 +1656,9 @@ export async function executeBidInTx(
     return {
       ok: false,
       code: 'INSUFFICIENT_PURSE',
-      error: `Insufficient purse! Need ${formatCroresText(
+      error: `Insufficient purse! Need ${formatCroresShort(
         requiredBid
-      )}, remaining ${formatCroresText(remainingPurseNum)}.`,
+      )}, remaining ${formatCroresShort(remainingPurseNum)}.`,
     };
   }
 
@@ -1673,8 +1706,8 @@ export async function executeBidInTx(
   const meta = getFranchiseById(franchiseState.franchiseId);
   const shortName = meta?.shortName ?? franchiseState.franchiseId.toUpperCase();
   const bidMessage = participant.isAi
-    ? `${shortName} placed a bid of ${formatCroresText(requiredBid)} on ${lotRow.player.fullName}.`
-    : `${participant.displayName} (${shortName}) placed a bid of ${formatCroresText(requiredBid)} on ${lotRow.player.fullName}.`;
+    ? `${shortName} placed a bid of ${formatCroresShort(requiredBid)} on ${lotRow.player.fullName}.`
+    : `${participant.displayName} (${shortName}) placed a bid of ${formatCroresShort(requiredBid)} on ${lotRow.player.fullName}.`;
 
   await recordActivityInTx(tx, {
     auctionSessionId: session.id,
@@ -1692,19 +1725,43 @@ export async function executeBidInTx(
     metadata: options?.activityMetadata ?? null,
   });
 
+  let resolvedOutcome: DbMutationResult['resolvedOutcome'];
   if (room.gameMode === 'single_player' && updatedSession) {
-    await syncSinglePlayerAiScheduleInTx(tx, updatedSession, {
-      isOverseasPlayer: lotRow.player.isOverseas,
-      playerId: lotRow.player.id,
-      playerName: lotRow.player.fullName,
-      afterFranchiseId: franchiseState.franchiseId,
-      overrideDelayMs: options?.overrideAiDelayMs,
-      logConsidering: false,
-    });
+    const allFranchises =
+      options?.allFranchises ??
+      (await tx
+        .select()
+        .from(auctionFranchiseStates)
+        .where(eq(auctionFranchiseStates.auctionSessionId, session.id)));
+    const overseasCountByFranchise = lotRow.player.isOverseas
+      ? await getOverseasCountByFranchiseInTx(tx, session.id)
+      : new Map<string, number>();
+
+    if (
+      haveAllEligibleRivalsPassed(allFranchises, {
+        leadingFranchiseId: franchiseState.franchiseId,
+        passedFranchiseIds: passed,
+        isOverseasPlayer: lotRow.player.isOverseas,
+        overseasCountByFranchise,
+      })
+    ) {
+      resolvedOutcome = await resolveCurrentLotInTx(tx, updatedSession);
+    } else {
+      await syncSinglePlayerAiScheduleInTx(tx, updatedSession, {
+        franchiseStates: allFranchises,
+        overseasCountByFranchise,
+        isOverseasPlayer: lotRow.player.isOverseas,
+        playerId: lotRow.player.id,
+        playerName: lotRow.player.fullName,
+        afterFranchiseId: franchiseState.franchiseId,
+        overrideDelayMs: options?.overrideAiDelayMs,
+        logConsidering: false,
+      });
+    }
   }
 
   const snapshot = (await buildSessionSnapshot(tx, room))!;
-  return { ok: true, session: snapshot };
+  return { ok: true, session: snapshot, resolvedOutcome };
 }
 
 export async function executePassInTx(
@@ -1770,20 +1827,15 @@ export async function executePassInTx(
     ? await getOverseasCountByFranchiseInTx(tx, session.id)
     : new Map<string, number>();
 
-  const eligibleOthers = allFranchises.filter((f) => {
-    if (f.franchiseId === session.leadingFranchiseId) return false;
-    if (f.remainingSquadSlots <= 0) return false;
-    if (
-      lotRow.player.isOverseas &&
-      (overseasCountByFranchise.get(f.franchiseId) ?? 0) >= 8
-    ) {
-      return false;
-    }
-    return true;
-  });
-
   let resolvedOutcome: DbMutationResult['resolvedOutcome'];
-  if (eligibleOthers.every((f) => nextPassed.includes(f.franchiseId))) {
+  if (
+    haveAllEligibleRivalsPassed(allFranchises, {
+      leadingFranchiseId: session.leadingFranchiseId,
+      passedFranchiseIds: nextPassed,
+      isOverseasPlayer: lotRow.player.isOverseas,
+      overseasCountByFranchise,
+    })
+  ) {
     resolvedOutcome = await resolveCurrentLotInTx(
       tx,
       updatedSession ?? {
@@ -1844,6 +1896,18 @@ export async function placeBidInSession(
           session.status === 'paused'
             ? 'Auction is currently paused by the host.'
             : 'Bidding is closed for the current auction.',
+      };
+    }
+
+    if (
+      room.gameMode === 'single_player' &&
+      session.timerExpiresAt &&
+      Date.now() > session.timerExpiresAt.getTime() + 500
+    ) {
+      return {
+        ok: false,
+        code: 'TIMER_EXPIRED',
+        error: 'Auction timer has expired for this player.',
       };
     }
 
@@ -2270,7 +2334,7 @@ export async function advanceNextPlayerInSession(
         playerId: nextInSet.player.id,
         playerName: nextInSet.player.fullName,
         amount: Number(nextInSet.auctionPlayer.basePrice),
-        message: `Lot #${nextInSet.auctionPlayer.sequenceNumber}: ${nextInSet.player.fullName} (${nextInSet.player.playerCode ?? `Set ${activeSetCode}`}) opened at base price ${formatCroresText(Number(nextInSet.auctionPlayer.basePrice))}.`,
+        message: `Lot #${nextInSet.auctionPlayer.sequenceNumber}: ${nextInSet.player.fullName} (${nextInSet.player.playerCode ?? `Set ${activeSetCode}`}) opened at base price ${formatCroresShort(Number(nextInSet.auctionPlayer.basePrice))}.`,
       });
 
       if (room.gameMode === 'single_player' && updatedSession) {
@@ -2476,7 +2540,7 @@ export async function reauctionLotInSession(
         playerId: reauctionedPlayer.id,
         playerName: reauctionedPlayer.fullName,
         amount: Number(currentLot.basePrice),
-        message: `${reauctionedPlayer.fullName} brought back to the block at ${formatCroresText(Number(currentLot.basePrice))}.`,
+        message: `${reauctionedPlayer.fullName} brought back to the block at ${formatCroresShort(Number(currentLot.basePrice))}.`,
       });
     }
 
@@ -2821,7 +2885,7 @@ export async function enterSetInSession(
       playerId: chosenLot.player.id,
       playerName: chosenLot.player.fullName,
       amount: Number(chosenLot.auctionPlayer.basePrice),
-      message: `Entered Set ${setCode} — ${chosenLot.player.fullName} opened at ${formatCroresText(Number(chosenLot.auctionPlayer.basePrice))}.`,
+      message: `Entered Set ${setCode} — ${chosenLot.player.fullName} opened at ${formatCroresShort(Number(chosenLot.auctionPlayer.basePrice))}.`,
     });
 
     if (room.gameMode === 'single_player' && updatedSession) {

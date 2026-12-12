@@ -11,6 +11,12 @@ export const INR_PER_CRORE = 10_000_000;
 export const INR_PER_LAKH = 100_000;
 export const INITIAL_PURSE_INR = INITIAL_PURSE_CRORES * INR_PER_CRORE; // 1,000,000,000 (₹100 Crore)
 
+export const DEFAULT_MIN_SQUAD_SIZE = 15;
+export const DEFAULT_MAX_SQUAD_SIZE = 25;
+export const MAX_OVERSEAS_PLAYERS = 8;
+export const DEFAULT_TIMER_SECONDS = 15;
+export const DEFAULT_BID_INCREMENT = '0.10';
+
 export const CURRENT_AUCTION_RULES_VERSION = 'ipl-rules-v1';
 
 /**
@@ -297,6 +303,16 @@ export function formatBasePriceLabel(basePriceCrores: number): string {
   if (lakhs === 50) return '₹50 Lakh';
   if (lakhs >= 100) return `₹${(lakhs / 100).toFixed(2)} Cr`;
   return `₹${lakhs} L`;
+}
+
+/**
+ * Compact INR display for auction logs, timelines, and live bid messages
+ * (e.g. "₹50 L", "₹1.25 Cr").
+ */
+export function formatCroresShort(amountCrores: number): string {
+  const lakhs = croresToLakhs(amountCrores);
+  if (lakhs < 100 && lakhs > 0) return `₹${lakhs} L`;
+  return `₹${(lakhs / 100).toFixed(2)} Cr`;
 }
 
 function defaultRandomInt(maxExclusive: number): number {

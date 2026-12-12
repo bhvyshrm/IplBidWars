@@ -17,7 +17,9 @@ import {
 } from '@/lib/neon-env';
 import {
   validateDatabaseReadiness,
+  type DatabaseDiagnosticCategory,
   type DatabaseReadinessCode,
+  type ValidateDatabaseReadinessOptions,
 } from '@/lib/services/db-readiness';
 
 export interface RecordGameplayEventInput {
@@ -71,15 +73,21 @@ export async function recordGameplayEventSafe(
   }
 }
 
-export async function getSystemHealthSummary(): Promise<{
+export async function getSystemHealthSummary(
+  options?: ValidateDatabaseReadinessOptions
+): Promise<{
   ok: boolean;
   status: 'healthy' | 'degraded';
   readinessCode: DatabaseReadinessCode;
+  diagnosticCategory: DatabaseDiagnosticCategory;
   database: 'connected' | 'unreachable';
   schemaReady: boolean;
   playerPoolReady: boolean;
   missingTablesCount: number;
   missingColumnsCount: number;
+  missingTables: string[];
+  missingColumns: string[];
+  pendingMigrationsCount: number | null;
   dbLatencyMs: number;
   playersCount: number;
   availablePlayersCount: number;
@@ -88,21 +96,29 @@ export async function getSystemHealthSummary(): Promise<{
     configured: boolean;
     bucket: string;
   };
+  cached: boolean;
+  checkedAt: string;
   message: string;
   uptimeSec: number;
   timestamp: string;
 }> {
-  const report = await validateDatabaseReadiness();
+  const report = await validateDatabaseReadiness(undefined, options);
   const branch = getNeonBranchMetadata();
   return {
     ok: report.ok,
     status: report.status,
     readinessCode: report.readinessCode,
+    diagnosticCategory: report.diagnosticCategory,
     database: report.database,
     schemaReady: report.schemaReady,
     playerPoolReady: report.playerPoolReady,
     missingTablesCount: report.missingTables.length,
     missingColumnsCount: report.missingColumns.length,
+    missingTables: report.missingTables.slice(0, 20),
+    missingColumns: report.missingColumns
+      .slice(0, 20)
+      .map((c) => `${c.table}.${c.column}`),
+    pendingMigrationsCount: report.pendingMigrationsCount,
     dbLatencyMs: report.dbLatencyMs,
     playersCount: report.playersCount,
     availablePlayersCount: report.availablePlayersCount,
@@ -111,6 +127,8 @@ export async function getSystemHealthSummary(): Promise<{
       configured: isNeonStorageConfigured(),
       bucket: NEON_UPLOADS_BUCKET,
     },
+    cached: report.cached,
+    checkedAt: report.checkedAt,
     message: report.message,
     uptimeSec: Math.round(process.uptime()),
     timestamp: new Date().toISOString(),

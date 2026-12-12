@@ -10,6 +10,10 @@ import {
 } from '@/db/schema';
 import {
   CURRENT_AUCTION_RULES_VERSION,
+  DEFAULT_BID_INCREMENT,
+  DEFAULT_MAX_SQUAD_SIZE,
+  DEFAULT_MIN_SQUAD_SIZE,
+  DEFAULT_TIMER_SECONDS,
   fisherYatesShuffle,
   INITIAL_PURSE_CRORES,
   INITIAL_PURSE_INR,
@@ -28,6 +32,7 @@ import {
   buildSessionSnapshot,
   getAuctionSessionByRoomCode,
   initializeAuctionSessionInTx,
+  resolveCurrentLotInSession,
   type PublicAuctionSessionSnapshot,
 } from '@/lib/services/auction-service';
 import { recordGameplayEventSafe } from '@/lib/services/operations-service';
@@ -49,11 +54,6 @@ import {
   ALLOWED_AI_OPPONENT_COUNTS,
   type CreateSinglePlayerSessionInput,
 } from '@/lib/validation/single-player';
-
-const DEFAULT_MIN_SQUAD_SIZE = 15;
-const DEFAULT_MAX_SQUAD_SIZE = 25;
-const DEFAULT_TIMER_SECONDS = 15;
-const DEFAULT_BID_INCREMENT = '0.10';
 
 /**
  * Selects `aiCount` unique AI franchises from the 10-team IPL catalog,
@@ -377,13 +377,26 @@ export async function getSinglePlayerSessionState(
     );
   }
 
-  const { session } = await getAuctionSessionByRoomCode(normalizedCode);
+  let { session } = await getAuctionSessionByRoomCode(normalizedCode);
   if (!session) {
     throw new RoomServiceError(
       'AUCTION_NOT_INITIALIZED',
       'Single-player auction session was not found.',
       404
     );
+  }
+
+  // Reconcile expired lot timers server-side on refresh/reconnect so stale countdowns resolve atomically
+  if (
+    session.status === 'active' &&
+    session.currentPlayer?.status === 'active' &&
+    session.timerExpiresAt &&
+    Date.now() >= Date.parse(session.timerExpiresAt)
+  ) {
+    const resolved = await resolveCurrentLotInSession(room.id);
+    if (resolved.ok) {
+      session = resolved.session;
+    }
   }
 
   if (session.players.length === 0) {

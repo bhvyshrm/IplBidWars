@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { sql } from 'drizzle-orm';
 import { getTableConfig, type PgTable } from 'drizzle-orm/pg-core';
 import { getDb, type AppDatabase } from '@/db';
@@ -29,6 +31,16 @@ export type DatabaseReadinessCode =
   | 'PLAYER_POOL_EMPTY'
   | 'PLAYER_POOL_INCOMPLETE';
 
+export type DatabaseDiagnosticCategory =
+  | 'READY'
+  | 'DB_NOT_CONFIGURED'
+  | 'DB_CONNECTION_FAILED'
+  | 'MISSING_REQUIRED_TABLE'
+  | 'MISSING_REQUIRED_COLUMN'
+  | 'MIGRATION_PENDING'
+  | 'PLAYER_POOL_EMPTY'
+  | 'PLAYER_POOL_INCOMPLETE';
+
 export interface MissingColumnSpec {
   table: string;
   column: string;
@@ -48,6 +60,7 @@ export interface DatabaseReadinessReport {
   ok: boolean;
   status: 'healthy' | 'degraded';
   readinessCode: DatabaseReadinessCode;
+  diagnosticCategory: DatabaseDiagnosticCategory;
   database: 'connected' | 'unreachable';
   dbLatencyMs: number;
   schemaReady: boolean;
@@ -59,6 +72,8 @@ export interface DatabaseReadinessReport {
   missingIndexes: MissingObjectSpec[];
   missingConstraints: MissingObjectSpec[];
   appliedMigrationsCount: number | null;
+  expectedMigrationsCount: number | null;
+  pendingMigrationsCount: number | null;
   playersCount: number;
   availablePlayersCount: number;
   expectedMainPoolTotal: 300;
@@ -69,7 +84,13 @@ export interface DatabaseReadinessReport {
     expected: number;
     actual: number;
   }[];
+  cached: boolean;
+  checkedAt: string;
   message: string;
+}
+
+export interface ValidateDatabaseReadinessOptions {
+  forceRefresh?: boolean;
 }
 
 const REQUIRED_SCHEMA_TABLES: readonly PgTable[] = [
@@ -123,8 +144,44 @@ function getRequiredSchemaSpec(): Map<string, RequiredTableSpec> {
   return map;
 }
 
+const READY_CACHE_TTL_MS = 30_000;
+const DEGRADED_CACHE_TTL_MS = 5_000;
+
+let cachedExpectedMigrationsCount: number | null | undefined;
+let readinessCache: {
+  report: DatabaseReadinessReport;
+  expiresAtMs: number;
+} | null = null;
+
+export function invalidateDatabaseReadinessCache(): void {
+  readinessCache = null;
+}
+
+function getExpectedMigrationsCount(): number | null {
+  if (cachedExpectedMigrationsCount !== undefined) {
+    return cachedExpectedMigrationsCount;
+  }
+  try {
+    const journalPath = path.resolve(process.cwd(), 'drizzle/meta/_journal.json');
+    if (!fs.existsSync(journalPath)) {
+      cachedExpectedMigrationsCount = null;
+      return null;
+    }
+    const raw = JSON.parse(fs.readFileSync(journalPath, 'utf8')) as {
+      entries?: unknown[];
+    };
+    cachedExpectedMigrationsCount = Array.isArray(raw.entries)
+      ? raw.entries.length
+      : null;
+  } catch {
+    cachedExpectedMigrationsCount = null;
+  }
+  return cachedExpectedMigrationsCount;
+}
+
 function classifyConnectionError(err: unknown): {
   code: 'DB_NOT_CONFIGURED' | 'DB_CONNECTION_FAILED';
+  category: 'DB_NOT_CONFIGURED' | 'DB_CONNECTION_FAILED';
   message: string;
 } {
   const msg =
@@ -136,25 +193,130 @@ function classifyConnectionError(err: unknown): {
   if (msg.toLowerCase().includes('database_url environment variable is not set')) {
     return {
       code: 'DB_NOT_CONFIGURED',
+      category: 'DB_NOT_CONFIGURED',
       message:
-        'Database is not configured on the server (DATABASE_URL is missing). Configure Neon PostgreSQL, run migrations, and seed the player pool.',
+        'Database connection is not configured (DATABASE_URL is missing). Configure Neon PostgreSQL, run migrations, and seed the player pool.',
     };
   }
   return {
     code: 'DB_CONNECTION_FAILED',
+    category: 'DB_CONNECTION_FAILED',
     message:
-      'Unable to connect to the Neon PostgreSQL database. Check database connectivity and try again.',
+      'Database connection unavailable. Unable to reach Neon PostgreSQL; verify connectivity and retry.',
+  };
+}
+
+function buildSchemaFailureDiagnostics(params: {
+  missingTables: string[];
+  missingColumns: MissingColumnSpec[];
+  missingEnums: MissingEnumSpec[];
+  missingRelationships: MissingObjectSpec[];
+  missingIndexes: MissingObjectSpec[];
+  missingConstraints: MissingObjectSpec[];
+  pendingMigrationsCount: number | null;
+}): {
+  diagnosticCategory: DatabaseDiagnosticCategory;
+  message: string;
+} {
+  const {
+    missingTables,
+    missingColumns,
+    missingEnums,
+    missingRelationships,
+    missingIndexes,
+    missingConstraints,
+    pendingMigrationsCount,
+  } = params;
+
+  if (missingTables.length > 0) {
+    const preview = missingTables.slice(0, 5).join(', ');
+    const suffix = missingTables.length > 5 ? `, +${missingTables.length - 5} more` : '';
+    return {
+      diagnosticCategory: 'MISSING_REQUIRED_TABLE',
+      message: `Missing ${missingTables.length} required database table${
+        missingTables.length === 1 ? '' : 's'
+      } (${preview}${suffix}). Run database migrations (npm run db:migrate) and seed the player catalog.`,
+    };
+  }
+
+  if (missingColumns.length > 0) {
+    const preview = missingColumns
+      .slice(0, 4)
+      .map((c) => `${c.table}.${c.column}`)
+      .join(', ');
+    const suffix =
+      missingColumns.length > 4 ? `, +${missingColumns.length - 4} more` : '';
+    return {
+      diagnosticCategory: 'MISSING_REQUIRED_COLUMN',
+      message: `Missing ${missingColumns.length} required column${
+        missingColumns.length === 1 ? '' : 's'
+      } (${preview}${suffix}). Run pending database migrations (npm run db:migrate).`,
+    };
+  }
+
+  const missingDetailParts: string[] = [];
+  if (typeof pendingMigrationsCount === 'number' && pendingMigrationsCount > 0) {
+    missingDetailParts.push(`${pendingMigrationsCount} migration(s) pending`);
+  }
+  if (missingEnums.length > 0) {
+    missingDetailParts.push(
+      `enums: ${missingEnums.map((e) => e.enumName).join(', ')}`
+    );
+  }
+  if (missingRelationships.length > 0) {
+    missingDetailParts.push(`${missingRelationships.length} foreign key(s)`);
+  }
+  if (missingIndexes.length > 0) {
+    missingDetailParts.push(`${missingIndexes.length} index(es)`);
+  }
+  if (missingConstraints.length > 0) {
+    missingDetailParts.push(`${missingConstraints.length} constraint(s)`);
+  }
+
+  return {
+    diagnosticCategory: 'MIGRATION_PENDING',
+    message: `Database migration pending (${missingDetailParts.join('; ') || 'schema constraints incomplete'}). Run npm run db:migrate.`,
   };
 }
 
 /**
  * Verifies database connectivity, every required Drizzle table/column in `public`,
  * migration metadata (if present), and the 300-player auction catalog without exposing credentials.
+ * Uses controlled short-TTL caching in non-test environments unless `forceRefresh` is set.
  */
 export async function validateDatabaseReadiness(
+  dbOverride?: AppDatabase,
+  options?: ValidateDatabaseReadinessOptions
+): Promise<DatabaseReadinessReport> {
+  const canUseCache =
+    !dbOverride &&
+    !options?.forceRefresh &&
+    process.env.NODE_ENV !== 'test';
+
+  if (canUseCache && readinessCache && Date.now() < readinessCache.expiresAtMs) {
+    return {
+      ...readinessCache.report,
+      cached: true,
+    };
+  }
+
+  const report = await runDatabaseReadinessInspection(dbOverride);
+  if (canUseCache) {
+    const ttlMs = report.ok ? READY_CACHE_TTL_MS : DEGRADED_CACHE_TTL_MS;
+    readinessCache = {
+      report,
+      expiresAtMs: Date.now() + ttlMs,
+    };
+  }
+  return report;
+}
+
+async function runDatabaseReadinessInspection(
   dbOverride?: AppDatabase
 ): Promise<DatabaseReadinessReport> {
   const start = performance.now();
+  const checkedAt = new Date().toISOString();
+  const expectedMigrationsCount = getExpectedMigrationsCount();
   let db: AppDatabase;
 
   try {
@@ -170,6 +332,7 @@ export async function validateDatabaseReadiness(
       ok: false,
       status: 'degraded',
       readinessCode: classified.code,
+      diagnosticCategory: classified.category,
       database: 'unreachable',
       dbLatencyMs: Number((performance.now() - start).toFixed(2)),
       schemaReady: false,
@@ -181,12 +344,16 @@ export async function validateDatabaseReadiness(
       missingIndexes: [],
       missingConstraints: [],
       appliedMigrationsCount: null,
+      expectedMigrationsCount,
+      pendingMigrationsCount: null,
       playersCount: 0,
       availablePlayersCount: 0,
       expectedMainPoolTotal: 300,
       setCounts: {},
       setOPrePopulatedCount: 0,
       missingOrIncompleteSets: [],
+      cached: false,
+      checkedAt,
       message: classified.message,
     };
   }
@@ -377,6 +544,11 @@ export async function validateDatabaseReadiness(
       appliedMigrationsCount = null;
     }
 
+    const pendingMigrationsCount =
+      expectedMigrationsCount !== null && appliedMigrationsCount !== null
+        ? Math.max(0, expectedMigrationsCount - appliedMigrationsCount)
+        : null;
+
     const schemaReady =
       missingTables.length === 0 &&
       missingColumns.length === 0 &&
@@ -440,8 +612,17 @@ export async function validateDatabaseReadiness(
     const latencyMs = Number((performance.now() - start).toFixed(2));
 
     if (!schemaReady) {
+      const diag = buildSchemaFailureDiagnostics({
+        missingTables,
+        missingColumns,
+        missingEnums,
+        missingRelationships,
+        missingIndexes,
+        missingConstraints,
+        pendingMigrationsCount,
+      });
       console.error(
-        `[readiness] Database schema incomplete: missingTables=[${missingTables.join(
+        `[readiness] Database schema incomplete (${diag.diagnosticCategory}): missingTables=[${missingTables.join(
           ','
         )}] missingColumns=[${missingColumns
           .map((c) => `${c.table}.${c.column}`)
@@ -459,6 +640,7 @@ export async function validateDatabaseReadiness(
         ok: false,
         status: 'degraded',
         readinessCode: 'DB_SCHEMA_OUTDATED',
+        diagnosticCategory: diag.diagnosticCategory,
         database: 'connected',
         dbLatencyMs: latencyMs,
         schemaReady: false,
@@ -470,14 +652,17 @@ export async function validateDatabaseReadiness(
         missingIndexes,
         missingConstraints,
         appliedMigrationsCount,
+        expectedMigrationsCount,
+        pendingMigrationsCount,
         playersCount,
         availablePlayersCount,
         expectedMainPoolTotal: 300,
         setCounts,
         setOPrePopulatedCount,
         missingOrIncompleteSets,
-        message:
-          'Database schema is missing required tables or columns. Run database migrations and seed the player pool.',
+        cached: false,
+        checkedAt,
+        message: diag.message,
       };
     }
 
@@ -489,6 +674,7 @@ export async function validateDatabaseReadiness(
         ok: false,
         status: 'degraded',
         readinessCode: 'PLAYER_POOL_EMPTY',
+        diagnosticCategory: 'PLAYER_POOL_EMPTY',
         database: 'connected',
         dbLatencyMs: latencyMs,
         schemaReady: true,
@@ -500,14 +686,18 @@ export async function validateDatabaseReadiness(
         missingIndexes: [],
         missingConstraints: [],
         appliedMigrationsCount,
+        expectedMigrationsCount,
+        pendingMigrationsCount,
         playersCount: 0,
         availablePlayersCount: 0,
         expectedMainPoolTotal: 300,
         setCounts,
         setOPrePopulatedCount,
         missingOrIncompleteSets,
+        cached: false,
+        checkedAt,
         message:
-          'Database schema is ready, but the player pool is empty. Seed the 300-player catalog before starting auctions.',
+          'Player catalog empty (0 players). Run npm run db:seed to load the 300-player catalog before starting auctions.',
       };
     }
 
@@ -521,6 +711,7 @@ export async function validateDatabaseReadiness(
         ok: false,
         status: 'degraded',
         readinessCode: 'PLAYER_POOL_INCOMPLETE',
+        diagnosticCategory: 'PLAYER_POOL_INCOMPLETE',
         database: 'connected',
         dbLatencyMs: latencyMs,
         schemaReady: true,
@@ -532,14 +723,17 @@ export async function validateDatabaseReadiness(
         missingIndexes: [],
         missingConstraints: [],
         appliedMigrationsCount,
+        expectedMigrationsCount,
+        pendingMigrationsCount,
         playersCount,
         availablePlayersCount,
         expectedMainPoolTotal: 300,
         setCounts,
         setOPrePopulatedCount,
         missingOrIncompleteSets,
-        message:
-          'Database schema is ready, but the 300-player catalog is incomplete. Run the player seed script.',
+        cached: false,
+        checkedAt,
+        message: `Player catalog incomplete (${availablePlayersCount}/300 available players; ${missingOrIncompleteSets.length} set(s) incomplete). Run npm run db:seed.`,
       };
     }
 
@@ -547,6 +741,7 @@ export async function validateDatabaseReadiness(
       ok: true,
       status: 'healthy',
       readinessCode: 'READY',
+      diagnosticCategory: 'READY',
       database: 'connected',
       dbLatencyMs: latencyMs,
       schemaReady: true,
@@ -558,13 +753,17 @@ export async function validateDatabaseReadiness(
       missingIndexes: [],
       missingConstraints: [],
       appliedMigrationsCount,
+      expectedMigrationsCount,
+      pendingMigrationsCount,
       playersCount,
       availablePlayersCount,
       expectedMainPoolTotal: 300,
       setCounts,
       setOPrePopulatedCount,
       missingOrIncompleteSets: [],
-      message: 'Database schema and 300-player catalog are ready.',
+      cached: false,
+      checkedAt,
+      message: 'Database ready (schema verified and 300-player catalog available).',
     };
   } catch (err) {
     console.error(
@@ -575,6 +774,7 @@ export async function validateDatabaseReadiness(
       ok: false,
       status: 'degraded',
       readinessCode: 'DB_CONNECTION_FAILED',
+      diagnosticCategory: 'DB_CONNECTION_FAILED',
       database: 'unreachable',
       dbLatencyMs: Number((performance.now() - start).toFixed(2)),
       schemaReady: false,
@@ -586,14 +786,18 @@ export async function validateDatabaseReadiness(
       missingIndexes: [],
       missingConstraints: [],
       appliedMigrationsCount: null,
+      expectedMigrationsCount,
+      pendingMigrationsCount: null,
       playersCount: 0,
       availablePlayersCount: 0,
       expectedMainPoolTotal: 300,
       setCounts: {},
       setOPrePopulatedCount: 0,
       missingOrIncompleteSets: [],
+      cached: false,
+      checkedAt,
       message:
-        'Unable to verify database readiness against Neon PostgreSQL. Check connectivity and migrations.',
+        'Database connection unavailable. Unable to inspect schema readiness against Neon PostgreSQL.',
     };
   }
 }

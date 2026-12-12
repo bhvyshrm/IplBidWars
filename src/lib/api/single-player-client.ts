@@ -119,6 +119,33 @@ export interface SinglePlayerAiTickResponse extends SinglePlayerMutationResponse
   reason: string;
 }
 
+export interface SystemHealthResponse {
+  ok: boolean;
+  status: 'healthy' | 'degraded';
+  readinessCode: string;
+  diagnosticCategory?: string;
+  database: 'connected' | 'unreachable';
+  schemaReady: boolean;
+  playerPoolReady: boolean;
+  missingTablesCount: number;
+  missingColumnsCount: number;
+  playersCount: number;
+  availablePlayersCount: number;
+  message: string;
+}
+
+export async function fetchSystemHealthApi(
+  forceRefresh = false
+): Promise<SystemHealthResponse> {
+  const url = forceRefresh ? '/api/health?refresh=true' : '/api/health';
+  const res = await fetch(url, { method: 'GET', cache: 'no-store' });
+  const data = (await res.json().catch(() => null)) as SystemHealthResponse | null;
+  if (!data || typeof data.ok !== 'boolean') {
+    throw new Error('Unable to verify database readiness from the server.');
+  }
+  return data;
+}
+
 export function singlePlayerAiTickApi(
   code: string,
   expectedStateVersion?: number

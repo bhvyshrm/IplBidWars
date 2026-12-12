@@ -39,6 +39,7 @@ interface SetCompletionOverlayProps {
   isSubmittingNextSet?: boolean;
   hasUserFranchise: boolean;
   isDemo?: boolean;
+  isSinglePlayer?: boolean;
   onContinueToNextSet: (nextSetCode: string) => void;
   onPreviewNextSet: (setCode: string) => void;
   onViewAllSets: () => void;
@@ -121,6 +122,7 @@ export function SetCompletionOverlay({
   isSubmittingNextSet = false,
   hasUserFranchise,
   isDemo = false,
+  isSinglePlayer = false,
   onContinueToNextSet,
   onPreviewNextSet,
   onViewAllSets,
@@ -481,10 +483,14 @@ export function SetCompletionOverlay({
                 )}
 
                 <Link
-                  href={isDemo ? '/' : '/rooms'}
+                  href={isDemo ? '/' : isSinglePlayer ? '/single-player' : '/rooms'}
                   className="arcade-btn arcade-btn-dark px-4 py-2.5 text-xs"
                 >
-                  {isDemo ? 'BACK HOME' : 'BACK TO ROOMS'}
+                  {isDemo
+                    ? 'BACK HOME'
+                    : isSinglePlayer
+                    ? 'BACK TO SOLO SETUP'
+                    : 'BACK TO ROOMS'}
                 </Link>
               </div>
             </div>

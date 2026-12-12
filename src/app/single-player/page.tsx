@@ -32,7 +32,10 @@ import {
   getPublicFranchisePersonality,
 } from '@/lib/ai/franchise-personalities';
 import { INITIAL_PURSE_CRORES, PRE_AUCTION_RULES } from '@/lib/auction-rules';
-import { createSinglePlayerSessionApi } from '@/lib/api/single-player-client';
+import {
+  createSinglePlayerSessionApi,
+  fetchSystemHealthApi,
+} from '@/lib/api/single-player-client';
 import { fetchSetsOverviewApi } from '@/lib/api/sets-client';
 import type {
   SetOUnsoldSummary,
@@ -97,6 +100,19 @@ export default function SinglePlayerSetupPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const submittingRef = useRef(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [dbReadiness, setDbReadiness] = useState<{
+    checked: boolean;
+    checking: boolean;
+    ok: boolean;
+    diagnosticCategory: string | null;
+    message: string | null;
+  }>({
+    checked: false,
+    checking: true,
+    ok: true,
+    diagnosticCategory: null,
+    message: null,
+  });
   const [setsError, setSetsError] = useState<string | null>(null);
   const [savedSessions, setSavedSessions] = useState<SavedSoloSessionEntry[]>(
     []
@@ -120,6 +136,45 @@ export default function SinglePlayerSetupPage() {
   });
   const [isLoadingSets, setIsLoadingSets] = useState(false);
 
+  const refreshDatabaseReadiness = async (forceRefresh: boolean) => {
+    setDbReadiness((prev) => ({ ...prev, checking: true }));
+    try {
+      const health = await fetchSystemHealthApi(forceRefresh);
+      if (health.ok) {
+        setDbReadiness({
+          checked: true,
+          checking: false,
+          ok: true,
+          diagnosticCategory: health.diagnosticCategory ?? 'READY',
+          message: null,
+        });
+        setErrorMessage(null);
+        return true;
+      }
+      setDbReadiness({
+        checked: true,
+        checking: false,
+        ok: false,
+        diagnosticCategory: health.diagnosticCategory ?? health.readinessCode,
+        message: health.message,
+      });
+      return false;
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Unable to check database readiness. Please retry.';
+      setDbReadiness({
+        checked: true,
+        checking: false,
+        ok: false,
+        diagnosticCategory: 'DB_CONNECTION_FAILED',
+        message: msg,
+      });
+      return false;
+    }
+  };
+
   useEffect(() => {
     const profile = getSavedManagerProfile();
     if (profile.managerName) {
@@ -140,6 +195,8 @@ export default function SinglePlayerSetupPage() {
     } catch {
       // ignore storage errors
     }
+
+    void refreshDatabaseReadiness(false);
 
     const handlePageShow = () => {
       submittingRef.current = false;
@@ -172,11 +229,31 @@ export default function SinglePlayerSetupPage() {
   };
 
   const selectedFranchise = getFranchiseById(selectedFranchiseId);
+  const isDatabaseBlocked = dbReadiness.checked && !dbReadiness.ok;
+  const activeBannerMessage = isDatabaseBlocked
+    ? dbReadiness.message
+    : errorMessage;
   const canStart =
     playerName.trim().length >= 2 &&
     Boolean(selectedFranchise) &&
     rulesAcknowledged &&
+    !isDatabaseBlocked &&
+    !dbReadiness.checking &&
     !isSubmitting;
+
+  const handleRetryAction = async () => {
+    const wasBlocked = isDatabaseBlocked;
+    const isNowReady = await refreshDatabaseReadiness(true);
+    if (!isNowReady) {
+      playSound('error');
+      return;
+    }
+    if (!wasBlocked && canStart) {
+      await startSinglePlayerSession();
+    } else {
+      playSound('selection');
+    }
+  };
 
   const startSinglePlayerSession = async () => {
     if (submittingRef.current || isSubmitting) {
@@ -245,11 +322,26 @@ export default function SinglePlayerSetupPage() {
     } catch (err) {
       submittingRef.current = false;
       playSound('error');
-      setErrorMessage(
+      const msg =
         err instanceof Error
           ? err.message
-          : 'Unable to start single-player auction session.'
-      );
+          : 'Unable to start single-player auction session.';
+      const errCode = (err as { code?: string } | null)?.code;
+      if (
+        errCode === 'DB_NOT_CONFIGURED' ||
+        errCode === 'DB_CONNECTION_FAILED' ||
+        errCode === 'DB_SCHEMA_OUTDATED' ||
+        errCode === 'EMPTY_PLAYER_POOL'
+      ) {
+        setDbReadiness({
+          checked: true,
+          checking: false,
+          ok: false,
+          diagnosticCategory: errCode,
+          message: msg,
+        });
+      }
+      setErrorMessage(msg);
       setIsSubmitting(false);
     }
   };
@@ -422,22 +514,27 @@ export default function SinglePlayerSetupPage() {
           </section>
         )}
 
-        {errorMessage && (
+        {activeBannerMessage && (
           <div
             role="alert"
+            data-testid="sp-error-banner"
             className="p-3 rounded-xl bg-[#FF5D68]/20 border border-[#FF5D68]/60 text-[#FF9CA3] text-xs font-game font-bold flex items-center justify-between gap-3"
           >
             <div className="flex items-center gap-2 min-w-0">
               <AlertCircle className="w-4 h-4 shrink-0" />
-              <span>{errorMessage}</span>
+              <span>{activeBannerMessage}</span>
             </div>
             <button
               type="button"
-              disabled={isSubmitting}
-              onClick={() => void startSinglePlayerSession()}
-              className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] uppercase shrink-0 cursor-pointer disabled:opacity-50"
+              disabled={isSubmitting || dbReadiness.checking}
+              onClick={() => void handleRetryAction()}
+              data-testid="sp-retry-btn"
+              className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] uppercase shrink-0 cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
             >
-              Retry
+              {dbReadiness.checking && (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              )}
+              <span>Retry</span>
             </button>
           </div>
         )}
@@ -656,25 +753,6 @@ export default function SinglePlayerSetupPage() {
               </button>
             </div>
 
-            {errorMessage && (
-              <div
-                role="alert"
-                data-testid="sp-bottom-error"
-                className="p-2.5 rounded-xl bg-[#FF5D68]/20 border border-[#FF5D68]/60 text-[#FF9CA3] text-xs font-game font-bold flex items-center justify-between gap-2"
-              >
-                <span className="truncate">{errorMessage}</span>
-                <button
-                  type="button"
-                  disabled={isSubmitting || !rulesAcknowledged}
-                  onClick={() => void startSinglePlayerSession()}
-                  data-testid="sp-retry-btn"
-                  className="px-2.5 py-1 rounded-lg bg-[#FF5D68]/30 text-white text-[11px] uppercase shrink-0 cursor-pointer"
-                >
-                  Retry
-                </button>
-              </div>
-            )}
-
             <button
               type="submit"
               disabled={!canStart}
@@ -685,7 +763,17 @@ export default function SinglePlayerSetupPage() {
                   : 'bg-white/10 text-white/40 border-white/10 cursor-not-allowed shadow-none'
               }`}
             >
-              {isSubmitting ? (
+              {dbReadiness.checking ? (
+                <>
+                  <Loader2 className="w-5 h-5 animate-spin text-white/60" />
+                  <span>CHECKING AUCTION DATABASE...</span>
+                </>
+              ) : isDatabaseBlocked ? (
+                <>
+                  <AlertCircle className="w-5 h-5 text-[#FF9CA3]" />
+                  <span>DATABASE UNAVAILABLE — RETRY ABOVE</span>
+                </>
+              ) : isSubmitting ? (
                 <>
                   <Loader2 className="w-5 h-5 animate-spin text-[#071B35]" />
                   <span>STARTING AUCTION...</span>
