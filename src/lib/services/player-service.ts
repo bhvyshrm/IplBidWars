@@ -1,11 +1,15 @@
 import { and, asc, desc, eq, ilike, or, sql, type SQL } from 'drizzle-orm';
 import { getDb } from '@/db';
 import {
+  auctionSessions,
   players,
+  rooms,
+  unsoldPlayersLog,
   type PlayerCategoryRole,
   type PlayerRow,
   type VerifiedPlayerStats,
 } from '@/db/schema';
+import { normalizeRoomCode } from '@/lib/validation/rooms';
 import {
   getBasePriceInr,
   getPriceTierFromBasePrice,
@@ -124,6 +128,8 @@ export async function createPlayer(
   const nationality = cleanPlayerText(input.nationality);
   const isOverseas = isOverseasNationality(nationality);
 
+  const playerCode = input.playerCode ? cleanPlayerText(input.playerCode) : null;
+
   const [existing] = await db
     .select({ id: players.id })
     .from(players)
@@ -135,6 +141,20 @@ export async function createPlayer(
       `A player named "${fullName}" already exists in the database.`,
       409
     );
+  }
+
+  if (playerCode) {
+    const [codeConflict] = await db
+      .select({ id: players.id })
+      .from(players)
+      .where(eq(players.playerCode, playerCode));
+    if (codeConflict) {
+      throw new RoomServiceError(
+        'DUPLICATE_PLAYER_CODE',
+        `Player code "${playerCode}" is already assigned to another player.`,
+        409
+      );
+    }
   }
 
   const setCode = input.setCode ?? inferDefaultSetCode(isOverseas, input.primaryRole);
@@ -160,7 +180,7 @@ export async function createPlayer(
     const [created] = await db
       .insert(players)
       .values({
-        playerCode: input.playerCode ?? null,
+        playerCode,
         fullName,
         normalizedName,
         setCode,
@@ -255,11 +275,88 @@ function buildFilterWhere(filters: PlayerFilterInput): SQL | undefined {
     conditions.push(eq(players.priceTier, filters.priceTier));
   }
 
+  if (filters.auctionStatus) {
+    conditions.push(eq(players.auctionStatus, filters.auctionStatus));
+  } else if (filters.unsold) {
+    conditions.push(eq(players.auctionStatus, 'unsold'));
+  }
+
   if (filters.availableOnly) {
     conditions.push(eq(players.isAvailable, true));
   }
 
   return conditions.length > 0 ? and(...conditions) : undefined;
+}
+
+/**
+ * Lists dynamic Set O unsold players for a specific room session with optional catalog filters and pagination.
+ */
+export async function listRoomUnsoldPlayers(
+  roomCode: string,
+  filters: Omit<PlayerFilterInput, 'roomCode' | 'setCode' | 'unsold' | 'auctionStatus'> = {}
+): Promise<{ players: PublicPlayerRecord[]; total: number }> {
+  const db = getDb();
+  const normalizedCode = normalizeRoomCode(roomCode);
+
+  const [sessionRow] = await db
+    .select({ id: auctionSessions.id })
+    .from(auctionSessions)
+    .innerJoin(rooms, eq(auctionSessions.roomId, rooms.id))
+    .where(eq(rooms.code, normalizedCode));
+
+  if (!sessionRow) {
+    return { players: [], total: 0 };
+  }
+
+  const {
+    roomCode: _omitRoom,
+    setCode: _omitSet,
+    unsold: _omitUnsold,
+    auctionStatus: _omitStatus,
+    ...catalogFilters
+  } = filters as PlayerFilterInput;
+  void _omitRoom;
+  void _omitSet;
+  void _omitUnsold;
+  void _omitStatus;
+
+  const filterWhere = buildFilterWhere(catalogFilters);
+  const whereClause = filterWhere
+    ? and(eq(unsoldPlayersLog.auctionSessionId, sessionRow.id), filterWhere)
+    : eq(unsoldPlayersLog.auctionSessionId, sessionRow.id);
+
+  const [countRow] = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(unsoldPlayersLog)
+    .innerJoin(players, eq(unsoldPlayersLog.playerId, players.id))
+    .where(whereClause);
+
+  const total = Number(countRow?.count ?? 0);
+  if (total === 0) {
+    return { players: [], total: 0 };
+  }
+
+  const baseQuery = db
+    .select({ player: players })
+    .from(unsoldPlayersLog)
+    .innerJoin(players, eq(unsoldPlayersLog.playerId, players.id))
+    .where(whereClause)
+    .orderBy(asc(unsoldPlayersLog.createdAt), asc(players.playerCode));
+
+  const rows =
+    filters.limit !== undefined
+      ? await baseQuery
+          .limit(filters.limit)
+          .offset(((filters.page ?? 1) - 1) * filters.limit)
+      : await baseQuery;
+
+  return {
+    players: rows.map((r) => ({
+      ...serializePlayerRecord(r.player),
+      auctionStatus: 'unsold',
+    })),
+    total,
+  };
 }
 
 export async function listPlayers(

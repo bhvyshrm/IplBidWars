@@ -103,6 +103,10 @@ function extractErrorInfo(err: unknown): ExtractedErrorInfo {
   };
 }
 
+function sanitizeLogText(text: string): string {
+  return text.replace(/postgres(?:ql)?:\/\/[^\s'"]+/gi, 'postgresql://***REDACTED***');
+}
+
 function classifyInfrastructureError(info: ExtractedErrorInfo): {
   status: number;
   code: string;
@@ -121,6 +125,20 @@ function classifyInfrastructureError(info: ExtractedErrorInfo): {
     };
   }
 
+  if (
+    info.pgCode === 'ERR_INVALID_URL' ||
+    msgLower.includes('database_url environment variable is invalid') ||
+    msgLower.includes('invalid url')
+  ) {
+    return {
+      status: 503,
+      code: 'DB_NOT_CONFIGURED',
+      error:
+        'Database connection string is invalid on the server (DATABASE_URL failed URI validation). Verify environment configuration without surrounding quotes or CLI prefixes.',
+      skipDbTelemetry: true,
+    };
+  }
+
   if (msgLower.includes('session_secret environment variable must be set')) {
     return {
       status: 503,
@@ -129,7 +147,7 @@ function classifyInfrastructureError(info: ExtractedErrorInfo): {
     };
   }
 
-  const connPgCodes = new Set(['08001', '08004', '08006', '28P01', '3D000', '57P01']);
+  const connPgCodes = new Set(['08001', '08004', '08006', '28P01', '3D000', '53000', '57P01']);
   const connNodeCodes = new Set([
     'ECONNREFUSED',
     'ENOTFOUND',
@@ -145,7 +163,9 @@ function classifyInfrastructureError(info: ExtractedErrorInfo): {
     msgLower.includes('connect econnrefused') ||
     msgLower.includes('getaddrinfo enotfound') ||
     msgLower.includes('password authentication failed') ||
-    msgLower.includes('error connecting to database')
+    msgLower.includes('error connecting to database') ||
+    msgLower.includes('fetch failed') ||
+    msgLower.includes('exceeded the quota')
   ) {
     return {
       status: 503,
@@ -266,7 +286,7 @@ export function handleApiError(err: unknown): NextResponse {
   const classified = classifyInfrastructureError(info);
 
   console.error(
-    `[api] Error code=${classified?.code ?? 'INTERNAL_ERROR'} pgCode=${info.pgCode ?? '-'} table=${info.table ?? '-'} column=${info.column ?? '-'} constraint=${info.constraint ?? '-'} msg=${info.causeMessage || info.message || (info.isWebSocketErrorEvent ? 'WebSocket connection error' : 'Unexpected error')}`
+    `[api] Error code=${classified?.code ?? 'INTERNAL_ERROR'} pgCode=${info.pgCode ?? '-'} table=${info.table ?? '-'} column=${info.column ?? '-'} constraint=${info.constraint ?? '-'} msg=${sanitizeLogText(info.causeMessage || info.message || (info.isWebSocketErrorEvent ? 'WebSocket connection error' : 'Unexpected error'))}`
   );
 
   if (classified) {

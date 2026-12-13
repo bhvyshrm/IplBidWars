@@ -13,7 +13,9 @@
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:push": "drizzle-kit push",
+    "db:drizzle:check": "drizzle-kit check",
     "db:seed": "tsx src/db/seed-players.ts",
+    "db:seed:dry-run": "tsx src/db/seed-players.ts --dry-run",
     "db:check": "tsx src/db/check-readiness.ts"
   },
   "dependencies": {

@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { PlayerCategoryRole } from '@/db/schema';
-import { MAIN_SET_CODES } from '@/lib/auction-rules';
+import { croresToLakhs, MAIN_SET_CODES } from '@/lib/auction-rules';
 
 export const PLAYER_ROLES: readonly PlayerCategoryRole[] = [
   'Batter',
@@ -11,6 +11,11 @@ export const PLAYER_ROLES: readonly PlayerCategoryRole[] = [
 ] as const;
 
 export const STANDARD_BASE_PRICE_TIERS = [2.0, 1.0, 0.5] as const;
+
+export function isOfficialBasePriceTier(priceCrores: number): boolean {
+  const lakhs = croresToLakhs(priceCrores);
+  return lakhs === 200 || lakhs === 100 || lakhs === 50;
+}
 
 export function cleanPlayerText(value: string): string {
   return value.trim().replace(/\s+/g, ' ');
@@ -186,6 +191,9 @@ export const playerFilterSchema = z.object({
   setCode: z.string().trim().max(4).optional(),
   cappedStatus: z.enum(['Capped', 'Uncapped']).optional(),
   priceTier: z.enum(['Premium', 'Established', 'Emerging']).optional(),
+  auctionStatus: z.enum(['upcoming', 'active', 'sold', 'unsold']).optional(),
+  unsold: z.boolean().optional(),
+  roomCode: z.string().trim().max(12).optional(),
   availableOnly: z.boolean().optional(),
   page: z.coerce.number().int().min(1).optional(),
   limit: z.coerce.number().int().min(1).max(500).optional(),

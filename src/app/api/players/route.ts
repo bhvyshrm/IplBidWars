@@ -6,6 +6,7 @@ import {
   countFilteredPlayers,
   createPlayer,
   listPlayers,
+  listRoomUnsoldPlayers,
 } from '@/lib/services/player-service';
 import {
   createPlayerSchema,
@@ -17,6 +18,9 @@ export async function GET(request: NextRequest) {
   try {
     const { searchParams } = request.nextUrl;
     const rawAvailable = searchParams.get('available');
+    const rawUnsold = searchParams.get('unsold');
+    const rawAuctionStatus = searchParams.get('auctionStatus') ?? undefined;
+    const rawRoomCode = searchParams.get('roomCode') ?? undefined;
 
     const parsed = playerFilterSchema.safeParse({
       search: searchParams.get('search') ?? undefined,
@@ -25,6 +29,9 @@ export async function GET(request: NextRequest) {
       setCode: searchParams.get('setCode') ?? undefined,
       cappedStatus: searchParams.get('cappedStatus') ?? undefined,
       priceTier: searchParams.get('priceTier') ?? undefined,
+      auctionStatus: rawAuctionStatus,
+      unsold: rawUnsold === 'true' ? true : undefined,
+      roomCode: rawRoomCode,
       page: searchParams.get('page') ?? undefined,
       limit: searchParams.get('limit') ?? undefined,
       availableOnly:
@@ -43,18 +50,49 @@ export async function GET(request: NextRequest) {
       );
     }
 
+    const isRoomSetOQuery =
+      Boolean(parsed.data.roomCode) &&
+      (parsed.data.unsold === true ||
+        parsed.data.setCode?.toUpperCase() === 'O' ||
+        parsed.data.auctionStatus === 'unsold');
+
+    if (isRoomSetOQuery && parsed.data.roomCode) {
+      const [unsoldResult, availableCount] = await Promise.all([
+        listRoomUnsoldPlayers(parsed.data.roomCode, parsed.data),
+        countAvailablePlayers(),
+      ]);
+      const limit = parsed.data.limit ?? unsoldResult.total;
+      const page = parsed.data.page ?? 1;
+      const totalPages =
+        limit > 0 ? Math.max(1, Math.ceil(unsoldResult.total / limit)) : 1;
+
+      return NextResponse.json({
+        players: unsoldResult.players,
+        total: unsoldResult.total,
+        availableCount,
+        page,
+        limit,
+        totalPages,
+      });
+    }
+
     const [playerList, totalFiltered, availableCount] = await Promise.all([
       listPlayers(parsed.data),
       countFilteredPlayers(parsed.data),
       countAvailablePlayers(),
     ]);
 
+    const limit = parsed.data.limit ?? totalFiltered;
+    const page = parsed.data.page ?? 1;
+    const totalPages = limit > 0 ? Math.max(1, Math.ceil(totalFiltered / limit)) : 1;
+
     return NextResponse.json({
       players: playerList,
       total: totalFiltered,
       availableCount,
-      page: parsed.data.page ?? 1,
-      limit: parsed.data.limit ?? totalFiltered,
+      page,
+      limit,
+      totalPages,
     });
   } catch (err) {
     return handleApiError(err);

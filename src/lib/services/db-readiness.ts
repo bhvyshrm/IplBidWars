@@ -22,6 +22,13 @@ import {
   userFeedback,
 } from '@/db/schema';
 import { getSetMeta, MAIN_SET_CODES } from '@/lib/auction-rules';
+import {
+  getNeonBranchMetadata,
+  inspectPostgresUrl,
+  validateDatabaseEnvironment,
+  type DatabaseEnvironmentValidation,
+  type PostgresEndpointMode,
+} from '@/lib/neon-env';
 
 export type DatabaseReadinessCode =
   | 'READY'
@@ -56,6 +63,13 @@ export interface MissingObjectSpec {
   name: string;
 }
 
+export interface DatabaseIdentity {
+  databaseName: string | null;
+  schemaName: string | null;
+  endpointMode: PostgresEndpointMode;
+  neonBranch: string | null;
+}
+
 export interface DatabaseReadinessReport {
   ok: boolean;
   status: 'healthy' | 'degraded';
@@ -64,7 +78,9 @@ export interface DatabaseReadinessReport {
   database: 'connected' | 'unreachable';
   dbLatencyMs: number;
   schemaReady: boolean;
+  migrationReady: boolean | null;
   playerPoolReady: boolean;
+  databaseIdentity: DatabaseIdentity;
   missingTables: string[];
   missingColumns: MissingColumnSpec[];
   missingEnums: MissingEnumSpec[];
@@ -179,30 +195,101 @@ function getExpectedMigrationsCount(): number | null {
   return cachedExpectedMigrationsCount;
 }
 
+function sanitizeDatabaseErrorText(text: string): string {
+  return text.replace(/postgres(?:ql)?:\/\/[^\s'"]+/gi, 'postgresql://***REDACTED***');
+}
+
+function extractConnectionErrorDetails(err: unknown): {
+  message: string;
+  causeMessage: string;
+  code: string | null;
+} {
+  if (!err || typeof err !== 'object') {
+    return {
+      message: sanitizeDatabaseErrorText(String(err ?? '')),
+      causeMessage: '',
+      code: null,
+    };
+  }
+  const rec = err as {
+    message?: unknown;
+    code?: unknown;
+    cause?: { message?: unknown; code?: unknown };
+  };
+  const message =
+    typeof rec.message === 'string' ? sanitizeDatabaseErrorText(rec.message) : '';
+  const causeMessage =
+    typeof rec.cause?.message === 'string'
+      ? sanitizeDatabaseErrorText(rec.cause.message)
+      : '';
+  const code =
+    typeof rec.cause?.code === 'string'
+      ? rec.cause.code
+      : typeof rec.code === 'string'
+      ? rec.code
+      : null;
+  return { message, causeMessage, code };
+}
+
 function classifyConnectionError(err: unknown): {
   code: 'DB_NOT_CONFIGURED' | 'DB_CONNECTION_FAILED';
   category: 'DB_NOT_CONFIGURED' | 'DB_CONNECTION_FAILED';
   message: string;
+  sanitizedDetail: string;
 } {
-  const msg =
-    err instanceof Error
-      ? err.message
-      : typeof err === 'object' && err !== null && 'message' in err
-      ? String((err as { message?: unknown }).message ?? '')
-      : '';
-  if (msg.toLowerCase().includes('database_url environment variable is not set')) {
+  const details = extractConnectionErrorDetails(err);
+  const combinedLower = `${details.message} ${details.causeMessage}`.toLowerCase();
+  const sanitizedDetail = [
+    details.code ? `code=${details.code}` : null,
+    details.causeMessage || details.message || 'Database unreachable',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  if (combinedLower.includes('database_url environment variable is not set')) {
     return {
       code: 'DB_NOT_CONFIGURED',
       category: 'DB_NOT_CONFIGURED',
       message:
         'Database connection is not configured (DATABASE_URL is missing). Configure Neon PostgreSQL, run migrations, and seed the player pool.',
+      sanitizedDetail,
     };
   }
+
+  if (
+    details.code === 'ERR_INVALID_URL' ||
+    combinedLower.includes('database_url environment variable is invalid') ||
+    combinedLower.includes('invalid url')
+  ) {
+    return {
+      code: 'DB_NOT_CONFIGURED',
+      category: 'DB_NOT_CONFIGURED',
+      message:
+        'Database connection string is invalid (DATABASE_URL failed URI validation). Verify Vercel environment variables contain a clean postgresql:// URI without quotes or prefixes.',
+      sanitizedDetail,
+    };
+  }
+
+  if (
+    details.code === '53000' ||
+    combinedLower.includes('exceeded the quota') ||
+    combinedLower.includes('402')
+  ) {
+    return {
+      code: 'DB_CONNECTION_FAILED',
+      category: 'DB_CONNECTION_FAILED',
+      message:
+        'Neon PostgreSQL compute is currently unavailable or over quota. Check Neon Console project status and retry.',
+      sanitizedDetail,
+    };
+  }
+
   return {
     code: 'DB_CONNECTION_FAILED',
     category: 'DB_CONNECTION_FAILED',
     message:
       'Database connection unavailable. Unable to reach Neon PostgreSQL; verify connectivity and retry.',
+    sanitizedDetail,
   };
 }
 
@@ -317,6 +404,14 @@ async function runDatabaseReadinessInspection(
   const start = performance.now();
   const checkedAt = new Date().toISOString();
   const expectedMigrationsCount = getExpectedMigrationsCount();
+  const urlInspection = inspectPostgresUrl(process.env.DATABASE_URL, 'pooled');
+  const branchMeta = getNeonBranchMetadata();
+  const defaultIdentity: DatabaseIdentity = {
+    databaseName: urlInspection.databaseName,
+    schemaName: null,
+    endpointMode: urlInspection.endpointMode,
+    neonBranch: branchMeta.branchName,
+  };
   let db: AppDatabase;
 
   try {
@@ -326,7 +421,7 @@ async function runDatabaseReadinessInspection(
     const classified = classifyConnectionError(err);
     console.error(
       `[readiness] Database check failed (${classified.code}):`,
-      err instanceof Error ? err.message : 'Database unreachable'
+      classified.sanitizedDetail
     );
     return {
       ok: false,
@@ -336,7 +431,9 @@ async function runDatabaseReadinessInspection(
       database: 'unreachable',
       dbLatencyMs: Number((performance.now() - start).toFixed(2)),
       schemaReady: false,
+      migrationReady: null,
       playerPoolReady: false,
+      databaseIdentity: defaultIdentity,
       missingTables: [],
       missingColumns: [],
       missingEnums: [],
@@ -359,7 +456,7 @@ async function runDatabaseReadinessInspection(
   }
 
   try {
-    const [colResult, constraintResult, indexResult, enumResult] =
+    const [colResult, constraintResult, indexResult, enumResult, identityResult] =
       await Promise.all([
         db.execute(sql`
           SELECT table_name, column_name
@@ -389,7 +486,29 @@ async function runDatabaseReadinessInspection(
           JOIN pg_enum e ON e.enumtypid = t.oid
           WHERE n.nspname = 'public'
         `),
+        db.execute(sql`
+          SELECT
+            current_database() AS database_name,
+            current_schema() AS schema_name
+        `),
       ]);
+
+    const identityRow = (identityResult.rows?.[0] ?? null) as {
+      database_name?: unknown;
+      schema_name?: unknown;
+    } | null;
+    const databaseIdentity: DatabaseIdentity = {
+      databaseName:
+        typeof identityRow?.database_name === 'string'
+          ? identityRow.database_name
+          : defaultIdentity.databaseName,
+      schemaName:
+        typeof identityRow?.schema_name === 'string'
+          ? identityRow.schema_name
+          : null,
+      endpointMode: defaultIdentity.endpointMode,
+      neonBranch: defaultIdentity.neonBranch,
+    };
 
     const existingByTable = new Map<string, Set<string>>();
     for (const row of (colResult.rows ?? []) as Array<{
@@ -557,6 +676,11 @@ async function runDatabaseReadinessInspection(
       missingIndexes.length === 0 &&
       missingConstraints.length === 0;
 
+    const migrationReady =
+      pendingMigrationsCount !== null
+        ? pendingMigrationsCount === 0 && schemaReady
+        : null;
+
     let playersCount = 0;
     let availablePlayersCount = 0;
     const setCounts: Record<string, number> = {};
@@ -644,7 +768,9 @@ async function runDatabaseReadinessInspection(
         database: 'connected',
         dbLatencyMs: latencyMs,
         schemaReady: false,
+        migrationReady,
         playerPoolReady: false,
+        databaseIdentity,
         missingTables,
         missingColumns,
         missingEnums,
@@ -678,7 +804,9 @@ async function runDatabaseReadinessInspection(
         database: 'connected',
         dbLatencyMs: latencyMs,
         schemaReady: true,
+        migrationReady,
         playerPoolReady: false,
+        databaseIdentity,
         missingTables: [],
         missingColumns: [],
         missingEnums: [],
@@ -715,7 +843,9 @@ async function runDatabaseReadinessInspection(
         database: 'connected',
         dbLatencyMs: latencyMs,
         schemaReady: true,
+        migrationReady,
         playerPoolReady: false,
+        databaseIdentity,
         missingTables: [],
         missingColumns: [],
         missingEnums: [],
@@ -745,7 +875,9 @@ async function runDatabaseReadinessInspection(
       database: 'connected',
       dbLatencyMs: latencyMs,
       schemaReady: true,
+      migrationReady,
       playerPoolReady: true,
+      databaseIdentity,
       missingTables: [],
       missingColumns: [],
       missingEnums: [],
@@ -778,7 +910,9 @@ async function runDatabaseReadinessInspection(
       database: 'unreachable',
       dbLatencyMs: Number((performance.now() - start).toFixed(2)),
       schemaReady: false,
+      migrationReady: null,
       playerPoolReady: false,
+      databaseIdentity: defaultIdentity,
       missingTables: [],
       missingColumns: [],
       missingEnums: [],
@@ -800,4 +934,232 @@ async function runDatabaseReadinessInspection(
         'Database connection unavailable. Unable to inspect schema readiness against Neon PostgreSQL.',
     };
   }
+}
+
+export type DiagnosticStatus =
+  | 'READY'
+  | 'CONFIGURATION_ERROR'
+  | 'CONNECTION_ERROR'
+  | 'SCHEMA_NOT_READY'
+  | 'MIGRATION_PENDING';
+
+export interface DatabaseDiagnosticsReport {
+  ok: boolean;
+  diagnosticStatus: DiagnosticStatus;
+  connectivity: {
+    connected: boolean;
+    latencyMs: number;
+  };
+  database: {
+    name: string | null;
+    user: string | null;
+    schema: string | null;
+    serverVersion: string | null;
+    endpointMode: PostgresEndpointMode;
+    unpooledEndpointMode: PostgresEndpointMode;
+    neonBranch: string | null;
+  };
+  migrations: {
+    trackingTablePresent: boolean;
+    appliedCount: number | null;
+    expectedCount: number | null;
+    pendingCount: number | null;
+    migrationReady: boolean | null;
+  };
+  environment: DatabaseEnvironmentValidation;
+  readiness: DatabaseReadinessReport | null;
+  checkedAt: string;
+  message: string;
+}
+
+/**
+ * Runs non-destructive CLI/operational database diagnostics covering connectivity,
+ * current database/user/schema/version, migration tracking, environment validation,
+ * and pooled vs direct endpoint detection without ever exposing secrets.
+ */
+export async function runDatabaseDiagnostics(
+  dbOverride?: AppDatabase,
+  options?: { skipEnvValidation?: boolean }
+): Promise<DatabaseDiagnosticsReport> {
+  const checkedAt = new Date().toISOString();
+  const environment = validateDatabaseEnvironment();
+
+  if (!dbOverride && !options?.skipEnvValidation && !environment.ok) {
+    return {
+      ok: false,
+      diagnosticStatus: 'CONFIGURATION_ERROR',
+      connectivity: { connected: false, latencyMs: 0 },
+      database: {
+        name: environment.pooled.databaseName,
+        user: null,
+        schema: null,
+        serverVersion: null,
+        endpointMode: environment.pooled.endpointMode,
+        unpooledEndpointMode: environment.unpooled.endpointMode,
+        neonBranch: environment.neonBranch,
+      },
+      migrations: {
+        trackingTablePresent: false,
+        appliedCount: null,
+        expectedCount: getExpectedMigrationsCount(),
+        pendingCount: null,
+        migrationReady: null,
+      },
+      environment,
+      readiness: null,
+      checkedAt,
+      message: `Configuration error: ${environment.issues.join(' ')}`,
+    };
+  }
+
+  const readiness = await validateDatabaseReadiness(dbOverride, {
+    forceRefresh: true,
+  });
+
+  if (readiness.readinessCode === 'DB_NOT_CONFIGURED') {
+    return {
+      ok: false,
+      diagnosticStatus: 'CONFIGURATION_ERROR',
+      connectivity: { connected: false, latencyMs: readiness.dbLatencyMs },
+      database: {
+        name: readiness.databaseIdentity.databaseName,
+        user: null,
+        schema: null,
+        serverVersion: null,
+        endpointMode: environment.pooled.endpointMode,
+        unpooledEndpointMode: environment.unpooled.endpointMode,
+        neonBranch: environment.neonBranch,
+      },
+      migrations: {
+        trackingTablePresent: false,
+        appliedCount: null,
+        expectedCount: readiness.expectedMigrationsCount,
+        pendingCount: null,
+        migrationReady: null,
+      },
+      environment,
+      readiness,
+      checkedAt,
+      message: readiness.message,
+    };
+  }
+
+  if (readiness.database === 'unreachable') {
+    return {
+      ok: false,
+      diagnosticStatus: 'CONNECTION_ERROR',
+      connectivity: { connected: false, latencyMs: readiness.dbLatencyMs },
+      database: {
+        name: readiness.databaseIdentity.databaseName,
+        user: null,
+        schema: null,
+        serverVersion: null,
+        endpointMode: environment.pooled.endpointMode,
+        unpooledEndpointMode: environment.unpooled.endpointMode,
+        neonBranch: environment.neonBranch,
+      },
+      migrations: {
+        trackingTablePresent: false,
+        appliedCount: null,
+        expectedCount: readiness.expectedMigrationsCount,
+        pendingCount: null,
+        migrationReady: null,
+      },
+      environment,
+      readiness,
+      checkedAt,
+      message: readiness.message,
+    };
+  }
+
+  let dbUser: string | null = null;
+  let serverVersion: string | null = null;
+  let dbName = readiness.databaseIdentity.databaseName;
+  let dbSchema = readiness.databaseIdentity.schemaName;
+  let trackingTablePresent = readiness.appliedMigrationsCount !== null;
+
+  try {
+    const db = dbOverride ?? getDb();
+    const [pgMetaRes, trackRes] = await Promise.all([
+      db.execute(sql`
+        SELECT
+          current_database() AS database_name,
+          current_user AS user_name,
+          current_schema() AS schema_name,
+          version() AS server_version
+      `),
+      db.execute(sql`SELECT to_regclass('drizzle.__drizzle_migrations') AS reg`),
+    ]);
+
+    const pgMetaRow = (pgMetaRes.rows?.[0] ?? null) as {
+      database_name?: unknown;
+      user_name?: unknown;
+      schema_name?: unknown;
+      server_version?: unknown;
+    } | null;
+
+    if (typeof pgMetaRow?.database_name === 'string') {
+      dbName = pgMetaRow.database_name;
+    }
+    if (typeof pgMetaRow?.user_name === 'string') {
+      dbUser = pgMetaRow.user_name;
+    }
+    if (typeof pgMetaRow?.schema_name === 'string') {
+      dbSchema = pgMetaRow.schema_name;
+    }
+    if (typeof pgMetaRow?.server_version === 'string') {
+      serverVersion = pgMetaRow.server_version;
+    }
+
+    const trackRow = (trackRes.rows?.[0] ?? null) as { reg?: unknown } | null;
+    trackingTablePresent = Boolean(trackRow?.reg);
+  } catch {
+    // Keep partial metadata from readiness report if auxiliary metadata query fails
+  }
+
+  let diagnosticStatus: DiagnosticStatus = 'READY';
+  if (!readiness.schemaReady) {
+    diagnosticStatus =
+      readiness.diagnosticCategory === 'MIGRATION_PENDING' ||
+      (typeof readiness.pendingMigrationsCount === 'number' &&
+        readiness.pendingMigrationsCount > 0)
+        ? 'MIGRATION_PENDING'
+        : 'SCHEMA_NOT_READY';
+  } else if (
+    typeof readiness.pendingMigrationsCount === 'number' &&
+    readiness.pendingMigrationsCount > 0
+  ) {
+    diagnosticStatus = 'MIGRATION_PENDING';
+  }
+
+  const ok = diagnosticStatus === 'READY' && readiness.ok;
+
+  return {
+    ok,
+    diagnosticStatus,
+    connectivity: {
+      connected: true,
+      latencyMs: readiness.dbLatencyMs,
+    },
+    database: {
+      name: dbName,
+      user: dbUser,
+      schema: dbSchema,
+      serverVersion,
+      endpointMode: environment.pooled.endpointMode,
+      unpooledEndpointMode: environment.unpooled.endpointMode,
+      neonBranch: environment.neonBranch,
+    },
+    migrations: {
+      trackingTablePresent,
+      appliedCount: readiness.appliedMigrationsCount,
+      expectedCount: readiness.expectedMigrationsCount,
+      pendingCount: readiness.pendingMigrationsCount,
+      migrationReady: readiness.migrationReady,
+    },
+    environment,
+    readiness,
+    checkedAt,
+    message: readiness.message,
+  };
 }

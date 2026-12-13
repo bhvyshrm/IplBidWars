@@ -18,6 +18,7 @@ import {
 import {
   validateDatabaseReadiness,
   type DatabaseDiagnosticCategory,
+  type DatabaseIdentity,
   type DatabaseReadinessCode,
   type ValidateDatabaseReadinessOptions,
 } from '@/lib/services/db-readiness';
@@ -81,12 +82,16 @@ export async function getSystemHealthSummary(
   readinessCode: DatabaseReadinessCode;
   diagnosticCategory: DatabaseDiagnosticCategory;
   database: 'connected' | 'unreachable';
+  databaseIdentity: DatabaseIdentity;
   schemaReady: boolean;
+  migrationReady: boolean | null;
   playerPoolReady: boolean;
   missingTablesCount: number;
   missingColumnsCount: number;
   missingTables: string[];
   missingColumns: string[];
+  appliedMigrationsCount: number | null;
+  expectedMigrationsCount: number | null;
   pendingMigrationsCount: number | null;
   dbLatencyMs: number;
   playersCount: number;
@@ -110,7 +115,9 @@ export async function getSystemHealthSummary(
     readinessCode: report.readinessCode,
     diagnosticCategory: report.diagnosticCategory,
     database: report.database,
+    databaseIdentity: report.databaseIdentity,
     schemaReady: report.schemaReady,
+    migrationReady: report.migrationReady,
     playerPoolReady: report.playerPoolReady,
     missingTablesCount: report.missingTables.length,
     missingColumnsCount: report.missingColumns.length,
@@ -118,6 +125,8 @@ export async function getSystemHealthSummary(
     missingColumns: report.missingColumns
       .slice(0, 20)
       .map((c) => `${c.table}.${c.column}`),
+    appliedMigrationsCount: report.appliedMigrationsCount,
+    expectedMigrationsCount: report.expectedMigrationsCount,
     pendingMigrationsCount: report.pendingMigrationsCount,
     dbLatencyMs: report.dbLatencyMs,
     playersCount: report.playersCount,
