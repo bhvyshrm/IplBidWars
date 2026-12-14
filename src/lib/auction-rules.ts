@@ -1,3 +1,6 @@
+import type { PlayerCategoryRole } from '@/db/schema';
+import type { PlayerRole } from '@/lib/types';
+
 /**
  * Authoritative IPL Bid Wars auction pricing, set catalog, and bid increment rules.
  * Shared across backend validation, auction engine, and frontend UI.
@@ -403,4 +406,32 @@ export function findNextMainSetCode(
     }
   }
   return null;
+}
+
+/**
+ * Normalizes a database or catalog player role to the display PlayerRole union.
+ */
+export function mapDbRoleToUiRole(
+  role: PlayerCategoryRole | PlayerRole
+): PlayerRole {
+  return role === 'All-rounder' ? 'All-Rounder' : (role as PlayerRole);
+}
+
+/**
+ * Shared UI accent color for each IPL player role.
+ */
+export function getAccentColorForRole(role: string): string {
+  switch (role) {
+    case 'Wicketkeeper':
+      return '#35C5E8';
+    case 'Batter':
+      return '#B8F34A';
+    case 'All-rounder':
+    case 'All-Rounder':
+      return '#FFC94A';
+    case 'Spinner':
+      return '#A855F7';
+    default:
+      return '#FF8138';
+  }
 }

@@ -1,15 +1,15 @@
 import seedPlayersData from '@/db/seeds/players.seed.json';
-import { getSetMeta } from '@/lib/auction-rules';
+import {
+  getAccentColorForRole,
+  getSetMeta,
+  mapDbRoleToUiRole,
+} from '@/lib/auction-rules';
 import { generateDeterministicAvatarConfig } from '@/lib/avatar-system';
 import { resolvePlayerValuationMetadata } from '@/lib/player-valuations';
 import type { PlayerCategoryRole } from '@/db/schema';
-import type { Player, PlayerRole } from '@/lib/types';
+import type { Player } from '@/lib/types';
 
 type RawSeedEntry = (typeof seedPlayersData)[number];
-
-function mapRoleToUi(role: PlayerCategoryRole): PlayerRole {
-  return role === 'All-rounder' ? 'All-Rounder' : role;
-}
 
 /**
  * Client-safe canonical 300-player catalog built from the official PDF seed dataset.
@@ -53,7 +53,7 @@ export const AUCTION_PLAYER_CATALOG: Player[] = [...(seedPlayersData as RawSeedE
       setCode: entry.setCode,
       setCategory: entry.setCategory,
       playerTier: entry.playerTier,
-      role: mapRoleToUi(role),
+      role: mapDbRoleToUiRole(role),
       subRole: entry.bowlingStyle
         ? `${entry.battingStyle} • ${entry.bowlingStyle}`
         : entry.battingStyle,
@@ -90,15 +90,6 @@ export const AUCTION_PLAYER_CATALOG: Player[] = [...(seedPlayersData as RawSeedE
       expectedAuctionValue: valuation.expectedAuctionValue,
       minimumCompetitiveValue: valuation.minimumCompetitiveValue,
       maximumCompetitiveValue: valuation.maximumCompetitiveValue,
-      accentColor:
-        role === 'Wicketkeeper'
-          ? '#35C5E8'
-          : role === 'Batter'
-          ? '#B8F34A'
-          : role === 'All-rounder'
-          ? '#FFC94A'
-          : role === 'Spinner'
-          ? '#A855F7'
-          : '#FF8138',
+      accentColor: getAccentColorForRole(role),
     };
   });

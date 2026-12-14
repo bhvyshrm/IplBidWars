@@ -5,9 +5,11 @@ import type {
 } from '@/db/schema';
 import {
   croresToLakhs,
+  getAccentColorForRole,
   getAdjacentSetCodes,
   getSetMeta,
   MAIN_SET_CODES,
+  mapDbRoleToUiRole,
   type SetNavigationLinks,
 } from '@/lib/auction-rules';
 import { generateDeterministicAvatarConfig, type CartoonAvatarConfig } from '@/lib/avatar-system';
@@ -127,23 +129,11 @@ export interface SetDetailPayload {
 }
 
 export function mapRoleToSetUi(role: PlayerCategoryRole | PlayerRole): PlayerRole {
-  return role === 'All-rounder' ? 'All-Rounder' : (role as PlayerRole);
+  return mapDbRoleToUiRole(role);
 }
 
 export function getAccentColorForSetRole(role: string): string {
-  switch (role) {
-    case 'Wicketkeeper':
-      return '#35C5E8';
-    case 'Batter':
-      return '#B8F34A';
-    case 'All-rounder':
-    case 'All-Rounder':
-      return '#FFC94A';
-    case 'Spinner':
-      return '#A855F7';
-    default:
-      return '#FF8138';
-  }
+  return getAccentColorForRole(role);
 }
 
 /**

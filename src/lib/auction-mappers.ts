@@ -1,11 +1,13 @@
-import type { AuctionPlayerStatus, PlayerCategoryRole } from '@/db/schema';
+import type { AuctionPlayerStatus } from '@/db/schema';
 import {
   calculateNextValidBid,
   croresToInr,
   formatCroresShort,
+  getAccentColorForRole,
   getNextBidIncrement,
   getPriceTierFromBasePrice,
   inrToCrores,
+  mapDbRoleToUiRole,
   MAX_OVERSEAS_PLAYERS,
 } from '@/lib/auction-rules';
 import { generateDeterministicAvatarConfig } from '@/lib/avatar-system';
@@ -20,11 +22,9 @@ import type {
   AuctionStateSnapshot,
   LiveAuctionStatus,
 } from '@/lib/realtime/auction-types';
-import type { Player, PlayerRole } from '@/lib/types';
+import type { Player } from '@/lib/types';
 
-export function mapDbRoleToUiRole(role: PlayerCategoryRole): PlayerRole {
-  return role === 'All-rounder' ? 'All-Rounder' : role;
-}
+export { mapDbRoleToUiRole };
 
 export function mapAuctionPlayerStatusToUi(
   status: AuctionPlayerStatus
@@ -47,21 +47,6 @@ export function getTierLabelFromBasePrice(basePrice: number): string {
   if (lakhs >= 200) return 'Premium Tier (₹2 Cr)';
   if (lakhs >= 100) return 'Established Tier (₹1 Cr)';
   return 'Emerging Tier (₹50 L)';
-}
-
-function getAccentColorForRole(role: PlayerCategoryRole): string {
-  switch (role) {
-    case 'Wicketkeeper':
-      return '#35C5E8';
-    case 'Batter':
-      return '#B8F34A';
-    case 'All-rounder':
-      return '#FFC94A';
-    case 'Spinner':
-      return '#A855F7';
-    case 'Bowler':
-      return '#FF8138';
-  }
 }
 
 export function mapSessionPlayerToUiPlayer(
