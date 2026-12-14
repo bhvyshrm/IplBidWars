@@ -26,6 +26,10 @@ interface GamePlayerStageProps {
   nextValidBid: number;
   leadingFranchise?: AuctionFranchiseState;
   auctionStatus: LiveAuctionStatus;
+  hammerStage?: 0 | 1 | 2 | 3;
+  activeCompetitors?: AuctionFranchiseState[];
+  isBiddingWar?: boolean;
+  latestCommentary?: string | null;
   onOpenProfile: () => void;
   onOpenSets?: () => void;
 }
@@ -39,6 +43,10 @@ export function GamePlayerStage({
   nextValidBid,
   leadingFranchise,
   auctionStatus,
+  hammerStage = 0,
+  activeCompetitors = [],
+  isBiddingWar = false,
+  latestCommentary = null,
   onOpenProfile,
   onOpenSets,
 }: GamePlayerStageProps) {
@@ -118,7 +126,22 @@ export function GamePlayerStage({
           </span>
           {setProgress && (
             <span className="font-numbers font-bold text-[10px] uppercase px-2 py-0.5 rounded-lg bg-[#071B35] border border-[#35C5E8]/35 text-[#35C5E8]">
-              Set {setProgress.setCode}: {setProgress.processedOrActiveInSet}/{setProgress.totalInSet} • {setProgress.remainingInSet} Left
+              {setProgress.setCode === 'MQ' ? 'MARQUEE ROUND' : `Set ${setProgress.setCode}`}: {setProgress.processedOrActiveInSet}/{setProgress.totalInSet} • {setProgress.remainingInSet} Left
+            </span>
+          )}
+          {player.auctionTier === 'MARQUEE' && (
+            <span className="inline-flex items-center gap-1 font-game font-black text-[10px] uppercase px-2.5 py-0.5 rounded-lg bg-gradient-to-r from-[#FFC94A] to-[#FF8138] text-[#071B35] shadow-md">
+              ELITE / MARQUEE
+            </span>
+          )}
+          {isBiddingWar && (
+            <span className="font-game font-black text-[10px] uppercase px-2 py-0.5 rounded-lg bg-[#FF5D68]/25 border border-[#FF5D68]/60 text-[#FF9CA3] animate-pulse">
+              BIDDING WAR • {activeCompetitors.length} TEAMS
+            </span>
+          )}
+          {hammerStage === 2 && auctionStatus === 'ACTIVE' && (
+            <span className="font-game font-black text-[10px] uppercase px-2 py-0.5 rounded-lg bg-[#FF5D68] text-white animate-pulse">
+              FINAL CALL!
             </span>
           )}
           {showRevealBadge && (
@@ -239,6 +262,33 @@ export function GamePlayerStage({
                 <span className="shrink-0 text-[10px] font-black uppercase text-[#FFC94A]">
                   {player.priceTier}
                 </span>
+              )}
+            </div>
+          )}
+          {(activeCompetitors.length > 0 || latestCommentary) && (
+            <div className="mt-2 px-3 py-1.5 rounded-xl bg-[#071B35]/85 border border-[#35C5E8]/30 flex flex-wrap items-center justify-between gap-2 text-[11px] font-game">
+              {latestCommentary && (
+                <span className="text-[#9CE7FA] font-bold truncate">
+                  {latestCommentary}
+                </span>
+              )}
+              {activeCompetitors.length > 0 && (
+                <div className="flex items-center gap-1 shrink-0 flex-wrap">
+                  <span className="text-[9px] uppercase text-white/50 font-black">IN RACE:</span>
+                  {activeCompetitors.map((comp) => (
+                    <span
+                      key={comp.id}
+                      className="px-1.5 py-0.5 rounded text-[9px] font-black uppercase border"
+                      style={{
+                        backgroundColor: `${comp.primaryColor}25`,
+                        borderColor: `${comp.primaryColor}70`,
+                        color: '#FFFFFF',
+                      }}
+                    >
+                      {comp.shortName}
+                    </span>
+                  ))}
+                </div>
               )}
             </div>
           )}

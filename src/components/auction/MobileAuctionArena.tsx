@@ -37,7 +37,7 @@ import type {
   AuctionStateSnapshot,
 } from '@/lib/realtime/auction-types';
 import type { SocketConnectionStatus } from '@/lib/realtime/use-room-socket';
-import { getNextBidIncrement } from '@/lib/auction-rules';
+import { getNextBidIncrement, isMarqueeSetCode } from '@/lib/auction-rules';
 import { formatCrores } from '@/lib/utils';
 import { useAudio } from '@/context/AudioContext';
 import { AudioControlPill } from '@/components/audio/AudioControlPill';
@@ -253,8 +253,10 @@ export function MobileAuctionArena({
   // Upcoming players within active set
   const upcomingSetPlayers = useMemo(() => {
     const statusMap = new Map(auction.players.map((ps) => [ps.id, ps]));
-    const inSet = catalogPlayers.filter(
-      (p) => (p.setCode ?? '').toUpperCase() === activeSetCode
+    const inSet = catalogPlayers.filter((p) =>
+      isMarqueeSetCode(activeSetCode)
+        ? p.auctionTier === 'MARQUEE'
+        : (p.setCode ?? '').toUpperCase() === activeSetCode
     );
     const activeIdx = Math.max(
       0,
@@ -267,7 +269,22 @@ export function MobileAuctionArena({
     }));
   }, [auction.players, catalogPlayers, activeSetCode, activePlayer.id]);
 
+  const activeCompetitors = useMemo(() => {
+    const activeIds = Array.from(
+      new Set(
+        auction.activity
+          .filter(
+            (e) => e.type === 'BID' && e.playerId === activePlayer.id && e.franchiseId
+          )
+          .map((e) => e.franchiseId as string)
+      )
+    ).filter((fid) => !auction.passedFranchiseIds.includes(fid));
+    return auction.franchises.filter((f) => activeIds.includes(f.id));
+  }, [auction.activity, auction.passedFranchiseIds, auction.franchises, activePlayer.id]);
+
+  const isBiddingWar = isLotActive && activeCompetitors.length >= 2;
   const recentEvents = auction.activity.slice(0, 3);
+  const latestCommentary = auction.activity[0]?.message ?? null;
 
   return (
     <div className="lg:hidden relative z-10 flex-1 flex flex-col min-h-0">
@@ -331,7 +348,7 @@ export function MobileAuctionArena({
             </span>
 
             <span className="font-game font-black text-[11px] text-white truncate">
-              SET {activeSetCode}
+              {isMarqueeSetCode(activeSetCode) ? 'MARQUEE' : `SET ${activeSetCode}`}
             </span>
             <span className="font-numbers font-bold text-[11px] text-[#FFC94A] shrink-0">
               {activeSetProgress.processedOrActiveInSet}/{activeSetProgress.totalInSet}
@@ -418,6 +435,16 @@ export function MobileAuctionArena({
               >
                 {statusChip.label}
               </span>
+              {activePlayer.auctionTier === 'MARQUEE' && (
+                <span className="font-game font-black text-[10px] uppercase px-2 py-0.5 rounded-md bg-gradient-to-r from-[#FFC94A] to-[#FF8138] text-[#071B35] shadow-sm">
+                  ELITE / MARQUEE
+                </span>
+              )}
+              {isBiddingWar && (
+                <span className="font-game font-black text-[10px] uppercase px-2 py-0.5 rounded-md bg-[#FF5D68]/25 border border-[#FF5D68]/60 text-[#FF9CA3] animate-pulse">
+                  BIDDING WAR • {activeCompetitors.length} TEAMS
+                </span>
+              )}
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
@@ -1018,7 +1045,12 @@ export function MobileAuctionArena({
               <h2 className="font-display text-2xl text-white uppercase tracking-wide leading-none truncate mt-0.5">
                 {activePlayer.name}
               </h2>
-              <div className="flex items-center gap-2 mt-1 text-[10px] font-game text-white/75">
+              <div className="flex items-center gap-2 mt-1 text-[10px] font-game text-white/75 flex-wrap">
+                {activePlayer.auctionTier === 'MARQUEE' && (
+                  <span className="px-1.5 py-0.5 rounded bg-gradient-to-r from-[#FFC94A] to-[#FF8138] text-[#071B35] font-black uppercase">
+                    MARQUEE
+                  </span>
+                )}
                 <span className="px-1.5 py-0.5 rounded bg-[#071B35] text-[#B8F34A] font-black">
                   {activePlayer.role}
                 </span>
@@ -1026,7 +1058,17 @@ export function MobileAuctionArena({
                 {activePlayer.isOverseas && (
                   <span className="text-[#FFC94A] font-bold">OS</span>
                 )}
+                {isBiddingWar && (
+                  <span className="text-[#FF8138] font-black uppercase">
+                    • {activeCompetitors.length} IN RACE
+                  </span>
+                )}
               </div>
+              {latestCommentary && (
+                <p className="mt-1 text-[10px] font-game text-[#35C5E8] truncate">
+                  {latestCommentary}
+                </p>
+              )}
             </div>
           </div>
 

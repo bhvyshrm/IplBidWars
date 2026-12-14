@@ -1,6 +1,7 @@
 import seedPlayersData from '@/db/seeds/players.seed.json';
 import { getSetMeta } from '@/lib/auction-rules';
 import { generateDeterministicAvatarConfig } from '@/lib/avatar-system';
+import { resolvePlayerValuationMetadata } from '@/lib/player-valuations';
 import type { PlayerCategoryRole } from '@/db/schema';
 import type { Player, PlayerRole } from '@/lib/types';
 
@@ -25,6 +26,15 @@ export const AUCTION_PLAYER_CATALOG: Player[] = [...(seedPlayersData as RawSeedE
   })
   .map((entry) => {
     const role = entry.primaryRole as PlayerCategoryRole;
+    const valuation = resolvePlayerValuationMetadata({
+      playerCode: entry.playerCode,
+      fullName: entry.fullName,
+      setCode: entry.setCode,
+      primaryRole: role,
+      basePriceCrores: entry.basePrice,
+      isOverseas: entry.isOverseas,
+      isCapped: entry.isCapped,
+    });
     const avatarConfig =
       entry.avatarConfig ??
       generateDeterministicAvatarConfig({
@@ -62,11 +72,24 @@ export const AUCTION_PLAYER_CATALOG: Player[] = [...(seedPlayersData as RawSeedE
       avatarConfig: avatarConfig as Player['avatarConfig'],
       status: 'UPCOMING',
       marqueeTier:
-        entry.basePrice >= 2
+        valuation.auctionTier === 'MARQUEE'
+          ? 'Marquee Elite'
+          : entry.basePrice >= 2
           ? 'Premium Tier (₹2 Cr)'
           : entry.basePrice >= 1
           ? 'Established Tier (₹1 Cr)'
           : 'Emerging Tier (₹50 L)',
+      auctionTier: valuation.auctionTier,
+      playerRating: valuation.playerRating,
+      reputationScore: valuation.reputationScore,
+      battingImpact: valuation.battingImpact,
+      bowlingImpact: valuation.bowlingImpact,
+      allRoundValue: valuation.allRoundValue,
+      consistencyScore: valuation.consistencyScore,
+      roleScarcity: valuation.roleScarcity,
+      expectedAuctionValue: valuation.expectedAuctionValue,
+      minimumCompetitiveValue: valuation.minimumCompetitiveValue,
+      maximumCompetitiveValue: valuation.maximumCompetitiveValue,
       accentColor:
         role === 'Wicketkeeper'
           ? '#35C5E8'

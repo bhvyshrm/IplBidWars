@@ -22,16 +22,55 @@ export interface AuctionSessionApiResponse {
 export class RoomApiError extends Error {
   public readonly status: number;
   public readonly code: string;
+  public readonly dbStatus?: string;
+  public readonly retryable?: boolean;
 
-  constructor(message: string, status: number, code: string = 'API_ERROR') {
+  constructor(
+    message: string,
+    status: number,
+    code: string = 'API_ERROR',
+    options?: { dbStatus?: string; retryable?: boolean }
+  ) {
     super(message);
     this.name = 'RoomApiError';
     this.status = status;
     this.code = code;
+    this.dbStatus = options?.dbStatus;
+    this.retryable = options?.retryable;
   }
 }
 
-const DEFAULT_REQUEST_TIMEOUT_MS = 25_000;
+export function isTransientApiError(err: unknown): boolean {
+  if (err instanceof RoomApiError) {
+    if (
+      err.dbStatus === 'DATABASE_URL_INVALID' ||
+      err.dbStatus === 'DB_QUOTA_EXCEEDED' ||
+      err.code === 'DB_NOT_CONFIGURED' ||
+      err.code === 'DB_SCHEMA_OUTDATED'
+    ) {
+      return false;
+    }
+    if (err.retryable === true || err.dbStatus === 'DB_COMPUTE_WAKING') {
+      return true;
+    }
+    if (
+      err.code === 'REQUEST_TIMEOUT' ||
+      err.status === 503 ||
+      err.status === 504 ||
+      err.status === 502
+    ) {
+      return err.retryable !== false;
+    }
+    return false;
+  }
+  if (err instanceof TypeError) {
+    const msg = err.message.toLowerCase();
+    return msg.includes('fetch') || msg.includes('network');
+  }
+  return false;
+}
+
+const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 
 export async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const controller = new AbortController();
@@ -66,9 +105,10 @@ export async function requestJson<T>(url: string, init?: RequestInit): Promise<T
   } catch (err) {
     if (timedOut) {
       throw new RoomApiError(
-        'Server request timed out. Please check your connection and try again.',
+        'Server request timed out while waiting for database wake-up. Please retry.',
         504,
-        'REQUEST_TIMEOUT'
+        'REQUEST_TIMEOUT',
+        { retryable: true }
       );
     }
     throw err;
@@ -84,7 +124,11 @@ export async function requestJson<T>(url: string, init?: RequestInit): Promise<T
     throw new RoomApiError(
       data?.error || 'Request failed. Please try again.',
       response.status,
-      data?.code || 'API_ERROR'
+      data?.code || 'API_ERROR',
+      {
+        dbStatus: typeof data?.dbStatus === 'string' ? data.dbStatus : undefined,
+        retryable: typeof data?.retryable === 'boolean' ? data.retryable : undefined,
+      }
     );
   }
   return data as T;

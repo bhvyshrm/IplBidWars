@@ -159,7 +159,7 @@ export interface AuctionSetMeta {
   code: string;
   name: string;
   category: string;
-  playerTier: 'Indian' | 'Overseas' | 'Indian A' | 'Dynamic';
+  playerTier: 'Indian' | 'Overseas' | 'Indian A' | 'Dynamic' | 'Elite Marquee';
   primaryRole: string;
   requiredCount: number;
   order: number;
@@ -187,8 +187,27 @@ export const OFFICIAL_AUCTION_SETS: readonly AuctionSetMeta[] = [
 export const MAIN_SET_CODES = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M', 'N', 'P'] as const;
 export type MainSetCode = (typeof MAIN_SET_CODES)[number];
 
+export const MARQUEE_SET_CODE = 'MQ' as const;
+export const MARQUEE_SET_META: AuctionSetMeta = {
+  code: MARQUEE_SET_CODE,
+  name: 'Set MQ — Marquee Players',
+  category: 'Marquee Players',
+  playerTier: 'Elite Marquee',
+  primaryRole: 'All Roles',
+  requiredCount: 0,
+  order: 0,
+};
+
+export function isMarqueeSetCode(setCode: string): boolean {
+  return setCode.trim().toUpperCase() === MARQUEE_SET_CODE;
+}
+
 export function isMainSetCode(setCode: string): setCode is MainSetCode {
   return (MAIN_SET_CODES as readonly string[]).includes(setCode.toUpperCase());
+}
+
+export function isAuctionRoundSetCode(setCode: string): boolean {
+  return isMarqueeSetCode(setCode) || isMainSetCode(setCode);
 }
 
 export interface SetNavigationLinks {
@@ -201,6 +220,15 @@ export interface SetNavigationLinks {
 
 export function getAdjacentSetCodes(setCode: string): SetNavigationLinks {
   const normalized = setCode.trim().toUpperCase();
+  if (normalized === MARQUEE_SET_CODE) {
+    return {
+      currentSetCode: MARQUEE_SET_CODE,
+      previousSetCode: null,
+      nextSetCode: MAIN_SET_CODES[0],
+      index: -1,
+      total: MAIN_SET_CODES.length,
+    };
+  }
   const idx = (MAIN_SET_CODES as readonly string[]).indexOf(normalized);
   if (idx === -1) {
     return {
@@ -222,6 +250,9 @@ export function getAdjacentSetCodes(setCode: string): SetNavigationLinks {
 
 export function getSetMeta(setCode: string): AuctionSetMeta | undefined {
   const normalized = setCode.trim().toUpperCase();
+  if (normalized === MARQUEE_SET_CODE) {
+    return MARQUEE_SET_META;
+  }
   return OFFICIAL_AUCTION_SETS.find((s) => s.code === normalized);
 }
 

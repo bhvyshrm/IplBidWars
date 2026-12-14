@@ -108,7 +108,21 @@ export function mapSessionPlayerToUiPlayer(
     stats: sp.stats,
     previousFranchise: sp.previousFranchise,
     profileImageUrl: sp.profileImageUrl,
-    marqueeTier: getTierLabelFromBasePrice(sp.basePrice),
+    marqueeTier:
+      sp.auctionTier === 'MARQUEE'
+        ? 'Marquee Elite'
+        : getTierLabelFromBasePrice(sp.basePrice),
+    auctionTier: sp.auctionTier,
+    playerRating: sp.playerRating,
+    reputationScore: sp.reputationScore,
+    battingImpact: sp.battingImpact,
+    bowlingImpact: sp.bowlingImpact,
+    allRoundValue: sp.allRoundValue,
+    consistencyScore: sp.consistencyScore,
+    roleScarcity: sp.roleScarcity,
+    expectedAuctionValue: sp.expectedAuctionValue,
+    minimumCompetitiveValue: sp.minimumCompetitiveValue,
+    maximumCompetitiveValue: sp.maximumCompetitiveValue,
     accentColor: getAccentColorForRole(sp.primaryRole),
   };
 }

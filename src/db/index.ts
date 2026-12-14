@@ -1,22 +1,79 @@
 import { createRequire } from 'node:module';
 import { Pool, neonConfig } from '@neondatabase/serverless';
+import { sql } from 'drizzle-orm';
 import { drizzle, type NeonDatabase } from 'drizzle-orm/neon-serverless';
 import { getNeonPostgresUrl } from '@/lib/neon-env';
+import {
+  withDbRetry,
+  type DbRetryOptions,
+} from '@/lib/db/resilience';
 import * as schema from './schema';
 
 export type AppDatabase = NeonDatabase<typeof schema>;
+
+export const DB_FETCH_TIMEOUT_MS = 12_000;
+export const DB_CONNECTION_TIMEOUT_MS = 12_000;
 
 const globalForDb = globalThis as unknown as {
   __iplBidWarsPool?: Pool;
   __iplBidWarsPoolUrl?: string;
   __iplBidWarsDb?: AppDatabase;
   __iplBidWarsTestDb?: AppDatabase | null;
+  __iplBidWarsTransportConfigured?: boolean;
 };
+
+function createBoundedFetch(): typeof fetch {
+  return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const controller = new AbortController();
+    const externalSignal = init?.signal;
+    let timedOut = false;
+
+    const onExternalAbort = () => controller.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        controller.abort();
+      } else {
+        externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+    }
+
+    const timeoutId = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, DB_FETCH_TIMEOUT_MS);
+
+    try {
+      return await globalThis.fetch(input, {
+        ...init,
+        signal: controller.signal,
+      });
+    } catch (err) {
+      if (timedOut) {
+        const timeoutErr = new Error(
+          `Neon HTTP query timed out after ${DB_FETCH_TIMEOUT_MS}ms while waiting for database response.`
+        ) as Error & { code?: string };
+        timeoutErr.name = 'TimeoutError';
+        timeoutErr.code = 'ETIMEDOUT';
+        throw timeoutErr;
+      }
+      throw err;
+    } finally {
+      clearTimeout(timeoutId);
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
+    }
+  };
+}
 
 function configureNeonTransport(): void {
   // Route single non-transactional queries via stateless HTTP fetch so read endpoints
   // avoid WebSocket setup overhead or stale frozen-container sockets in serverless.
   neonConfig.poolQueryViaFetch = true;
+  if (!globalForDb.__iplBidWarsTransportConfigured) {
+    neonConfig.fetchFunction = createBoundedFetch();
+    globalForDb.__iplBidWarsTransportConfigured = true;
+  }
 
   if (typeof WebSocket !== 'undefined') {
     neonConfig.webSocketConstructor = WebSocket;
@@ -69,7 +126,7 @@ export function getDb(): AppDatabase {
     connectionString,
     max: 5,
     idleTimeoutMillis: 5_000,
-    connectionTimeoutMillis: 10_000,
+    connectionTimeoutMillis: DB_CONNECTION_TIMEOUT_MS,
     allowExitOnIdle: true,
   });
   pool.on('error', (err: unknown) => {
@@ -92,6 +149,37 @@ export function getDb(): AppDatabase {
   globalForDb.__iplBidWarsDb = db;
 
   return db;
+}
+
+/**
+ * Runs a database operation with bounded exponential backoff, jitter, and
+ * singleflight compute wake-up on transient cold-start / connection failures.
+ */
+export async function runDbOperationWithMeta<T>(
+  operation: (db: AppDatabase, attempt: number) => Promise<T>,
+  options?: DbRetryOptions
+): Promise<{ result: T; attempts: number; recoveredFromTransient: boolean }> {
+  // Resolve & validate DATABASE_URL upfront so invalid URIs fail immediately without retries
+  getDb();
+
+  return withDbRetry(
+    (attempt) => operation(getDb(), attempt),
+    {
+      ...options,
+      wakeProbeFn: async () => {
+        const db = getDb();
+        await db.execute(sql`SELECT 1`);
+      },
+    }
+  );
+}
+
+export async function runDbOperation<T>(
+  operation: (db: AppDatabase, attempt: number) => Promise<T>,
+  options?: DbRetryOptions
+): Promise<T> {
+  const { result } = await runDbOperationWithMeta(operation, options);
+  return result;
 }
 
 export { schema };

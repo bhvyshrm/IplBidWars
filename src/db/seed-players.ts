@@ -10,6 +10,7 @@ import {
   MAIN_SET_CODES,
 } from '@/lib/auction-rules';
 import { generateDeterministicAvatarConfig } from '@/lib/avatar-system';
+import { resolvePlayerValuationMetadata } from '@/lib/player-valuations';
 import {
   createPlayerSchema,
   isOfficialBasePriceTier,
@@ -117,6 +118,15 @@ function buildValidatedSeedRow(rawItem: unknown): NewPlayerRow {
     isOverseas,
     cappedStatus,
   });
+  const valuation = resolvePlayerValuationMetadata({
+    playerCode: validated.playerCode ?? null,
+    fullName: validated.fullName,
+    setCode,
+    primaryRole: validated.primaryRole,
+    basePriceCrores: validated.basePrice,
+    isOverseas,
+    isCapped: cappedStatus === 'Capped',
+  });
 
   return {
     playerCode: validated.playerCode ?? null,
@@ -144,6 +154,17 @@ function buildValidatedSeedRow(rawItem: unknown): NewPlayerRow {
     previousFranchise: validated.previousFranchise ?? null,
     profileImageUrl: validated.profileImageUrl ?? null,
     stats: validated.stats ?? null,
+    auctionTier: valuation.auctionTier,
+    playerRating: valuation.playerRating,
+    reputationScore: valuation.reputationScore,
+    battingImpact: valuation.battingImpact,
+    bowlingImpact: valuation.bowlingImpact,
+    allRoundValue: valuation.allRoundValue,
+    consistencyScore: valuation.consistencyScore,
+    roleScarcity: valuation.roleScarcity,
+    expectedAuctionValue: valuation.expectedAuctionValue.toFixed(2),
+    minimumCompetitiveValue: valuation.minimumCompetitiveValue.toFixed(2),
+    maximumCompetitiveValue: valuation.maximumCompetitiveValue.toFixed(2),
     isAvailable: validated.isAvailable ?? true,
   };
 }
@@ -274,6 +295,29 @@ function computeChangedFields(
   compare('priceTier', match.priceTier, row.priceTier);
   compare('pricingReason', match.pricingReason, row.pricingReason);
   compare('avatarId', match.avatarId, row.avatarId);
+  compare('auctionTier', match.auctionTier, row.auctionTier);
+  compare('playerRating', match.playerRating, row.playerRating);
+  compare('reputationScore', match.reputationScore, row.reputationScore);
+  compare('battingImpact', match.battingImpact, row.battingImpact);
+  compare('bowlingImpact', match.bowlingImpact, row.bowlingImpact);
+  compare('allRoundValue', match.allRoundValue, row.allRoundValue);
+  compare('consistencyScore', match.consistencyScore, row.consistencyScore);
+  compare('roleScarcity', match.roleScarcity, row.roleScarcity);
+  compare(
+    'expectedAuctionValue',
+    Number(match.expectedAuctionValue),
+    Number(row.expectedAuctionValue)
+  );
+  compare(
+    'minimumCompetitiveValue',
+    Number(match.minimumCompetitiveValue),
+    Number(row.minimumCompetitiveValue)
+  );
+  compare(
+    'maximumCompetitiveValue',
+    Number(match.maximumCompetitiveValue),
+    Number(row.maximumCompetitiveValue)
+  );
 
   return changes;
 }
@@ -515,6 +559,17 @@ export async function seedPlayerPool(
           pricingReason: row.pricingReason,
           avatarId: row.avatarId,
           avatarConfig: row.avatarConfig,
+          auctionTier: row.auctionTier,
+          playerRating: row.playerRating,
+          reputationScore: row.reputationScore,
+          battingImpact: row.battingImpact,
+          bowlingImpact: row.bowlingImpact,
+          allRoundValue: row.allRoundValue,
+          consistencyScore: row.consistencyScore,
+          roleScarcity: row.roleScarcity,
+          expectedAuctionValue: row.expectedAuctionValue,
+          minimumCompetitiveValue: row.minimumCompetitiveValue,
+          maximumCompetitiveValue: row.maximumCompetitiveValue,
           updatedAt: new Date(),
         })
         .where(eq(players.id, existingId));

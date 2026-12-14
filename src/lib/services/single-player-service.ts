@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { eq } from 'drizzle-orm';
-import { getDb } from '@/db';
+import { runDbOperation } from '@/db';
 import {
   participants,
   rooms,
@@ -162,7 +162,6 @@ export async function createSinglePlayerSession(
     );
   }
 
-  const db = getDb();
   const aiFranchises = selectAiFranchises(
     normalizedHumanFranchise,
     input.aiOpponentCount
@@ -183,7 +182,9 @@ export async function createSinglePlayerSession(
   for (let attempt = 0; attempt < 10; attempt++) {
     const code = generateRandomRoomCode();
     try {
-      const txResult = await db.transaction(async (tx) => {
+      const txResult = await runDbOperation(
+        (db) =>
+          db.transaction(async (tx) => {
         const now = new Date();
 
         const [createdRoom] = await tx
@@ -304,7 +305,9 @@ export async function createSinglePlayerSession(
           session: sessionSnapshot,
           participantId: humanParticipant.id,
         };
-      });
+      }),
+        { operationName: 'create-single-player-session' }
+      );
 
       await recordGameplayEventSafe({
         eventType: 'auction_started',

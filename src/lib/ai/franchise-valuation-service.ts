@@ -2,9 +2,14 @@ import crypto from 'node:crypto';
 import { INR_PER_CRORE, INR_PER_LAKH } from '@/lib/auction-rules';
 import { getAiConfigForDifficulty } from '@/lib/ai/ai-config';
 import { getFranchisePersonality } from '@/lib/ai/franchise-personalities';
+import {
+  isMarqueePlayerName,
+  resolvePlayerValuationMetadata,
+} from '@/lib/player-valuations';
 import type {
   AiDecisionConfig,
   AiFranchiseContext,
+  AiLotContext,
   AiPublicPlayerView,
   BudgetPlanResult,
   ExpectedRoleContribution,
@@ -19,6 +24,11 @@ import type {
 function clamp(value: number, min: number, max: number): number {
   if (!Number.isFinite(value)) return min;
   return Math.max(min, Math.min(max, value));
+}
+
+function deterministicUnitFraction(seedKey: string): number {
+  const hash = crypto.createHash('sha1').update(seedKey).digest();
+  return hash.readUInt32BE(0) / 0xffffffff;
 }
 
 function deterministicFranchiseOffset(
@@ -215,7 +225,8 @@ export const FranchiseValuationService = {
     budget: BudgetPlanResult,
     franchise: AiFranchiseContext,
     configInput?: Partial<AiDecisionConfig>,
-    personalityOverride?: Partial<FranchisePersonalityProfile>
+    personalityOverride?: Partial<FranchisePersonalityProfile>,
+    context?: { lot?: AiLotContext }
   ): FranchisePlayerValuation {
     const config = getAiConfigForDifficulty(franchise.difficulty, configInput);
     const personality = getFranchisePersonality(
@@ -341,10 +352,18 @@ export const FranchiseValuationService = {
       40
     );
 
-    // Willingness-to-pay multiplier inside [0.75, config.maxWillingnessMultiplier],
+    // Willingness-to-pay multiplier inside [0.75, effectiveMaxMultiplier],
     // shaped by value, personality aggression/conservatism, scarcity, and alternatives.
+    const legacyMaxMultiplier =
+      typeof configInput?.maxWillingnessMultiplier === 'number'
+        ? configInput.maxWillingnessMultiplier
+        : config.difficulty === 'easy'
+          ? 2.8
+          : config.difficulty === 'hard'
+            ? 4.8
+            : 3.8;
     const ratio = clamp((franchiseSpecificValue - 28) / 66, 0, 1);
-    let targetMultiplier = 0.8 + ratio * (config.maxWillingnessMultiplier - 0.8);
+    let targetMultiplier = 0.8 + ratio * (legacyMaxMultiplier - 0.8);
 
     // Aggression & impact appetite influence willingness for top priority targets
     const personalityAggressionFactor =
@@ -395,27 +414,236 @@ export const FranchiseValuationService = {
       config.maxWillingnessMultiplier
     );
 
-    const basePlusComputedInr =
-      Math.floor((player.basePriceInr * cappedMultiplier) / INR_PER_LAKH) *
-      INR_PER_LAKH;
-
-    const minViableFloorInr =
-      franchiseSpecificValue >= config.interestThreshold &&
-      expectedRoleContribution !== 'redundant'
-        ? player.basePriceInr
-        : basePlusComputedInr;
-
     const singlePlayerCapInr = Math.round(
       config.maxSinglePlayerCapCrores * INR_PER_CRORE
     );
 
+    const hasExplicitTightMultiplier =
+      typeof configInput?.maxWillingnessMultiplier === 'number' &&
+      configInput.maxWillingnessMultiplier < 6;
+    const hasCatalogValuation =
+      typeof player.expectedAuctionValue === 'number' ||
+      player.auctionTier !== undefined ||
+      isMarqueePlayerName(player.fullName);
+
+    let computedTargetInr =
+      Math.floor((player.basePriceInr * cappedMultiplier) / INR_PER_LAKH) *
+      INR_PER_LAKH;
+
+    const strategy = franchise.sessionStrategy ?? null;
+    const isSignatureTarget = Boolean(
+      strategy?.signatureTargetIds.includes(player.playerId)
+    );
+    const isSecondaryTarget = Boolean(
+      strategy?.secondaryTargetIds.includes(player.playerId)
+    );
+
+    if (!hasExplicitTightMultiplier && hasCatalogValuation) {
+      const meta =
+        typeof player.expectedAuctionValue === 'number' &&
+        typeof player.minimumCompetitiveValue === 'number' &&
+        typeof player.maximumCompetitiveValue === 'number' &&
+        player.auctionTier
+          ? {
+              auctionTier: player.auctionTier,
+              minimumCompetitiveValue: player.minimumCompetitiveValue,
+              expectedAuctionValue: player.expectedAuctionValue,
+              maximumCompetitiveValue: player.maximumCompetitiveValue,
+            }
+          : resolvePlayerValuationMetadata({
+              playerCode: player.playerCode,
+              fullName: player.fullName,
+              setCode: player.setCode,
+              primaryRole: player.primaryRole,
+              basePriceCrores: player.basePriceCrores,
+              isOverseas: player.isOverseas,
+              isCapped: player.isCapped,
+            });
+
+      const sessionSeedKey = `${context?.lot?.sessionId ?? 'default'}:${franchise.franchiseId}:${player.playerId}`;
+      const sessionRoll = deterministicUnitFraction(sessionSeedKey);
+      const appetiteRoll = deterministicUnitFraction(`${sessionSeedKey}:appetite`);
+
+      // 1. Base player value calibrated for multi-team auction clearing dynamics
+      const difficultyAnchor =
+        config.difficulty === 'easy'
+          ? meta.minimumCompetitiveValue * 0.78 + meta.expectedAuctionValue * 0.22
+          : config.difficulty === 'hard'
+            ? meta.minimumCompetitiveValue * 0.24 + meta.expectedAuctionValue * 0.76
+            : meta.minimumCompetitiveValue * 0.44 + meta.expectedAuctionValue * 0.56;
+
+      let dynamicCrores = difficultyAnchor;
+
+      // 2. Franchise role-fit bonus / penalty
+      const roleFitFactor = clamp((squadFitScore - 54) / 170, -0.22, 0.22);
+      dynamicCrores *= 1 + roleFitFactor;
+
+      // 3. Personality fit & marquee appetite bonus
+      const personalityFactor = clamp(
+        (personalityPreferenceScore - 58) / 360,
+        -0.12,
+        0.14
+      );
+      dynamicCrores *= 1 + personalityFactor;
+
+      if (meta.auctionTier === 'MARQUEE') {
+        const appetite = personality.marqueeAppetite ?? 1.0;
+        const aggDelta = strategy?.aggressionDelta ?? 0;
+        dynamicCrores *= clamp(0.86 + (appetite - 0.85) * 0.42 + aggDelta * 0.45, 0.82, 1.24);
+      }
+
+      // 4. Priority / signature target & franchise core affinity
+      const lowerName = player.fullName.trim().toLowerCase();
+      const candidateNames = (personality.signatureCandidateNames ?? []).map((n) =>
+        n.trim().toLowerCase()
+      );
+      const isNaturalFranchiseFit = candidateNames.includes(lowerName);
+      if (isSignatureTarget) {
+        dynamicCrores *= meta.auctionTier === 'MARQUEE' ? 1.18 : 1.12;
+      } else if (isSecondaryTarget) {
+        dynamicCrores *= 1.07;
+      }
+      if (isNaturalFranchiseFit) {
+        const homeBoost =
+          lowerName === 'jasprit bumrah' && franchise.franchiseId === 'mi'
+            ? 1.08
+            : lowerName === 'virat kohli' && franchise.franchiseId === 'rcb'
+              ? 1.07
+              : 1.045;
+        dynamicCrores *= homeBoost;
+      }
+
+      // 5. Role scarcity & competitive bidding-war rivalry bonus
+      if (scarcity.isRoleScarce && config.scarcityAwareness >= 0.5) {
+        dynamicCrores *= 1.07;
+      }
+      const leadingId = context?.lot?.leadingFranchiseId?.toLowerCase() ?? null;
+      const rivalOverlap = Boolean(
+        leadingId && strategy?.rivalFranchiseIds?.includes(leadingId)
+      );
+      const competitors = context?.lot?.activeCompetitorCount ?? 0;
+      if (rivalOverlap || (competitors >= 2 && (isSignatureTarget || isNaturalFranchiseFit))) {
+        const rivalryLift = clamp(
+          (0.04 + (rivalOverlap ? 0.04 : 0)) * (personality.rivalryAffinity ?? 1.0),
+          0.02,
+          0.11
+        );
+        dynamicCrores *= 1 + rivalryLift;
+      }
+
+      // 6. Overseas balance pressure & saturation penalty for already-signed stars
+      if (player.isOverseas && franchise.overseasCount >= 5 && squadFitScore < 65) {
+        dynamicCrores *= franchise.overseasCount >= 7 ? 0.62 : 0.82;
+      }
+
+      const expensiveSigningsCount = (franchise.purchasedPlayers ?? []).filter(
+        (p) => (p.priceInr ?? 0) >= 9 * INR_PER_CRORE
+      ).length;
+      if (meta.auctionTier === 'MARQUEE' && expensiveSigningsCount >= 2 && !isSignatureTarget) {
+        dynamicCrores *= clamp(1 - 0.19 * (expensiveSigningsCount - 1), 0.48, 0.85);
+      }
+
+      // 7. Purse pressure & squad slot pressure
+      if (budget.pursePressure === 'critical') {
+        dynamicCrores *= isSignatureTarget ? 0.72 : 0.56;
+      } else if (budget.pursePressure === 'high') {
+        dynamicCrores *= isSignatureTarget ? 0.88 : 0.78;
+      }
+      if (expectedRoleContribution === 'redundant' && !isSignatureTarget) {
+        dynamicCrores *= meta.auctionTier === 'MARQUEE' ? 0.72 : 0.58;
+      }
+      if (
+        meta.auctionTier !== 'MARQUEE' &&
+        franchise.playersPurchased < 4 &&
+        budget.requiredSlotsToMin >= 11
+      ) {
+        const conservBias = personality.purseConservationBias ?? 1.0;
+        dynamicCrores *= clamp(1.04 - (conservBias - 0.9) * 0.25, 0.82, 1.04);
+      }
+
+      // 8. Bounded session variance + selective non-priority walkaway discipline
+      // Ensures realistic spread, steals, and occasional unsold marquee lots
+      const sessionVariance = strategy?.valuationVariance ?? 1.0;
+      const spreadFactor =
+        config.difficulty === 'easy'
+          ? 0.78 + sessionRoll * 0.34
+          : config.difficulty === 'hard'
+            ? 0.88 + sessionRoll * 0.2
+            : 0.84 + sessionRoll * 0.26;
+      dynamicCrores *= sessionVariance * spreadFactor;
+
+      if (
+        !isSignatureTarget &&
+        !isNaturalFranchiseFit &&
+        meta.auctionTier === 'MARQUEE'
+      ) {
+        if (
+          expensiveSigningsCount >= 2 &&
+          (meta.expectedAuctionValue < 13.5 || appetiteRoll < 0.58)
+        ) {
+          // Franchise has locked its marquee core and sits out non-priority marquee lots below base
+          dynamicCrores = Math.min(dynamicCrores * 0.5, player.basePriceCrores * 0.8);
+        } else if (appetiteRoll < 0.36) {
+          // Team intentionally concedes this marquee player early to save for other targets
+          dynamicCrores *= 0.58;
+        }
+      }
+
+      // Clamp gracefully against player's basePrice and competitive upper ceiling
+      const hardCeilingCrores = Math.max(
+        player.basePriceCrores,
+        meta.maximumCompetitiveValue * (isSignatureTarget ? 1.1 : 1.04)
+      );
+      const minClampCrores =
+        meta.auctionTier === 'MARQUEE' && !isSignatureTarget && expensiveSigningsCount >= 2
+          ? player.basePriceCrores * 0.5
+          : player.basePriceCrores * 0.85;
+      const boundedCrores = clamp(
+        dynamicCrores,
+        minClampCrores,
+        hardCeilingCrores
+      );
+      computedTargetInr =
+        Math.floor((boundedCrores * INR_PER_CRORE) / INR_PER_LAKH) * INR_PER_LAKH;
+    }
+
+    const basePlusComputedInr = computedTargetInr;
+    const isElitePriority =
+      isSignatureTarget ||
+      priorityTier === 'critical_need' ||
+      (player.auctionTier === 'MARQUEE' && priorityTier === 'high_fit');
+
+    const minViableFloorInr =
+      franchiseSpecificValue >= config.interestThreshold &&
+      expectedRoleContribution !== 'redundant' &&
+      basePlusComputedInr >= player.basePriceInr
+        ? player.basePriceInr
+        : basePlusComputedInr;
+
+    const hardLegalReserveInr =
+      Math.max(0, budget.requiredSlotsToMin - 1) * 5_000_000;
+    const hardSolventCapInr = Math.max(
+      0,
+      franchise.remainingPurseInr - hardLegalReserveInr
+    );
+
     const budgetCapInr =
       priorityTier === 'critical_need'
-        ? budget.maxAffordableForLotInr
-        : Math.min(
-            budget.maxAffordableForLotInr,
-            Math.max(player.basePriceInr, budget.recommendedMaxForPlayerInr)
-          );
+        ? Math.min(hardSolventCapInr, budget.maxAffordableForLotInr)
+        : isElitePriority
+          ? Math.min(
+              hardSolventCapInr,
+              budget.maxAffordableForLotInr,
+              Math.max(
+                budget.recommendedMaxForPlayerInr,
+                Math.floor(budget.maxAffordableForLotInr * 0.42)
+              )
+            )
+          : Math.min(
+              budget.maxAffordableForLotInr,
+              hardSolventCapInr,
+              Math.max(player.basePriceInr, budget.recommendedMaxForPlayerInr)
+            );
 
     const maxWillingnessInr = Math.max(
       0,
@@ -423,6 +651,7 @@ export const FranchiseValuationService = {
         Math.max(basePlusComputedInr, minViableFloorInr),
         singlePlayerCapInr,
         budgetCapInr,
+        hardSolventCapInr,
         franchise.remainingPurseInr
       )
     );

@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { asc, eq, and } from 'drizzle-orm';
-import { getDb } from '@/db';
+import { runDbOperation, type AppDatabase } from '@/db';
 import {
   rooms,
   participants,
@@ -170,7 +170,7 @@ export function isPgUniqueViolation(err: unknown): boolean {
   return record.code === '23505' || record.cause?.code === '23505';
 }
 
-type DbExecutor = Parameters<Parameters<ReturnType<typeof getDb>['transaction']>[0]>[0] | ReturnType<typeof getDb>;
+type DbExecutor = Parameters<Parameters<AppDatabase['transaction']>[0]>[0] | AppDatabase;
 
 export async function fetchRoomAndParticipants(
   executor: DbExecutor,
@@ -208,7 +208,6 @@ export async function createRoom(input: CreateRoomInput): Promise<{
   sessionToken: string;
   socketToken: string;
 }> {
-  const db = getDb();
   const sessionToken = generateGuestSessionToken();
   const sessionTokenHash = hashSessionToken(sessionToken);
 
@@ -219,7 +218,9 @@ export async function createRoom(input: CreateRoomInput): Promise<{
       ? normalizeFranchiseId(input.franchiseId)
       : null;
     try {
-      const result = await db.transaction(async (tx) => {
+      const result = await runDbOperation(
+        (db) =>
+          db.transaction(async (tx) => {
         const [createdRoom] = await tx
           .insert(rooms)
           .values({
@@ -265,7 +266,9 @@ export async function createRoom(input: CreateRoomInput): Promise<{
           room: serializeRoom(updatedRoom, [hostParticipant]),
           participantId: hostParticipant.id,
         };
-      });
+      }),
+        { operationName: 'create-room' }
+      );
 
       await recordGameplayEventSafe({
         eventType: 'room_created',
@@ -305,12 +308,13 @@ export async function joinRoom(
   socketToken: string;
   rejoined: boolean;
 }> {
-  const db = getDb();
   const normalizedCode = normalizeRoomCode(input.code);
   const cleanedName = cleanDisplayName(input.displayName);
   const normalizedName = normalizeDisplayName(input.displayName);
 
-  return db.transaction(async (tx) => {
+  return runDbOperation(
+    (db) =>
+      db.transaction(async (tx) => {
     const [room] = await tx
       .select()
       .from(rooms)
@@ -447,7 +451,9 @@ export async function joinRoom(
       }
       throw err;
     }
-  });
+  }),
+    { operationName: 'join-room' }
+  );
 }
 
 export async function getRoomByCode(
@@ -457,27 +463,33 @@ export async function getRoomByCode(
   room: PublicRoomSnapshot;
   currentParticipantId: string | null;
 }> {
-  const db = getDb();
   const normalizedCode = normalizeRoomCode(code);
 
-  const [room] = await db
-    .select()
-    .from(rooms)
-    .where(eq(rooms.code, normalizedCode));
+  const { room, participantRows } = await runDbOperation(
+    async (db) => {
+      const [foundRoom] = await db
+        .select()
+        .from(rooms)
+        .where(eq(rooms.code, normalizedCode));
 
-  if (!room) {
-    throw new RoomServiceError(
-      'ROOM_NOT_FOUND',
-      `No auction room found with code #${normalizedCode}.`,
-      404
-    );
-  }
+      if (!foundRoom) {
+        throw new RoomServiceError(
+          'ROOM_NOT_FOUND',
+          `No auction room found with code #${normalizedCode}.`,
+          404
+        );
+      }
 
-  const participantRows = await db
-    .select()
-    .from(participants)
-    .where(eq(participants.roomId, room.id))
-    .orderBy(asc(participants.joinedAt));
+      const rows = await db
+        .select()
+        .from(participants)
+        .where(eq(participants.roomId, foundRoom.id))
+        .orderBy(asc(participants.joinedAt));
+
+      return { room: foundRoom, participantRows: rows };
+    },
+    { operationName: 'get-room-by-code' }
+  );
 
   let currentParticipantId: string | null = null;
   if (sessionToken) {
@@ -507,21 +519,27 @@ export async function authenticateRoomParticipant(
     );
   }
 
-  const db = getDb();
   const normalizedCode = normalizeRoomCode(roomCode);
-  const [room] = await db
-    .select()
-    .from(rooms)
-    .where(eq(rooms.code, normalizedCode));
+  const { room, participantRows } = await runDbOperation(
+    async (db) => {
+      const [foundRoom] = await db
+        .select()
+        .from(rooms)
+        .where(eq(rooms.code, normalizedCode));
 
-  if (!room) {
-    throw new RoomServiceError('ROOM_NOT_FOUND', 'Room not found.', 404);
-  }
+      if (!foundRoom) {
+        throw new RoomServiceError('ROOM_NOT_FOUND', 'Room not found.', 404);
+      }
 
-  const participantRows = await db
-    .select()
-    .from(participants)
-    .where(eq(participants.roomId, room.id));
+      const rows = await db
+        .select()
+        .from(participants)
+        .where(eq(participants.roomId, foundRoom.id));
+
+      return { room: foundRoom, participantRows: rows };
+    },
+    { operationName: 'authenticate-room-participant' }
+  );
 
   const participant = participantRows.find((p) =>
     verifySessionTokenHash(sessionToken, p.sessionTokenHash)
@@ -542,36 +560,40 @@ export async function verifyParticipantMembershipById(
   roomId: string,
   participantId: string
 ): Promise<{ room: RoomRow; participant: ParticipantRow }> {
-  const db = getDb();
-  const [room] = await db.select().from(rooms).where(eq(rooms.id, roomId));
-  if (!room) {
-    throw new RoomServiceError('ROOM_NOT_FOUND', 'Room not found.', 404);
-  }
+  return runDbOperation(
+    async (db) => {
+      const [room] = await db.select().from(rooms).where(eq(rooms.id, roomId));
+      if (!room) {
+        throw new RoomServiceError('ROOM_NOT_FOUND', 'Room not found.', 404);
+      }
 
-  if (room.gameMode === 'single_player') {
-    throw new RoomServiceError(
-      'SINGLE_PLAYER_ROOM',
-      'Single-player sessions cannot be accessed through multiplayer sockets.',
-      403
-    );
-  }
+      if (room.gameMode === 'single_player') {
+        throw new RoomServiceError(
+          'SINGLE_PLAYER_ROOM',
+          'Single-player sessions cannot be accessed through multiplayer sockets.',
+          403
+        );
+      }
 
-  const [participant] = await db
-    .select()
-    .from(participants)
-    .where(
-      and(eq(participants.id, participantId), eq(participants.roomId, roomId))
-    );
+      const [participant] = await db
+        .select()
+        .from(participants)
+        .where(
+          and(eq(participants.id, participantId), eq(participants.roomId, roomId))
+        );
 
-  if (!participant) {
-    throw new RoomServiceError(
-      'UNAUTHORIZED',
-      'Participant is not a member of this room.',
-      401
-    );
-  }
+      if (!participant) {
+        throw new RoomServiceError(
+          'UNAUTHORIZED',
+          'Participant is not a member of this room.',
+          401
+        );
+      }
 
-  return { room, participant };
+      return { room, participant };
+    },
+    { operationName: 'verify-participant-membership' }
+  );
 }
 
 export async function selectFranchise(
@@ -579,7 +601,6 @@ export async function selectFranchise(
   participantId: string,
   franchiseId: string
 ): Promise<PublicRoomSnapshot> {
-  const db = getDb();
   const normalizedFranchise = normalizeFranchiseId(franchiseId);
   if (!normalizedFranchise) {
     throw new RoomServiceError(
@@ -589,7 +610,9 @@ export async function selectFranchise(
     );
   }
 
-  return db.transaction(async (tx) => {
+  return runDbOperation(
+    (db) =>
+      db.transaction(async (tx) => {
     const room = await lockRoomById(tx, roomId);
     if (room.gameMode === 'single_player') {
       throw new RoomServiceError(
@@ -658,7 +681,9 @@ export async function selectFranchise(
       .where(eq(rooms.id, room.id));
 
     return fetchRoomAndParticipants(tx, room.id);
-  });
+  }),
+    { operationName: 'select-franchise' }
+  );
 }
 
 export async function acknowledgeRules(
@@ -666,9 +691,9 @@ export async function acknowledgeRules(
   participantId: string,
   acknowledged: boolean
 ): Promise<PublicRoomSnapshot> {
-  const db = getDb();
-
-  return db.transaction(async (tx) => {
+  return runDbOperation(
+    (db) =>
+      db.transaction(async (tx) => {
     const room = await lockRoomById(tx, roomId);
     if (room.gameMode === 'single_player') {
       throw new RoomServiceError(
@@ -722,7 +747,9 @@ export async function acknowledgeRules(
       .where(eq(rooms.id, room.id));
 
     return fetchRoomAndParticipants(tx, room.id);
-  });
+  }),
+    { operationName: 'acknowledge-rules' }
+  );
 }
 
 export async function toggleReady(
@@ -730,9 +757,9 @@ export async function toggleReady(
   participantId: string,
   explicitReady?: boolean
 ): Promise<PublicRoomSnapshot> {
-  const db = getDb();
-
-  return db.transaction(async (tx) => {
+  return runDbOperation(
+    (db) =>
+      db.transaction(async (tx) => {
     const room = await lockRoomById(tx, roomId);
     if (room.gameMode === 'single_player') {
       throw new RoomServiceError(
@@ -798,7 +825,9 @@ export async function toggleReady(
       .where(eq(rooms.id, room.id));
 
     return fetchRoomAndParticipants(tx, room.id);
-  });
+  }),
+    { operationName: 'toggle-ready' }
+  );
 }
 
 export async function updateRoomSettings(
@@ -806,9 +835,9 @@ export async function updateRoomSettings(
   hostParticipantId: string,
   updates: UpdateRoomSettingsInput
 ): Promise<PublicRoomSnapshot> {
-  const db = getDb();
-
-  return db.transaction(async (tx) => {
+  return runDbOperation(
+    (db) =>
+      db.transaction(async (tx) => {
     const room = await lockRoomById(tx, roomId);
     if (room.gameMode === 'single_player') {
       throw new RoomServiceError(
@@ -906,7 +935,9 @@ export async function updateRoomSettings(
     }
 
     return fetchRoomAndParticipants(tx, room.id);
-  });
+  }),
+    { operationName: 'update-room-settings' }
+  );
 }
 
 export async function removeParticipant(
@@ -914,9 +945,9 @@ export async function removeParticipant(
   hostParticipantId: string,
   targetParticipantId: string
 ): Promise<PublicRoomSnapshot> {
-  const db = getDb();
-
-  return db.transaction(async (tx) => {
+  return runDbOperation(
+    (db) =>
+      db.transaction(async (tx) => {
     const room = await lockRoomById(tx, roomId);
     if (room.gameMode === 'single_player') {
       throw new RoomServiceError(
@@ -971,7 +1002,9 @@ export async function removeParticipant(
       .where(eq(rooms.id, room.id));
 
     return fetchRoomAndParticipants(tx, room.id);
-  });
+  }),
+    { operationName: 'remove-participant' }
+  );
 }
 
 export async function leaveRoom(
@@ -982,9 +1015,9 @@ export async function leaveRoom(
   room: PublicRoomSnapshot | null;
   newHostParticipantId: string | null;
 }> {
-  const db = getDb();
-
-  return db.transaction(async (tx) => {
+  return runDbOperation(
+    (db) =>
+      db.transaction(async (tx) => {
     const room = await lockRoomById(tx, roomId);
     if (room.gameMode === 'single_player') {
       throw new RoomServiceError(
@@ -1045,7 +1078,9 @@ export async function leaveRoom(
       room: snapshot,
       newHostParticipantId: nextHostId,
     };
-  });
+  }),
+    { operationName: 'leave-room' }
+  );
 }
 
 export async function startAuction(
@@ -1053,9 +1088,9 @@ export async function startAuction(
   hostParticipantId: string,
   options?: InitializeAuctionOptions
 ): Promise<PublicRoomSnapshot> {
-  const db = getDb();
-
-  const startedRoom = await db.transaction(async (tx) => {
+  const startedRoom = await runDbOperation(
+    (db) =>
+      db.transaction(async (tx) => {
     const room = await lockRoomById(tx, roomId);
     if (room.gameMode === 'single_player') {
       throw new RoomServiceError(
@@ -1182,7 +1217,9 @@ export async function startAuction(
       .where(eq(rooms.id, room.id));
 
     return fetchRoomAndParticipants(tx, room.id);
-  });
+  }),
+    { operationName: 'start-auction' }
+  );
 
   await recordGameplayEventSafe({
     eventType: 'auction_started',
@@ -1199,31 +1236,34 @@ export async function setParticipantPresence(
   participantId: string,
   isOnline: boolean
 ): Promise<PublicRoomSnapshot | null> {
-  const db = getDb();
+  return runDbOperation(
+    async (db) => {
+      const [existing] = await db
+        .select()
+        .from(participants)
+        .where(
+          and(eq(participants.id, participantId), eq(participants.roomId, roomId))
+        );
 
-  const [existing] = await db
-    .select()
-    .from(participants)
-    .where(
-      and(eq(participants.id, participantId), eq(participants.roomId, roomId))
-    );
+      if (!existing) {
+        return null;
+      }
 
-  if (!existing) {
-    return null;
-  }
+      await db
+        .update(participants)
+        .set({
+          isOnline,
+          lastSeenAt: new Date(),
+        })
+        .where(eq(participants.id, participantId));
 
-  await db
-    .update(participants)
-    .set({
-      isOnline,
-      lastSeenAt: new Date(),
-    })
-    .where(eq(participants.id, participantId));
+      await db
+        .update(rooms)
+        .set({ updatedAt: new Date() })
+        .where(eq(rooms.id, roomId));
 
-  await db
-    .update(rooms)
-    .set({ updatedAt: new Date() })
-    .where(eq(rooms.id, roomId));
-
-  return fetchRoomAndParticipants(db, roomId);
+      return fetchRoomAndParticipants(db, roomId);
+    },
+    { operationName: 'set-participant-presence' }
+  );
 }

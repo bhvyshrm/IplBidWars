@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -103,16 +103,22 @@ export default function SinglePlayerSetupPage() {
   const [dbReadiness, setDbReadiness] = useState<{
     checked: boolean;
     checking: boolean;
+    waking: boolean;
     ok: boolean;
+    dbStatus: string | null;
     diagnosticCategory: string | null;
     message: string | null;
   }>({
     checked: false,
     checking: true,
+    waking: false,
     ok: true,
+    dbStatus: null,
     diagnosticCategory: null,
     message: null,
   });
+  const wakeAutoRetryRef = useRef(0);
+  const wakeRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [setsError, setSetsError] = useState<string | null>(null);
   const [savedSessions, setSavedSessions] = useState<SavedSoloSessionEntry[]>(
     []
@@ -136,25 +142,61 @@ export default function SinglePlayerSetupPage() {
   });
   const [isLoadingSets, setIsLoadingSets] = useState(false);
 
-  const refreshDatabaseReadiness = async (forceRefresh: boolean) => {
+  const refreshDatabaseReadiness = useCallback(async (forceRefresh: boolean) => {
+    if (wakeRetryTimerRef.current) {
+      clearTimeout(wakeRetryTimerRef.current);
+      wakeRetryTimerRef.current = null;
+    }
     setDbReadiness((prev) => ({ ...prev, checking: true }));
     try {
       const health = await fetchSystemHealthApi(forceRefresh);
       if (health.ok) {
+        wakeAutoRetryRef.current = 0;
         setDbReadiness({
           checked: true,
           checking: false,
+          waking: false,
           ok: true,
+          dbStatus: health.dbStatus ?? 'DB_READY',
           diagnosticCategory: health.diagnosticCategory ?? 'READY',
           message: null,
         });
         setErrorMessage(null);
         return true;
       }
+
+      const isWakingOrRetryable =
+        health.dbStatus === 'DB_COMPUTE_WAKING' ||
+        (health.retryable === true &&
+          health.dbStatus !== 'DATABASE_URL_INVALID' &&
+          health.dbStatus !== 'DB_QUOTA_EXCEEDED' &&
+          health.dbStatus !== 'DB_SCHEMA_NOT_READY');
+
+      if (isWakingOrRetryable && wakeAutoRetryRef.current < 2) {
+        const nextRetry = wakeAutoRetryRef.current + 1;
+        wakeAutoRetryRef.current = nextRetry;
+        setDbReadiness({
+          checked: true,
+          checking: false,
+          waking: true,
+          ok: false,
+          dbStatus: health.dbStatus ?? 'DB_COMPUTE_WAKING',
+          diagnosticCategory: health.diagnosticCategory ?? health.readinessCode,
+          message:
+            'Waking auction database from idle sleep — reconnecting automatically...',
+        });
+        wakeRetryTimerRef.current = setTimeout(() => {
+          void refreshDatabaseReadiness(true);
+        }, nextRetry * 2000);
+        return false;
+      }
+
       setDbReadiness({
         checked: true,
         checking: false,
+        waking: false,
         ok: false,
+        dbStatus: health.dbStatus ?? null,
         diagnosticCategory: health.diagnosticCategory ?? health.readinessCode,
         message: health.message,
       });
@@ -164,16 +206,36 @@ export default function SinglePlayerSetupPage() {
         err instanceof Error
           ? err.message
           : 'Unable to check database readiness. Please retry.';
+      if (wakeAutoRetryRef.current < 2) {
+        const nextRetry = wakeAutoRetryRef.current + 1;
+        wakeAutoRetryRef.current = nextRetry;
+        setDbReadiness({
+          checked: true,
+          checking: false,
+          waking: true,
+          ok: false,
+          dbStatus: 'DB_COMPUTE_WAKING',
+          diagnosticCategory: 'DB_CONNECTION_FAILED',
+          message:
+            'Reconnecting to auction database — retrying automatically...',
+        });
+        wakeRetryTimerRef.current = setTimeout(() => {
+          void refreshDatabaseReadiness(true);
+        }, nextRetry * 2000);
+        return false;
+      }
       setDbReadiness({
         checked: true,
         checking: false,
+        waking: false,
         ok: false,
+        dbStatus: 'DB_CONNECTION_FAILED',
         diagnosticCategory: 'DB_CONNECTION_FAILED',
         message: msg,
       });
       return false;
     }
-  };
+  }, []);
 
   useEffect(() => {
     const profile = getSavedManagerProfile();
@@ -203,8 +265,14 @@ export default function SinglePlayerSetupPage() {
       setIsSubmitting(false);
     };
     window.addEventListener('pageshow', handlePageShow);
-    return () => window.removeEventListener('pageshow', handlePageShow);
-  }, []);
+    return () => {
+      window.removeEventListener('pageshow', handlePageShow);
+      if (wakeRetryTimerRef.current) {
+        clearTimeout(wakeRetryTimerRef.current);
+        wakeRetryTimerRef.current = null;
+      }
+    };
+  }, [refreshDatabaseReadiness]);
 
   const handleOpenSetsPreview = async () => {
     playSound('button-click');
@@ -326,18 +394,24 @@ export default function SinglePlayerSetupPage() {
         err instanceof Error
           ? err.message
           : 'Unable to start single-player auction session.';
-      const errCode = (err as { code?: string } | null)?.code;
+      const errCode = (err as { code?: string; dbStatus?: string } | null)?.code;
+      const errDbStatus = (err as { dbStatus?: string } | null)?.dbStatus;
       if (
         errCode === 'DB_NOT_CONFIGURED' ||
         errCode === 'DB_CONNECTION_FAILED' ||
         errCode === 'DB_SCHEMA_OUTDATED' ||
-        errCode === 'EMPTY_PLAYER_POOL'
+        errCode === 'EMPTY_PLAYER_POOL' ||
+        errDbStatus === 'DB_COMPUTE_WAKING' ||
+        errDbStatus === 'DB_QUOTA_EXCEEDED' ||
+        errDbStatus === 'DATABASE_URL_INVALID'
       ) {
         setDbReadiness({
           checked: true,
           checking: false,
+          waking: errDbStatus === 'DB_COMPUTE_WAKING',
           ok: false,
-          diagnosticCategory: errCode,
+          dbStatus: errDbStatus ?? errCode ?? null,
+          diagnosticCategory: errCode ?? null,
           message: msg,
         });
       }
@@ -518,20 +592,31 @@ export default function SinglePlayerSetupPage() {
           <div
             role="alert"
             data-testid="sp-error-banner"
-            className="p-3 rounded-xl bg-[#FF5D68]/20 border border-[#FF5D68]/60 text-[#FF9CA3] text-xs font-game font-bold flex items-center justify-between gap-3"
+            className={`p-3 rounded-xl border text-xs font-game font-bold flex items-center justify-between gap-3 ${
+              dbReadiness.waking
+                ? 'bg-[#35C5E8]/15 border-[#35C5E8]/50 text-[#9CE7FA]'
+                : 'bg-[#FF5D68]/20 border-[#FF5D68]/60 text-[#FF9CA3]'
+            }`}
           >
             <div className="flex items-center gap-2 min-w-0">
-              <AlertCircle className="w-4 h-4 shrink-0" />
+              {dbReadiness.waking ? (
+                <Loader2 className="w-4 h-4 shrink-0 animate-spin text-[#35C5E8]" />
+              ) : (
+                <AlertCircle className="w-4 h-4 shrink-0" />
+              )}
               <span>{activeBannerMessage}</span>
             </div>
             <button
               type="button"
               disabled={isSubmitting || dbReadiness.checking}
-              onClick={() => void handleRetryAction()}
+              onClick={() => {
+                wakeAutoRetryRef.current = 0;
+                void handleRetryAction();
+              }}
               data-testid="sp-retry-btn"
               className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] uppercase shrink-0 cursor-pointer disabled:opacity-50 flex items-center gap-1.5"
             >
-              {dbReadiness.checking && (
+              {(dbReadiness.checking || dbReadiness.waking) && (
                 <Loader2 className="w-3 h-3 animate-spin" />
               )}
               <span>Retry</span>
@@ -763,10 +848,14 @@ export default function SinglePlayerSetupPage() {
                   : 'bg-white/10 text-white/40 border-white/10 cursor-not-allowed shadow-none'
               }`}
             >
-              {dbReadiness.checking ? (
+              {dbReadiness.checking || dbReadiness.waking ? (
                 <>
                   <Loader2 className="w-5 h-5 animate-spin text-white/60" />
-                  <span>CHECKING AUCTION DATABASE...</span>
+                  <span>
+                    {dbReadiness.waking
+                      ? 'WAKING AUCTION DATABASE...'
+                      : 'CHECKING AUCTION DATABASE...'}
+                  </span>
                 </>
               ) : isDatabaseBlocked ? (
                 <>

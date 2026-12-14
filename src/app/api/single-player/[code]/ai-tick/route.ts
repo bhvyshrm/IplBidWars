@@ -30,6 +30,7 @@ export async function POST(
 
     const result = await processPendingAiTurnInSession(room.id, {
       expectedStateVersion,
+      skipSnapshotWhenTooEarly: true,
     });
 
     if (!result.ok) {
@@ -49,8 +50,16 @@ export async function POST(
       ok: true,
       acted: result.acted,
       reason: result.reason,
-      session: result.session,
-      auction: mapSessionToAuctionStateSnapshot(result.session),
+      ...(result.session
+        ? {
+            session: result.session,
+            auction: mapSessionToAuctionStateSnapshot(result.session),
+          }
+        : {}),
+      ...(result.nextAiActionAt !== undefined
+        ? { nextAiActionAt: result.nextAiActionAt }
+        : {}),
+      ...(result.serverNow !== undefined ? { serverNow: result.serverNow } : {}),
       resolvedOutcome: result.resolvedOutcome,
     });
   } catch (err) {

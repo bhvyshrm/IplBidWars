@@ -1,0 +1,223 @@
+import type { PlayerCategoryRole } from '@/db/schema';
+
+export type FranchiseOpeningStyle =
+  | 'early_aggressor'
+  | 'measured_tracker'
+  | 'late_sniper'
+  | 'value_opportunist';
+
+export interface FranchisePersonalityHint {
+  preferredRoles: PlayerCategoryRole[];
+  signatureCandidateNames: string[];
+  openingStyle: FranchiseOpeningStyle;
+  basePatience: number;
+  preferIndianCore: boolean;
+  marqueeAppetite: number;
+  rivalryAffinity: number;
+  riskTolerance: number;
+  overseasBalancePreference: number;
+  purseConservationBias: number;
+}
+
+export const FRANCHISE_PERSONALITY_HINTS: Record<string, FranchisePersonalityHint> = {
+  csk: {
+    preferredRoles: ['All-rounder', 'Spinner', 'Wicketkeeper'],
+    signatureCandidateNames: [
+      'Ravindra Jadeja',
+      'Ruturaj Gaikwad',
+      'Rishabh Pant',
+      'Yuzvendra Chahal',
+      'Mohammed Shami',
+      'KL Rahul',
+      'Axar Patel',
+    ],
+    openingStyle: 'measured_tracker',
+    basePatience: 0.48,
+    preferIndianCore: true,
+    marqueeAppetite: 0.96,
+    rivalryAffinity: 1.0,
+    riskTolerance: 0.86,
+    overseasBalancePreference: 0.92,
+    purseConservationBias: 1.12,
+  },
+  mi: {
+    preferredRoles: ['Bowler', 'All-rounder', 'Batter'],
+    signatureCandidateNames: [
+      'Jasprit Bumrah',
+      'Hardik Pandya',
+      'Suryakumar Yadav',
+      'Rohit Sharma',
+      'Tilak Varma',
+      'Trent Boult',
+      'Jofra Archer',
+    ],
+    openingStyle: 'early_aggressor',
+    basePatience: 0.2,
+    preferIndianCore: true,
+    marqueeAppetite: 1.16,
+    rivalryAffinity: 1.14,
+    riskTolerance: 1.1,
+    overseasBalancePreference: 0.98,
+    purseConservationBias: 0.94,
+  },
+  rcb: {
+    preferredRoles: ['Batter', 'Bowler', 'Wicketkeeper'],
+    signatureCandidateNames: [
+      'Virat Kohli',
+      'Jasprit Bumrah',
+      'Josh Hazlewood',
+      'Jos Buttler',
+      'Mohammed Siraj',
+      'Mitchell Starc',
+      'Rishabh Pant',
+    ],
+    openingStyle: 'early_aggressor',
+    basePatience: 0.18,
+    preferIndianCore: true,
+    marqueeAppetite: 1.2,
+    rivalryAffinity: 1.22,
+    riskTolerance: 1.18,
+    overseasBalancePreference: 1.08,
+    purseConservationBias: 0.88,
+  },
+  kkr: {
+    preferredRoles: ['Spinner', 'All-rounder', 'Batter'],
+    signatureCandidateNames: [
+      'Sunil Narine',
+      'Varun Chakaravarthy',
+      'Shreyas Iyer',
+      'Rinku Singh',
+      'Mitchell Starc',
+      'Nicholas Pooran',
+      'Cameron Green',
+    ],
+    openingStyle: 'late_sniper',
+    basePatience: 0.62,
+    preferIndianCore: false,
+    marqueeAppetite: 1.08,
+    rivalryAffinity: 1.08,
+    riskTolerance: 1.12,
+    overseasBalancePreference: 1.12,
+    purseConservationBias: 0.98,
+  },
+  srh: {
+    preferredRoles: ['Batter', 'Bowler', 'Wicketkeeper'],
+    signatureCandidateNames: [
+      'Pat Cummins',
+      'Travis Head',
+      'Heinrich Klaasen',
+      'Jasprit Bumrah',
+      'Arshdeep Singh',
+      'Mohammed Shami',
+      'Shubman Gill',
+    ],
+    openingStyle: 'early_aggressor',
+    basePatience: 0.25,
+    preferIndianCore: false,
+    marqueeAppetite: 1.12,
+    rivalryAffinity: 1.16,
+    riskTolerance: 1.15,
+    overseasBalancePreference: 1.16,
+    purseConservationBias: 0.92,
+  },
+  rr: {
+    preferredRoles: ['Batter', 'Spinner', 'Wicketkeeper'],
+    signatureCandidateNames: [
+      'Yashasvi Jaiswal',
+      'Sanju Samson',
+      'Yuzvendra Chahal',
+      'Jos Buttler',
+      'Trent Boult',
+      'Jofra Archer',
+      'Kuldeep Yadav',
+    ],
+    openingStyle: 'value_opportunist',
+    basePatience: 0.56,
+    preferIndianCore: true,
+    marqueeAppetite: 1.0,
+    rivalryAffinity: 0.96,
+    riskTolerance: 1.02,
+    overseasBalancePreference: 0.95,
+    purseConservationBias: 1.08,
+  },
+  dc: {
+    preferredRoles: ['Wicketkeeper', 'Bowler', 'Spinner'],
+    signatureCandidateNames: [
+      'Rishabh Pant',
+      'Axar Patel',
+      'Kuldeep Yadav',
+      'KL Rahul',
+      'Kagiso Rabada',
+      'Mitchell Starc',
+      'Shreyas Iyer',
+    ],
+    openingStyle: 'measured_tracker',
+    basePatience: 0.42,
+    preferIndianCore: true,
+    marqueeAppetite: 1.06,
+    rivalryAffinity: 1.05,
+    riskTolerance: 1.04,
+    overseasBalancePreference: 0.96,
+    purseConservationBias: 1.0,
+  },
+  pbks: {
+    preferredRoles: ['Bowler', 'Batter', 'All-rounder'],
+    signatureCandidateNames: [
+      'Arshdeep Singh',
+      'Shreyas Iyer',
+      'Jasprit Bumrah',
+      'Rishabh Pant',
+      'Yuzvendra Chahal',
+      'Heinrich Klaasen',
+      'Nicholas Pooran',
+    ],
+    openingStyle: 'early_aggressor',
+    basePatience: 0.16,
+    preferIndianCore: true,
+    marqueeAppetite: 1.22,
+    rivalryAffinity: 1.24,
+    riskTolerance: 1.24,
+    overseasBalancePreference: 1.05,
+    purseConservationBias: 0.84,
+  },
+  gt: {
+    preferredRoles: ['Batter', 'Bowler', 'Spinner'],
+    signatureCandidateNames: [
+      'Shubman Gill',
+      'Rashid Khan',
+      'Hardik Pandya',
+      'Mohammed Shami',
+      'Mohammed Siraj',
+      'Jos Buttler',
+      'Kagiso Rabada',
+    ],
+    openingStyle: 'late_sniper',
+    basePatience: 0.64,
+    preferIndianCore: true,
+    marqueeAppetite: 0.98,
+    rivalryAffinity: 0.95,
+    riskTolerance: 0.92,
+    overseasBalancePreference: 0.94,
+    purseConservationBias: 1.1,
+  },
+  lsg: {
+    preferredRoles: ['All-rounder', 'Wicketkeeper', 'Bowler'],
+    signatureCandidateNames: [
+      'Nicholas Pooran',
+      'KL Rahul',
+      'Rishabh Pant',
+      'Jasprit Bumrah',
+      'Hardik Pandya',
+      'Axar Patel',
+      'Mitchell Starc',
+    ],
+    openingStyle: 'measured_tracker',
+    basePatience: 0.44,
+    preferIndianCore: true,
+    marqueeAppetite: 1.04,
+    rivalryAffinity: 1.04,
+    riskTolerance: 1.02,
+    overseasBalancePreference: 1.0,
+    purseConservationBias: 1.02,
+  },
+};

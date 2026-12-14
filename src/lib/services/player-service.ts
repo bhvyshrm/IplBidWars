@@ -1,14 +1,16 @@
 import { and, asc, desc, eq, ilike, or, sql, type SQL } from 'drizzle-orm';
-import { getDb } from '@/db';
+import { runDbOperation } from '@/db';
 import {
   auctionSessions,
   players,
   rooms,
   unsoldPlayersLog,
+  type PlayerAuctionTier,
   type PlayerCategoryRole,
   type PlayerRow,
   type VerifiedPlayerStats,
 } from '@/db/schema';
+import { resolvePlayerValuationMetadata } from '@/lib/player-valuations';
 import { normalizeRoomCode } from '@/lib/validation/rooms';
 import {
   getBasePriceInr,
@@ -54,6 +56,12 @@ export interface PublicPlayerRecord {
   previousFranchise: string | null;
   profileImageUrl: string | null;
   stats: VerifiedPlayerStats | null;
+  auctionTier: PlayerAuctionTier;
+  playerRating: number;
+  reputationScore: number;
+  expectedAuctionValue: number;
+  minimumCompetitiveValue: number;
+  maximumCompetitiveValue: number;
   isAvailable: boolean;
   createdAt: string;
   updatedAt: string;
@@ -96,6 +104,12 @@ export function serializePlayerRecord(row: PlayerRow): PublicPlayerRecord {
     previousFranchise: row.previousFranchise ?? null,
     profileImageUrl: row.profileImageUrl ?? null,
     stats: row.stats ?? null,
+    auctionTier: row.auctionTier,
+    playerRating: row.playerRating,
+    reputationScore: row.reputationScore,
+    expectedAuctionValue: Number(row.expectedAuctionValue),
+    minimumCompetitiveValue: Number(row.minimumCompetitiveValue),
+    maximumCompetitiveValue: Number(row.maximumCompetitiveValue),
     isAvailable: row.isAvailable,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -122,7 +136,6 @@ function inferDefaultSetCode(
 export async function createPlayer(
   input: CreatePlayerInput
 ): Promise<PublicPlayerRecord> {
-  const db = getDb();
   const fullName = cleanPlayerText(input.fullName);
   const normalizedName = normalizePlayerName(fullName);
   const nationality = cleanPlayerText(input.nationality);
@@ -130,6 +143,7 @@ export async function createPlayer(
 
   const playerCode = input.playerCode ? cleanPlayerText(input.playerCode) : null;
 
+  return runDbOperation(async (db) => {
   const [existing] = await db
     .select({ id: players.id })
     .from(players)
@@ -175,6 +189,15 @@ export async function createPlayer(
     isOverseas,
     cappedStatus,
   });
+  const valuation = resolvePlayerValuationMetadata({
+    playerCode: input.playerCode ?? null,
+    fullName,
+    setCode,
+    primaryRole: input.primaryRole,
+    basePriceCrores: input.basePrice,
+    isOverseas,
+    isCapped: cappedStatus === 'Capped',
+  });
 
   try {
     const [created] = await db
@@ -206,6 +229,17 @@ export async function createPlayer(
           : null,
         profileImageUrl: input.profileImageUrl ?? null,
         stats: input.stats ?? null,
+        auctionTier: valuation.auctionTier,
+        playerRating: valuation.playerRating,
+        reputationScore: valuation.reputationScore,
+        battingImpact: valuation.battingImpact,
+        bowlingImpact: valuation.bowlingImpact,
+        allRoundValue: valuation.allRoundValue,
+        consistencyScore: valuation.consistencyScore,
+        roleScarcity: valuation.roleScarcity,
+        expectedAuctionValue: valuation.expectedAuctionValue.toFixed(2),
+        minimumCompetitiveValue: valuation.minimumCompetitiveValue.toFixed(2),
+        maximumCompetitiveValue: valuation.maximumCompetitiveValue.toFixed(2),
         isAvailable: input.isAvailable ?? true,
       })
       .returning();
@@ -221,21 +255,23 @@ export async function createPlayer(
     }
     throw err;
   }
+  }, { operationName: 'create-player' });
 }
 
 export async function getPlayerById(
   playerId: string
 ): Promise<PublicPlayerRecord> {
-  const db = getDb();
-  const [row] = await db
-    .select()
-    .from(players)
-    .where(eq(players.id, playerId));
+  return runDbOperation(async (db) => {
+    const [row] = await db
+      .select()
+      .from(players)
+      .where(eq(players.id, playerId));
 
-  if (!row) {
-    throw new RoomServiceError('PLAYER_NOT_FOUND', 'Player not found.', 404);
-  }
-  return serializePlayerRecord(row);
+    if (!row) {
+      throw new RoomServiceError('PLAYER_NOT_FOUND', 'Player not found.', 404);
+    }
+    return serializePlayerRecord(row);
+  }, { operationName: 'get-player-by-id' });
 }
 
 function buildFilterWhere(filters: PlayerFilterInput): SQL | undefined {
@@ -295,9 +331,9 @@ export async function listRoomUnsoldPlayers(
   roomCode: string,
   filters: Omit<PlayerFilterInput, 'roomCode' | 'setCode' | 'unsold' | 'auctionStatus'> = {}
 ): Promise<{ players: PublicPlayerRecord[]; total: number }> {
-  const db = getDb();
   const normalizedCode = normalizeRoomCode(roomCode);
 
+  return runDbOperation(async (db) => {
   const [sessionRow] = await db
     .select({ id: auctionSessions.id })
     .from(auctionSessions)
@@ -357,59 +393,63 @@ export async function listRoomUnsoldPlayers(
     })),
     total,
   };
+  }, { operationName: 'list-room-unsold-players' });
 }
 
 export async function listPlayers(
   filters: PlayerFilterInput = {}
 ): Promise<PublicPlayerRecord[]> {
-  const db = getDb();
-  const whereClause = buildFilterWhere(filters);
+  return runDbOperation(async (db) => {
+    const whereClause = buildFilterWhere(filters);
 
-  const baseQuery = db
-    .select()
-    .from(players)
-    .where(whereClause)
-    .orderBy(asc(players.setCode), desc(players.basePrice), asc(players.playerCode), asc(players.fullName));
+    const baseQuery = db
+      .select()
+      .from(players)
+      .where(whereClause)
+      .orderBy(asc(players.setCode), desc(players.basePrice), asc(players.playerCode), asc(players.fullName));
 
-  if (filters.limit !== undefined) {
-    const page = filters.page ?? 1;
-    const offset = (page - 1) * filters.limit;
-    const rows = await baseQuery.limit(filters.limit).offset(offset);
+    if (filters.limit !== undefined) {
+      const page = filters.page ?? 1;
+      const offset = (page - 1) * filters.limit;
+      const rows = await baseQuery.limit(filters.limit).offset(offset);
+      return rows.map(serializePlayerRecord);
+    }
+
+    const rows = await baseQuery;
     return rows.map(serializePlayerRecord);
-  }
-
-  const rows = await baseQuery;
-  return rows.map(serializePlayerRecord);
+  }, { operationName: 'list-players' });
 }
 
 export async function countFilteredPlayers(
   filters: PlayerFilterInput = {}
 ): Promise<number> {
-  const db = getDb();
-  const whereClause = buildFilterWhere(filters);
-  const [row] = await db
-    .select({ count: sql<number>`count(*)::int` })
-    .from(players)
-    .where(whereClause);
+  return runDbOperation(async (db) => {
+    const whereClause = buildFilterWhere(filters);
+    const [row] = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(players)
+      .where(whereClause);
 
-  return Number(row?.count ?? 0);
+    return Number(row?.count ?? 0);
+  }, { operationName: 'count-filtered-players' });
 }
 
 export async function countAvailablePlayers(): Promise<number> {
-  const db = getDb();
-  const [row] = await db
-    .select({ count: sql<number>`count(*)::int` })
-    .from(players)
-    .where(eq(players.isAvailable, true));
+  return runDbOperation(async (db) => {
+    const [row] = await db
+      .select({ count: sql<number>`count(*)::int` })
+      .from(players)
+      .where(eq(players.isAvailable, true));
 
-  return Number(row?.count ?? 0);
+    return Number(row?.count ?? 0);
+  }, { operationName: 'count-available-players' });
 }
 
 export async function updatePlayer(
   playerId: string,
   updates: UpdatePlayerInput
 ): Promise<PublicPlayerRecord> {
-  const db = getDb();
+  return runDbOperation(async (db) => {
   const [existing] = await db
     .select()
     .from(players)
@@ -516,6 +556,7 @@ export async function updatePlayer(
     }
     throw err;
   }
+  }, { operationName: 'update-player' });
 }
 
 export async function setPlayerAvailability(

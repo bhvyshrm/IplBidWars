@@ -22,11 +22,14 @@ function buildCacheKey(
 ): string {
   const statsFingerprint = player.stats ? JSON.stringify(player.stats) : 'none';
   const weightsFingerprint = JSON.stringify(config.weights);
-  const raw = `${player.playerId}|${config.configVersion}|${player.basePriceCrores}|${player.isCapped}|${player.bowlingStyle ?? ''}|${statsFingerprint}|${weightsFingerprint}`;
+  const raw = `${player.playerId}|${config.configVersion}|${player.basePriceCrores}|${player.isCapped}|${player.bowlingStyle ?? ''}|${player.auctionTier ?? ''}|${player.playerRating ?? ''}|${statsFingerprint}|${weightsFingerprint}`;
   return crypto.createHash('sha1').update(raw).digest('hex');
 }
 
 function getCatalogTierBaseline(player: AiPublicPlayerView): number {
+  if (typeof player.playerRating === 'number' && Number.isFinite(player.playerRating)) {
+    return clampScore(player.playerRating);
+  }
   let baseline =
     player.basePriceCrores >= 2.0
       ? 72
@@ -157,11 +160,13 @@ export const PlayerEvaluationService = {
         : null;
 
     // 6. Risk / uncertainty score (higher = less statistical certainty / smaller sample)
-    const missingPenalty = (1 - profile.dataQuality.completeness) * 65;
+    const missingPenalty = (1 - profile.dataQuality.completeness) * (typeof player.playerRating === 'number' ? 18 : 65);
     const samplePenalty =
       profile.dataQuality.matchesSample !== null
         ? (1 - norm.sampleReliability) * 35
-        : 22;
+        : typeof player.playerRating === 'number'
+          ? 6
+          : 22;
     const uncappedVariance = player.isCapped ? 0 : 10;
     const riskScore = clampScore(missingPenalty + samplePenalty + uncappedVariance);
 

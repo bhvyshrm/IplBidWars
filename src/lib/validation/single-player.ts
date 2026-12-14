@@ -37,6 +37,7 @@ export const createSinglePlayerSessionSchema = z.object({
 
 export const singlePlayerBidSchema = z.object({
   expectedAmount: z.coerce.number().positive().optional(),
+  requestId: z.string().trim().min(4).max(80).optional(),
 });
 
 export const singlePlayerPauseSchema = z.object({

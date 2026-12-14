@@ -39,6 +39,30 @@ export interface VerifiedPlayerStats {
   verifiedAt?: string;
 }
 
+export type PlayerAuctionTier = 'MARQUEE' | 'PREMIUM' | 'REGULAR' | 'EMERGING';
+
+export interface FranchiseSessionStrategy {
+  franchiseId: string;
+  /** 1-2 pre-auction priority marquee player IDs dynamically selected for this session. */
+  signatureTargetIds: string[];
+  /** Secondary high-value watchlist player IDs that this team may target competitively. */
+  secondaryTargetIds: string[];
+  /** Bounded session variation around aggression (-0.12 to +0.12). */
+  aggressionDelta: number;
+  /** Probability/tendency to delay entering early marquee bidding wars (0 to 1). */
+  patienceBias: number;
+  /** Willingness multiplier perturbation (e.g. 0.92 to 1.10) to avoid identical sessions. */
+  valuationVariance: number;
+  /** Rivalry franchise IDs most likely to trigger stubborn bidding battles in this session. */
+  rivalFranchiseIds: string[];
+}
+
+export interface SessionAiStrategyState {
+  version: number;
+  seed: number;
+  franchises: Record<string, FranchiseSessionStrategy>;
+}
+
 export interface AuctionActivityMetadata {
   headline?: string;
   reasons?: string[];
@@ -60,6 +84,10 @@ export interface AuctionActivityMetadata {
   scarcityScore?: number;
   reasonCode?: string;
   decisionTimestamp?: string;
+  isBiddingWar?: boolean;
+  activeCompetitorCount?: number;
+  milestoneCrores?: number | null;
+  commentaryTag?: string;
 }
 
 export const roomStatusEnum = pgEnum('room_status', [
@@ -248,6 +276,35 @@ export const players = pgTable(
     previousFranchise: varchar('previous_franchise', { length: 80 }),
     profileImageUrl: varchar('profile_image_url', { length: 500 }),
     stats: jsonb('stats').$type<VerifiedPlayerStats | null>(),
+    auctionTier: varchar('auction_tier', { length: 24 })
+      .$type<PlayerAuctionTier>()
+      .default('REGULAR')
+      .notNull(),
+    playerRating: integer('player_rating').default(70).notNull(),
+    reputationScore: integer('reputation_score').default(65).notNull(),
+    battingImpact: integer('batting_impact').default(65).notNull(),
+    bowlingImpact: integer('bowling_impact').default(65).notNull(),
+    allRoundValue: integer('all_round_value').default(55).notNull(),
+    consistencyScore: integer('consistency_score').default(68).notNull(),
+    roleScarcity: integer('role_scarcity').default(60).notNull(),
+    expectedAuctionValue: numeric('expected_auction_value', {
+      precision: 6,
+      scale: 2,
+    })
+      .default('1.00')
+      .notNull(),
+    minimumCompetitiveValue: numeric('minimum_competitive_value', {
+      precision: 6,
+      scale: 2,
+    })
+      .default('0.50')
+      .notNull(),
+    maximumCompetitiveValue: numeric('maximum_competitive_value', {
+      precision: 6,
+      scale: 2,
+    })
+      .default('3.00')
+      .notNull(),
     isAvailable: boolean('is_available').default(true).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true })
       .defaultNow()
@@ -266,6 +323,7 @@ export const players = pgTable(
     index('players_nationality_idx').on(table.nationality),
     index('players_is_available_idx').on(table.isAvailable),
     index('players_base_price_idx').on(table.basePrice),
+    index('players_auction_tier_idx').on(table.auctionTier),
     check('players_base_price_positive_check', sql`${table.basePrice} > 0`),
     check('players_base_price_inr_positive_check', sql`${table.basePriceInr} > 0`),
     check(
@@ -326,6 +384,7 @@ export const auctionSessions = pgTable(
     nextAiActionAt: timestamp('next_ai_action_at', { withTimezone: true }),
     aiPendingFranchiseId: varchar('ai_pending_franchise_id', { length: 32 }),
     timerExpiresAt: timestamp('timer_expires_at', { withTimezone: true }),
+    aiStrategyState: jsonb('ai_strategy_state').$type<SessionAiStrategyState | null>(),
     startedAt: timestamp('started_at', { withTimezone: true })
       .defaultNow()
       .notNull(),

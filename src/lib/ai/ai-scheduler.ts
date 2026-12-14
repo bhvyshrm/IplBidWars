@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { MAX_OVERSEAS_PLAYERS } from '@/lib/auction-rules';
 import type { AiDifficulty } from '@/db/schema';
 import { getAiConfigForDifficulty } from '@/lib/ai/ai-config';
+import { FRANCHISE_PERSONALITY_HINTS } from '@/lib/ai/franchise-hints';
 import type { AiResponseStyle } from '@/lib/ai/ai-types';
 import { getFranchisePersonality } from '@/lib/ai/franchise-personalities';
 
@@ -25,6 +26,9 @@ export function pickNextEligibleAiFranchise(
     afterFranchiseId?: string | null;
     isOverseasPlayer: boolean;
     maxOverseas?: number;
+    currentBidCrores?: number | null;
+    expectedValueCrores?: number;
+    lotSeed?: string;
   }
 ): SchedulableFranchise | null {
   const maxOverseas = options.maxOverseas ?? MAX_OVERSEAS_PLAYERS;
@@ -38,6 +42,7 @@ export function pickNextEligibleAiFranchise(
     ? aiCandidates.findIndex((f) => f.franchiseId === anchorId)
     : -1;
 
+  const eligibleOrdered: SchedulableFranchise[] = [];
   for (let offset = 1; offset <= aiCandidates.length; offset++) {
     const idx =
       anchorIdx >= 0
@@ -54,10 +59,58 @@ export function pickNextEligibleAiFranchise(
     ) {
       continue;
     }
-    return candidate;
+    eligibleOrdered.push(candidate);
   }
 
-  return null;
+  if (eligibleOrdered.length <= 1 || options.currentBidCrores === undefined) {
+    return eligibleOrdered[0] ?? null;
+  }
+
+  const bidRatio =
+    options.currentBidCrores !== null && (options.expectedValueCrores ?? 0) > 0
+      ? options.currentBidCrores / (options.expectedValueCrores as number)
+      : 0;
+
+  // Entry-timing intelligence:
+  // Early in a lot (opening / low bid ratio), prioritize early aggressors & trackers
+  // so snipers wait for bidding to heat up; later in a war, give snipers full priority.
+  const scored = eligibleOrdered.map((candidate, roundRobinPos) => {
+    const hint = FRANCHISE_PERSONALITY_HINTS[candidate.franchiseId.toLowerCase()];
+    const style = hint?.openingStyle ?? 'measured_tracker';
+    let priority = 0;
+    if (bidRatio < 0.45) {
+      priority =
+        style === 'early_aggressor'
+          ? 30
+          : style === 'measured_tracker'
+            ? 18
+            : style === 'value_opportunist'
+              ? 8
+              : 0;
+    } else {
+      priority =
+        style === 'late_sniper'
+          ? 28
+          : style === 'early_aggressor'
+            ? 20
+            : style === 'measured_tracker'
+              ? 16
+              : 10;
+    }
+    const tieHash = options.lotSeed
+      ? crypto
+          .createHash('sha1')
+          .update(`${options.lotSeed}:${candidate.franchiseId}`)
+          .digest()[0]
+      : 0;
+    return {
+      candidate,
+      score: priority * 100 + (eligibleOrdered.length - roundRobinPos) * 5 + (tieHash % 23),
+    };
+  });
+
+  scored.sort((a, b) => b.score - a.score);
+  return scored[0]?.candidate ?? null;
 }
 
 /**

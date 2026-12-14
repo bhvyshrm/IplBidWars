@@ -21,8 +21,13 @@ export async function POST(
       sessionToken
     );
 
-    const { expectedAmount } = await parseJsonBody(request, singlePlayerBidSchema);
-    const result = await placeBidInSession(room.id, participant.id, expectedAmount);
+    const { expectedAmount, requestId } = await parseJsonBody(
+      request,
+      singlePlayerBidSchema
+    );
+    const result = await placeBidInSession(room.id, participant.id, expectedAmount, {
+      requestId,
+    });
     return toAuctionMutationResponse(result);
   } catch (err) {
     return handleApiError(err);

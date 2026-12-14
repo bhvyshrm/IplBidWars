@@ -34,6 +34,9 @@ interface GameBiddingPanelProps {
   userFranchise?: AuctionFranchiseState;
   leadingFranchise?: AuctionFranchiseState;
   passedFranchiseIds?: string[];
+  activeCompetitors?: AuctionFranchiseState[];
+  isBiddingWar?: boolean;
+  latestCommentary?: string | null;
   aiPendingFranchise?: AuctionFranchiseState;
   hasPassed: boolean;
   isConnected: boolean;
@@ -64,6 +67,9 @@ export function GameBiddingPanel({
   userFranchise,
   leadingFranchise,
   passedFranchiseIds = [],
+  activeCompetitors = [],
+  isBiddingWar = false,
+  latestCommentary = null,
   aiPendingFranchise,
   hasPassed,
   isConnected,
@@ -233,7 +239,7 @@ export function GameBiddingPanel({
             )}
             {hammerStage === 2 && (
               <span className="font-game font-black text-[10px] px-2 py-0.5 rounded-full bg-[#FF5D68] text-white animate-pulse">
-                GOING TWICE!
+                FINAL CALL • GOING TWICE!
               </span>
             )}
             {auctionStatus === 'PAUSED' && (
@@ -313,7 +319,17 @@ export function GameBiddingPanel({
         </div>
       </div>
 
-      {/* 2. Feedback / Validation Banner */}
+      {/* 2. Feedback / Validation / Live Commentary Banner */}
+      {latestCommentary && !feedbackBanner && (
+        <div className="mb-2.5 px-3.5 py-2 rounded-xl border bg-[#071B35]/90 border-[#35C5E8]/35 text-xs font-game font-bold flex items-center justify-between gap-2 text-[#9CE7FA]">
+          <span className="truncate">{latestCommentary}</span>
+          {isBiddingWar && (
+            <span className="shrink-0 text-[10px] font-black uppercase px-2 py-0.5 rounded bg-[#FF5D68]/25 text-[#FF9CA3] border border-[#FF5D68]/50">
+              WAR • {activeCompetitors.length} TEAMS
+            </span>
+          )}
+        </div>
+      )}
       {feedbackBanner && (
         <div
           role="status"

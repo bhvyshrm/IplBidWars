@@ -1,4 +1,8 @@
-import type { PlayerCategoryRole, VerifiedPlayerStats } from '@/db/schema';
+import type {
+  PlayerAuctionTier,
+  PlayerCategoryRole,
+  VerifiedPlayerStats,
+} from '@/db/schema';
 import {
   croresToLakhs,
   getAdjacentSetCodes,
@@ -63,6 +67,9 @@ export interface SetOverviewPlayer {
   avatarConfig: CartoonAvatarConfig | null;
   previousFranchise?: string | null;
   stats?: VerifiedPlayerStats | null;
+  auctionTier?: PlayerAuctionTier;
+  playerRating?: number;
+  expectedAuctionValue?: number;
   status: Player['status'];
   soldPrice?: number;
   soldToFranchiseId?: string;
@@ -284,6 +291,9 @@ export function toSetOverviewPlayer(
     avatarConfig,
     previousFranchise: p.previousFranchise ?? null,
     stats: p.stats ?? null,
+    auctionTier: p.auctionTier,
+    playerRating: p.playerRating,
+    expectedAuctionValue: p.expectedAuctionValue,
     status: overrideState?.status ?? p.status,
     soldPrice: overrideState?.soldPrice ?? p.soldPrice,
     soldToFranchiseId: overrideState?.soldToFranchiseId ?? p.soldToFranchiseId,

@@ -11,11 +11,40 @@ export interface NeonStorageConfig {
   bucket: typeof NEON_UPLOADS_BUCKET;
 }
 
-function assertValidPostgresUri(uri: string, varName: 'DATABASE_URL' | 'DATABASE_URL_UNPOOLED'): string {
+export class DatabaseConfigError extends Error {
+  public readonly code: 'DATABASE_URL_MISSING' | 'DATABASE_URL_INVALID';
+
+  constructor(
+    code: 'DATABASE_URL_MISSING' | 'DATABASE_URL_INVALID',
+    message: string
+  ) {
+    super(message);
+    this.name = 'DatabaseConfigError';
+    this.code = code;
+  }
+}
+
+let warnedNonPooledAppUrl = false;
+
+function assertValidPostgresUri(
+  uri: string,
+  varName: 'DATABASE_URL' | 'DATABASE_URL_UNPOOLED'
+): string {
   const trimmed = uri.trim();
-  const parsed = parsePostgresUrlSafe(trimmed);
-  if (!parsed || !parsed.pathname.replace(/^\/+/, '')) {
-    throw new Error(
+  const hasWrappingQuotes =
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"));
+  const hasCliPrefix = /^psql\s+/i.test(trimmed);
+  const hasInternalWhitespace = /\s/.test(trimmed);
+
+  const parsed =
+    !hasWrappingQuotes && !hasCliPrefix && !hasInternalWhitespace
+      ? parsePostgresUrlSafe(trimmed)
+      : null;
+
+  if (!parsed || !parsed.hostname || !parsed.pathname.replace(/^\/+/, '')) {
+    throw new DatabaseConfigError(
+      'DATABASE_URL_INVALID',
       `${varName} environment variable is invalid (expected a valid postgresql:// connection URI without surrounding quotes or CLI prefixes).`
     );
   }
@@ -25,25 +54,52 @@ function assertValidPostgresUri(uri: string, varName: 'DATABASE_URL' | 'DATABASE
 export function getNeonPostgresUrl(): string {
   const raw = process.env.DATABASE_URL?.trim();
   if (!raw) {
-    throw new Error(
+    throw new DatabaseConfigError(
+      'DATABASE_URL_MISSING',
       'DATABASE_URL environment variable is not set. Configure your Neon PostgreSQL connection string.'
     );
   }
 
+  // Validate raw URI format before passing to @neon/env so quotes/prefixes/whitespace always produce DATABASE_URL_INVALID
+  const validatedRaw = assertValidPostgresUri(raw, 'DATABASE_URL');
   const { postgres } = parseEnv(neonProjectConfig, ['DATABASE_URL']);
-  return assertValidPostgresUri(postgres.databaseUrl, 'DATABASE_URL');
+  const resolved = assertValidPostgresUri(
+    postgres.databaseUrl ?? validatedRaw,
+    'DATABASE_URL'
+  );
+
+  const parsed = parsePostgresUrlSafe(resolved);
+  if (
+    parsed &&
+    parsed.hostname.toLowerCase().endsWith('.neon.tech') &&
+    !parsed.hostname.toLowerCase().includes('-pooler') &&
+    process.env.NODE_ENV !== 'test' &&
+    !warnedNonPooledAppUrl
+  ) {
+    warnedNonPooledAppUrl = true;
+    console.warn(
+      '[db] DATABASE_URL targets a direct Neon endpoint instead of the -pooler endpoint; pooled connections are recommended for application traffic.'
+    );
+  }
+
+  return resolved;
 }
 
 export function getNeonPostgresUnpooledUrl(): string {
   const raw = process.env.DATABASE_URL_UNPOOLED?.trim();
   if (!raw) {
-    throw new Error(
+    throw new DatabaseConfigError(
+      'DATABASE_URL_MISSING',
       'DATABASE_URL_UNPOOLED environment variable is not set. Configure your direct Neon PostgreSQL connection string.'
     );
   }
 
+  const validatedRaw = assertValidPostgresUri(raw, 'DATABASE_URL_UNPOOLED');
   const { postgres } = parseEnv(neonProjectConfig, ['DATABASE_URL_UNPOOLED']);
-  return assertValidPostgresUri(postgres.databaseUrlUnpooled, 'DATABASE_URL_UNPOOLED');
+  return assertValidPostgresUri(
+    postgres.databaseUrlUnpooled ?? validatedRaw,
+    'DATABASE_URL_UNPOOLED'
+  );
 }
 
 export function isNeonStorageConfigured(): boolean {

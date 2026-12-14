@@ -47,13 +47,17 @@ export function fetchSinglePlayerSessionApi(
 
 export function singlePlayerBidApi(
   code: string,
-  expectedAmount?: number
+  expectedAmount?: number,
+  requestId?: string
 ): Promise<SinglePlayerMutationResponse> {
   return requestJson<SinglePlayerMutationResponse>(
     `/api/single-player/${encodeURIComponent(code.toUpperCase())}/bid`,
     {
       method: 'POST',
-      body: JSON.stringify({ expectedAmount }),
+      body: JSON.stringify({
+        expectedAmount,
+        ...(requestId ? { requestId } : {}),
+      }),
     }
   );
 }
@@ -114,14 +118,23 @@ export function singlePlayerPauseApi(
   );
 }
 
-export interface SinglePlayerAiTickResponse extends SinglePlayerMutationResponse {
+export interface SinglePlayerAiTickResponse {
+  ok: true;
   acted: boolean;
   reason: string;
+  session?: PublicAuctionSessionSnapshot;
+  auction?: AuctionStateSnapshot;
+  nextAiActionAt?: string | null;
+  serverNow?: string;
+  resolvedOutcome?: SinglePlayerMutationResponse['resolvedOutcome'];
 }
 
 export interface SystemHealthResponse {
   ok: boolean;
   status: 'healthy' | 'degraded';
+  dbStatus?: string;
+  retryable?: boolean;
+  coldStartRecovered?: boolean;
   readinessCode: string;
   diagnosticCategory?: string;
   database: 'connected' | 'unreachable';

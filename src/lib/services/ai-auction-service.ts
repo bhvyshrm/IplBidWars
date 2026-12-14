@@ -1,6 +1,8 @@
 import { and, eq } from 'drizzle-orm';
-import { getDb } from '@/db';
+import { runDbOperation } from '@/db';
+import { classifyDbError } from '@/lib/db/resilience';
 import {
+  auctionBids,
   auctionFranchiseStates,
   auctionPlayers,
   auctionSessions,
@@ -37,13 +39,15 @@ export interface ProcessAiTurnOptions {
   expectedStateVersion?: number;
   /** Bypass wall-clock delay check (used by deterministic integration tests & simulations). */
   forceImmediate?: boolean;
+  /** Skip building a full 300-player snapshot when returning TOO_EARLY (saves 6 DB queries). */
+  skipSnapshotWhenTooEarly?: boolean;
   /** Optional decision parameter overrides (e.g. for testing or Phase 3 tuning). */
   configOverrides?: Partial<AiDecisionConfig>;
   /** Test-only hook to simulate an unexpected AI evaluation failure and verify safe fallback. */
   injectEvaluationFailureForTest?: () => void;
 }
 
-export type ProcessAiTurnResult =
+export type ProcessAiTurnResult<TSession = PublicAuctionSessionSnapshot> =
   | {
       ok: true;
       acted: boolean;
@@ -56,7 +60,9 @@ export type ProcessAiTurnResult =
         | 'NOT_ACTIVE'
         | 'NO_PENDING_AI';
       decision?: AiBidDecision;
-      session: PublicAuctionSessionSnapshot;
+      session: TSession;
+      nextAiActionAt?: string | null;
+      serverNow?: string;
       resolvedOutcome?: DbMutationResult['resolvedOutcome'];
     }
   | {
@@ -71,14 +77,22 @@ export type ProcessAiTurnResult =
  */
 export async function processPendingAiTurnInSession(
   roomId: string,
+  options: ProcessAiTurnOptions & { skipSnapshotWhenTooEarly: true }
+): Promise<ProcessAiTurnResult<PublicAuctionSessionSnapshot | undefined>>;
+export async function processPendingAiTurnInSession(
+  roomId: string,
   options?: ProcessAiTurnOptions
-): Promise<ProcessAiTurnResult> {
-  const db = getDb();
-
+): Promise<ProcessAiTurnResult<PublicAuctionSessionSnapshot>>;
+export async function processPendingAiTurnInSession(
+  roomId: string,
+  options?: ProcessAiTurnOptions
+): Promise<ProcessAiTurnResult<PublicAuctionSessionSnapshot | undefined>> {
   let attemptedFranchiseId: string | null = null;
 
   try {
-    return await db.transaction(async (tx) => {
+    return await runDbOperation(
+      (db) =>
+        db.transaction(async (tx) => {
       const [room] = await tx.select().from(rooms).where(eq(rooms.id, roomId));
       if (!room) {
         return { ok: false, code: 'ROOM_NOT_FOUND', error: 'Room not found.' };
@@ -151,12 +165,16 @@ export async function processPendingAiTurnInSession(
         session.nextAiActionAt &&
         nowMs < session.nextAiActionAt.getTime()
       ) {
-        const snapshot = (await buildSessionSnapshot(tx, room))!;
+        const snapshot = options?.skipSnapshotWhenTooEarly
+          ? undefined
+          : (await buildSessionSnapshot(tx, room))!;
         return {
           ok: true,
           acted: false,
           reason: 'TOO_EARLY',
           session: snapshot,
+          nextAiActionAt: session.nextAiActionAt.toISOString(),
+          serverNow: new Date(nowMs).toISOString(),
         };
       }
 
@@ -322,6 +340,32 @@ export async function processPendingAiTurnInSession(
           priceInr: row.finalSellingPriceInr ?? 0,
         }));
 
+      const currentLotBidRows = await tx
+        .select({
+          franchiseId: auctionBids.franchiseId,
+        })
+        .from(auctionBids)
+        .where(
+          and(
+            eq(auctionBids.auctionSessionId, session.id),
+            eq(auctionBids.playerId, lotRow.player.id)
+          )
+        );
+      const biddersInLot = Array.from(
+        new Set(currentLotBidRows.map((b) => b.franchiseId))
+      );
+      const activeCompetitorCount = Math.max(
+        biddersInLot.filter((fid) => !passedSet.has(fid)).length,
+        allFranchises.filter(
+          (f) =>
+            f.participantStatus === 'active' &&
+            f.remainingSquadSlots > 0 &&
+            !passedSet.has(f.franchiseId)
+        ).length > 1
+          ? Math.min(3, biddersInLot.length + (session.leadingFranchiseId ? 1 : 0))
+          : 0
+      );
+
       const decision = decideAiAction(
         {
           playerId: lotRow.player.id,
@@ -340,6 +384,17 @@ export async function processPendingAiTurnInSession(
           basePriceCrores: basePriceNum,
           basePriceInr: lotRow.auctionPlayer.basePriceInr,
           stats: lotRow.player.stats ?? null,
+          auctionTier: lotRow.player.auctionTier,
+          playerRating: lotRow.player.playerRating,
+          reputationScore: lotRow.player.reputationScore,
+          battingImpact: lotRow.player.battingImpact,
+          bowlingImpact: lotRow.player.bowlingImpact,
+          allRoundValue: lotRow.player.allRoundValue,
+          consistencyScore: lotRow.player.consistencyScore,
+          roleScarcity: lotRow.player.roleScarcity,
+          expectedAuctionValue: Number(lotRow.player.expectedAuctionValue),
+          minimumCompetitiveValue: Number(lotRow.player.minimumCompetitiveValue),
+          maximumCompetitiveValue: Number(lotRow.player.maximumCompetitiveValue),
         },
         {
           franchiseId: targetState.franchiseId,
@@ -366,6 +421,11 @@ export async function processPendingAiTurnInSession(
           passedFranchiseIds: session.passedFranchiseIds ?? [],
           nextValidBidCrores,
           nextValidBidInr,
+          activeCompetitorCount,
+          biddersInLot,
+          bidCountInLot: currentLotBidRows.length,
+          sessionId: session.id,
+          sessionStrategyState: session.aiStrategyState ?? null,
         },
         {
           minSquadSize: session.minSquadSize,
@@ -476,8 +536,21 @@ export async function processPendingAiTurnInSession(
         session: passRes.session,
         resolvedOutcome: passRes.resolvedOutcome,
       };
-    });
+        }),
+      { operationName: 'ai-turn' }
+    );
   } catch (err) {
+    const dbClassification = classifyDbError(err);
+    if (
+      dbClassification.category === 'DATABASE_URL_INVALID' ||
+      dbClassification.category === 'DB_QUOTA_EXCEEDED' ||
+      dbClassification.category === 'DB_COMPUTE_WAKING' ||
+      dbClassification.category === 'DB_CONNECTION_FAILED' ||
+      dbClassification.category === 'DB_SCHEMA_NOT_READY'
+    ) {
+      throw err;
+    }
+
     console.error(
       `[ai-auction] AI turn failed safely for room=${roomId} franchise=${attemptedFranchiseId}:`,
       err
@@ -492,7 +565,9 @@ export async function processPendingAiTurnInSession(
     // Recovery transaction: pass the failing AI safely so the auction never freezes
     if (attemptedFranchiseId) {
       try {
-        const fallback = await db.transaction(async (tx) => {
+        const fallback = await runDbOperation(
+          (db) =>
+            db.transaction(async (tx) => {
           const [room] = await tx.select().from(rooms).where(eq(rooms.id, roomId));
           const [session] = await tx
             .select()
@@ -523,7 +598,9 @@ export async function processPendingAiTurnInSession(
           return executePassInTx(tx, room, session, caller, lotRow, allFranchises, {
             isAi: true,
           });
-        });
+        }),
+          { operationName: 'ai-turn-fallback-pass' }
+        );
 
         if (fallback?.ok) {
           return {

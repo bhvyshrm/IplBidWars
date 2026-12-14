@@ -57,6 +57,7 @@ import {
   getNextBidIncrement,
   getSetMeta,
   INITIAL_PURSE_CRORES,
+  isMarqueeSetCode,
   isRulesVersionCurrent,
   lakhsToCrores,
   PRE_AUCTION_RULES,
@@ -74,6 +75,7 @@ import {
   fetchAuctionSessionApi,
   fetchRoomApi,
   fetchSocketTokenApi,
+  isTransientApiError,
 } from '@/lib/api/rooms-client';
 import {
   fetchSinglePlayerSessionApi,
@@ -131,8 +133,10 @@ export function LiveAuctionControlRoom({
   const [currentParticipantId, setCurrentParticipantId] = useState<string | null>(null);
   const [socketToken, setSocketToken] = useState<string | null>(null);
   const [isLoadingRoom, setIsLoadingRoom] = useState<boolean>(!isDemo);
+  const [isWakingDatabase, setIsWakingDatabase] = useState<boolean>(false);
   const [roomLoadError, setRoomLoadError] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState<number>(0);
+  const [dbReconnectNotice, setDbReconnectNotice] = useState<string | null>(null);
 
   // Authoritative / Demo Auction State
   const [demoUserFranchiseId, setDemoUserFranchiseId] = useState<string>('rcb');
@@ -185,6 +189,13 @@ export function LiveAuctionControlRoom({
   const hasStartedAudioRef = useRef(false);
   const serverClockOffsetMsRef = useRef<number>(0);
   const singlePlayerResolvingRef = useRef<string | null>(null);
+  const bidInFlightRef = useRef<boolean>(false);
+  const pendingBidRequestRef = useRef<{
+    lotKey: string;
+    expectedAmount: number;
+    requestId: string;
+  } | null>(null);
+  const recoveringSessionRef = useRef<Promise<boolean> | null>(null);
 
   const syncServerClockOffset = useCallback((snapshot?: AuctionStateSnapshot | null) => {
     if (snapshot?.serverNow) {
@@ -193,6 +204,13 @@ export function LiveAuctionControlRoom({
         serverClockOffsetMsRef.current = serverMs - Date.now();
       }
     }
+  }, []);
+
+  const createBidRequestId = useCallback((): string => {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID();
+    }
+    return `bid-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
   }, []);
 
   // Load Demo franchise from sessionStorage if present
@@ -237,16 +255,27 @@ export function LiveAuctionControlRoom({
   useEffect(() => {
     if (isDemo) return;
     let cancelled = false;
+    let retryTimer: ReturnType<typeof setTimeout> | null = null;
+    let slowWakeTimer: ReturnType<typeof setTimeout> | null = null;
 
-    async function load() {
+    async function load(attempt = 0) {
       if (!normalizedCode || normalizedCode.length < 4) {
         setRoomLoadError('Invalid or missing auction room code.');
         setIsLoadingRoom(false);
         return;
       }
 
-      setIsLoadingRoom(true);
-      setRoomLoadError(null);
+      if (attempt === 0) {
+        setIsLoadingRoom(true);
+        setIsWakingDatabase(false);
+        setRoomLoadError(null);
+        slowWakeTimer = setTimeout(() => {
+          if (!cancelled) {
+            setIsWakingDatabase(true);
+          }
+        }, 1600);
+      }
+
       try {
         if (mode === 'single-player') {
           const spData = await fetchSinglePlayerSessionApi(normalizedCode);
@@ -261,6 +290,8 @@ export function LiveAuctionControlRoom({
             setRoomLoadError(
               'Single-player auction session is incomplete or missing player data. Please start a new solo auction.'
             );
+            setIsLoadingRoom(false);
+            setIsWakingDatabase(false);
             return;
           }
           setDetectedSinglePlayer(true);
@@ -273,6 +304,9 @@ export function LiveAuctionControlRoom({
           );
           syncServerClockOffset(spData.auction);
           setAuction(spData.auction);
+          setDbReconnectNotice(null);
+          setIsLoadingRoom(false);
+          setIsWakingDatabase(false);
           return;
         }
 
@@ -295,6 +329,8 @@ export function LiveAuctionControlRoom({
             setRoomLoadError(
               'Single-player auction session is incomplete or missing player data. Please start a new solo auction.'
             );
+            setIsLoadingRoom(false);
+            setIsWakingDatabase(false);
             return;
           }
           setSessionInitialized(true);
@@ -303,6 +339,9 @@ export function LiveAuctionControlRoom({
           );
           syncServerClockOffset(spData.auction);
           setAuction(spData.auction);
+          setDbReconnectNotice(null);
+          setIsLoadingRoom(false);
+          setIsWakingDatabase(false);
           return;
         }
 
@@ -321,6 +360,7 @@ export function LiveAuctionControlRoom({
 
         if (!me) {
           router.replace(`/lobby/${data.room.code}`);
+          setIsLoadingRoom(false);
           return;
         }
         if (data.room.status === 'waiting') {
@@ -334,12 +374,14 @@ export function LiveAuctionControlRoom({
           } else {
             router.replace(`/lobby/${data.room.code}`);
           }
+          setIsLoadingRoom(false);
           return;
         }
         if (!canEnterAuction) {
           router.replace(
             `/lobby/${data.room.code}?tab=${me.selectedFranchise ? 'rules' : 'franchises'}`
           );
+          setIsLoadingRoom(false);
           return;
         }
 
@@ -356,21 +398,39 @@ export function LiveAuctionControlRoom({
         } else {
           setSessionInitialized(false);
         }
+        setDbReconnectNotice(null);
+        setIsLoadingRoom(false);
+        setIsWakingDatabase(false);
       } catch (err) {
         if (cancelled) return;
+        if (isTransientApiError(err) && attempt < 2) {
+          setIsWakingDatabase(true);
+          const delayMs = 1500 * (attempt + 1);
+          retryTimer = setTimeout(() => {
+            void load(attempt + 1);
+          }, delayMs);
+          return;
+        }
         setRoomLoadError(
           err instanceof Error
             ? err.message
             : `Room #${normalizedCode} could not be loaded.`
         );
+        setIsLoadingRoom(false);
+        setIsWakingDatabase(false);
       } finally {
-        if (!cancelled) setIsLoadingRoom(false);
+        if (slowWakeTimer) {
+          clearTimeout(slowWakeTimer);
+          slowWakeTimer = null;
+        }
       }
     }
 
-    load();
+    void load(0);
     return () => {
       cancelled = true;
+      if (retryTimer) clearTimeout(retryTimer);
+      if (slowWakeTimer) clearTimeout(slowWakeTimer);
     };
   }, [isDemo, mode, normalizedCode, router, reloadNonce, syncServerClockOffset]);
 
@@ -497,6 +557,7 @@ export function LiveAuctionControlRoom({
   const handleServerAuctionState = useCallback(
     (nextAuction: AuctionStateSnapshot) => {
       syncServerClockOffset(nextAuction);
+      setDbReconnectNotice(null);
       if (nextAuction.status === 'ACTIVE' && nextAuction.remainingSeconds > 0) {
         singlePlayerResolvingRef.current = null;
       }
@@ -505,6 +566,62 @@ export function LiveAuctionControlRoom({
     },
     [handleAuctionAudioEffects, syncServerClockOffset, userFranchiseId]
   );
+
+  const recoverSessionFromServer = useCallback(async (): Promise<boolean> => {
+    if (isDemo || !normalizedCode || normalizedCode.length < 4) return false;
+    if (recoveringSessionRef.current) {
+      return recoveringSessionRef.current;
+    }
+
+    const promise = (async () => {
+      try {
+        if (isSinglePlayer) {
+          const latest = await fetchSinglePlayerSessionApi(normalizedCode);
+          if (latest?.room && latest?.session && latest?.auction) {
+            setRoom(latest.room);
+            setSessionPlayers(
+              latest.session.players.map(mapSessionPlayerToUiPlayer)
+            );
+            handleServerAuctionState(latest.auction);
+            return true;
+          }
+          return false;
+        }
+
+        const auctionRes = await fetchAuctionSessionApi(normalizedCode);
+        if (auctionRes.initialized && auctionRes.session) {
+          setSessionPlayers(
+            auctionRes.session.players.map(mapSessionPlayerToUiPlayer)
+          );
+          handleServerAuctionState(
+            mapSessionToAuctionStateSnapshot(auctionRes.session)
+          );
+          return true;
+        }
+        return false;
+      } catch {
+        return false;
+      } finally {
+        recoveringSessionRef.current = null;
+      }
+    })();
+
+    recoveringSessionRef.current = promise;
+    return promise;
+  }, [isDemo, isSinglePlayer, normalizedCode, handleServerAuctionState]);
+
+  useEffect(() => {
+    if (isDemo) return;
+    const handleOnline = () => {
+      if (roomLoadError) {
+        setReloadNonce((n) => n + 1);
+      } else if (dbReconnectNotice) {
+        void recoverSessionFromServer();
+      }
+    };
+    window.addEventListener('online', handleOnline);
+    return () => window.removeEventListener('online', handleOnline);
+  }, [isDemo, roomLoadError, dbReconnectNotice, recoverSessionFromServer]);
 
   const handleServerTimerTick = useCallback(
     (tick: AuctionTimerPayload) => {
@@ -681,19 +798,48 @@ export function LiveAuctionControlRoom({
     singlePlayerResolvingRef.current = activeLotKey;
     stopCountdown();
 
-    void singlePlayerResolveLotApi(normalizedCode)
-      .then((res) => {
-        setSessionPlayers(res.session.players.map(mapSessionPlayerToUiPlayer));
-        handleServerAuctionState(res.auction);
-      })
-      .catch((err) => {
-        singlePlayerResolvingRef.current = null;
-        playSound('error');
-        showBanner(
-          'error',
-          err instanceof Error ? err.message : 'Unable to resolve lot.'
-        );
-      });
+    let cancelled = false;
+    let resolveRetryTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const attemptResolve = (attempt = 0) => {
+      if (cancelled) return;
+      void singlePlayerResolveLotApi(normalizedCode)
+        .then((res) => {
+          if (cancelled) return;
+          setDbReconnectNotice(null);
+          setSessionPlayers(res.session.players.map(mapSessionPlayerToUiPlayer));
+          handleServerAuctionState(res.auction);
+        })
+        .catch((err) => {
+          if (cancelled) return;
+          if (isTransientApiError(err) && attempt < 3) {
+            setDbReconnectNotice(
+              'Database is waking/reconnecting to finalize this lot — retrying automatically...'
+            );
+            const delayMs = 1000 * Math.pow(2, attempt);
+            resolveRetryTimer = setTimeout(() => attemptResolve(attempt + 1), delayMs);
+            return;
+          }
+          singlePlayerResolvingRef.current = null;
+          playSound('error');
+          if (isTransientApiError(err)) {
+            setDbReconnectNotice(
+              'Database temporarily unreachable. Your auction is saved — click Sync State to recover.'
+            );
+          } else {
+            showBanner(
+              'error',
+              err instanceof Error ? err.message : 'Unable to resolve lot.'
+            );
+          }
+        });
+    };
+
+    attemptResolve(0);
+    return () => {
+      cancelled = true;
+      if (resolveRetryTimer) clearTimeout(resolveRetryTimer);
+    };
   }, [
     isSinglePlayerTimerActive,
     auction?.currentPlayerId,
@@ -728,30 +874,38 @@ export function LiveAuctionControlRoom({
 
     const targetVersion = auction.stateVersion;
     const serverNowEstimateMs = Date.now() + serverClockOffsetMsRef.current;
-    const delayMs = Math.max(80, aiPendingTimeMs - serverNowEstimateMs + 40);
+    // Small 120ms safety buffer ensures the server sees nowMs >= nextAiActionAt and avoids TOO_EARLY churn
+    const delayMs = Math.max(120, aiPendingTimeMs - serverNowEstimateMs + 120);
     let cancelled = false;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
-    const triggerTick = (retryCount = 0) => {
+    const triggerTick = (earlyCount = 0, transientErrCount = 0) => {
       if (cancelled || inFlightAiVersionRef.current === targetVersion) return;
       inFlightAiVersionRef.current = targetVersion;
 
       void singlePlayerAiTickApi(normalizedCode, targetVersion)
         .then((res) => {
           if (cancelled) return;
-          if (res.auction) {
-            syncServerClockOffset(res.auction);
+          setDbReconnectNotice(null);
+          const serverNowStr = res.serverNow ?? res.auction?.serverNow;
+          if (serverNowStr) {
+            const serverMs = Date.parse(serverNowStr);
+            if (!Number.isNaN(serverMs)) {
+              serverClockOffsetMsRef.current = serverMs - Date.now();
+            }
           }
-          if (res.reason === 'TOO_EARLY' && retryCount < 15) {
+          if (res.reason === 'TOO_EARLY' && earlyCount < 4) {
             inFlightAiVersionRef.current = null;
-            const nextAtMs = res.auction?.nextAiActionAt
-              ? Date.parse(res.auction.nextAiActionAt)
-              : NaN;
+            const nextAtStr = res.nextAiActionAt ?? res.auction?.nextAiActionAt;
+            const nextAtMs = nextAtStr ? Date.parse(nextAtStr) : NaN;
             const syncedNowMs = Date.now() + serverClockOffsetMsRef.current;
             const waitMs = !Number.isNaN(nextAtMs)
-              ? Math.min(2500, Math.max(160, nextAtMs - syncedNowMs + 60))
-              : 240;
-            retryTimer = setTimeout(() => triggerTick(retryCount + 1), waitMs);
+              ? Math.min(10_000, Math.max(300, nextAtMs - syncedNowMs + 120))
+              : 450;
+            retryTimer = setTimeout(
+              () => triggerTick(earlyCount + 1, transientErrCount),
+              waitMs
+            );
             return;
           }
           const stateChanged =
@@ -769,9 +923,24 @@ export function LiveAuctionControlRoom({
         })
         .catch((err) => {
           if (cancelled) return;
-          if (retryCount < 2) {
+          if (isTransientApiError(err) && transientErrCount < 3) {
             inFlightAiVersionRef.current = null;
-            retryTimer = setTimeout(() => triggerTick(retryCount + 1), 500);
+            setDbReconnectNotice(
+              'Database is waking/reconnecting — your auction is saved and will resume shortly...'
+            );
+            const backoffMs =
+              1000 * Math.pow(2, transientErrCount) +
+              Math.floor(Math.random() * 350);
+            retryTimer = setTimeout(
+              () => triggerTick(earlyCount, transientErrCount + 1),
+              backoffMs
+            );
+            return;
+          }
+          if (isTransientApiError(err)) {
+            setDbReconnectNotice(
+              'Connection interrupted while waiting for database. Your auction state is safely saved — click Sync State to continue.'
+            );
             return;
           }
           showBanner(
@@ -788,7 +957,7 @@ export function LiveAuctionControlRoom({
         });
     };
 
-    const timeout = setTimeout(() => triggerTick(0), delayMs);
+    const timeout = setTimeout(() => triggerTick(0, 0), delayMs);
     return () => {
       cancelled = true;
       clearTimeout(timeout);
@@ -799,7 +968,6 @@ export function LiveAuctionControlRoom({
     auction?.stateVersion,
     aiPendingTimeMs,
     normalizedCode,
-    syncServerClockOffset,
     handleServerAuctionState,
     showBanner,
   ]);
@@ -961,32 +1129,64 @@ export function LiveAuctionControlRoom({
     if (!auction) return;
 
     if (isSinglePlayer) {
+      if (bidInFlightRef.current) return;
+      bidInFlightRef.current = true;
       setIsSubmitting(true);
+
+      const lotKey = `${auction.currentPlayerId}:${auction.currentPlayerIndex}`;
+      const expectedAmount = auction.nextValidBid;
+      const existingPending = pendingBidRequestRef.current;
+      const requestId =
+        existingPending &&
+        existingPending.lotKey === lotKey &&
+        existingPending.expectedAmount === expectedAmount
+          ? existingPending.requestId
+          : createBidRequestId();
+      pendingBidRequestRef.current = { lotKey, expectedAmount, requestId };
+
       try {
-        const res = await singlePlayerBidApi(normalizedCode, auction.nextValidBid);
+        const res = await singlePlayerBidApi(
+          normalizedCode,
+          expectedAmount,
+          requestId
+        );
+        pendingBidRequestRef.current = null;
         setSessionPlayers(res.session.players.map(mapSessionPlayerToUiPlayer));
         handleServerAuctionState(res.auction);
         showBanner(
           'success',
-          `Bid accepted! Leading at ${formatCrores(res.auction.currentBid ?? auction.nextValidBid)}`
+          `Bid accepted! Leading at ${formatCrores(res.auction.currentBid ?? expectedAmount)}`
         );
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Unable to place bid.';
         const errCode = (err as { code?: string } | null)?.code;
+        if (isTransientApiError(err)) {
+          setDbReconnectNotice(
+            'Database reconnecting — verifying your latest persisted auction state...'
+          );
+          const recovered = await recoverSessionFromServer();
+          if (recovered) {
+            showBanner(
+              'info',
+              'Reconnected to auction database. Check current bid before bidding again.'
+            );
+          } else {
+            showBanner(
+              'info',
+              'Database is waking up — your auction is saved. Please retry in a moment.'
+            );
+          }
+          return;
+        }
+
+        pendingBidRequestRef.current = null;
         if (
           errCode === 'STALE_BID' ||
           errCode === 'TIMER_EXPIRED' ||
+          errCode === 'ALREADY_LEADING' ||
           msg.toLowerCase().includes('bid updated')
         ) {
-          try {
-            const latest = await fetchSinglePlayerSessionApi(normalizedCode);
-            setSessionPlayers(
-              latest.session.players.map(mapSessionPlayerToUiPlayer)
-            );
-            handleServerAuctionState(latest.auction);
-          } catch {
-            // ignore secondary sync failure; banner still shows stale bid message
-          }
+          void recoverSessionFromServer();
         }
         playSound(
           msg.toLowerCase().includes('insufficient purse')
@@ -995,6 +1195,7 @@ export function LiveAuctionControlRoom({
         );
         showBanner('error', msg);
       } finally {
+        bidInFlightRef.current = false;
         setIsSubmitting(false);
       }
       return;
@@ -1192,17 +1393,21 @@ export function LiveAuctionControlRoom({
 
     const nextIdxInSet = sessionPlayers.findIndex((p, idx) => {
       const ps = auction.players[idx];
-      return (
-        (p.setCode || '').toUpperCase() === activeSetCode &&
-        ps?.status === 'UPCOMING'
-      );
+      const matchesSet = isMarqueeSetCode(activeSetCode)
+        ? p.auctionTier === 'MARQUEE'
+        : (p.setCode || '').toUpperCase() === activeSetCode;
+      return matchesSet && ps?.status === 'UPCOMING';
     });
 
     if (nextIdxInSet === -1) {
       // Completed the active demo set!
       const setPlayers = sessionPlayers
         .map((p, idx) => ({ p, ps: auction.players[idx] }))
-        .filter(({ p }) => (p.setCode || '').toUpperCase() === activeSetCode);
+        .filter(({ p }) =>
+          isMarqueeSetCode(activeSetCode)
+            ? p.auctionTier === 'MARQUEE'
+            : (p.setCode || '').toUpperCase() === activeSetCode
+        );
       const meta = getSetMeta(activeSetCode);
       const totalSpentLakhs = setPlayers.reduce(
         (sum, { ps }) =>
@@ -1673,12 +1878,19 @@ export function LiveAuctionControlRoom({
   // =====================================================
   if (!isDemo && isLoadingRoom) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#071B35] text-white select-none">
-        <div className="flex flex-col items-center gap-3">
+      <div className="min-h-screen flex items-center justify-center bg-[#071B35] text-white select-none px-4">
+        <div className="flex flex-col items-center gap-3 text-center">
           <RefreshCw className="w-8 h-8 text-[#B8F34A] animate-spin" />
-          <span className="font-game text-sm uppercase tracking-wider text-white/80">
-            ENTERING AUCTION ROOM #{normalizedCode}...
+          <span className="font-game text-sm uppercase tracking-wider text-white/85">
+            {isWakingDatabase
+              ? `WAKING AUCTION DATABASE FOR #${normalizedCode}...`
+              : `ENTERING AUCTION ROOM #${normalizedCode}...`}
           </span>
+          {isWakingDatabase && (
+            <span className="font-game text-xs text-[#35C5E8] max-w-sm">
+              Reconnecting to idle PostgreSQL compute. Your auction state is safely persisted.
+            </span>
+          )}
         </div>
       </div>
     );
@@ -2184,9 +2396,24 @@ export function LiveAuctionControlRoom({
     activePlayer.setCode ??
     'A'
   ).toUpperCase();
-  const activeSetPlayers = catalogPlayers.filter(
-    (p) => (p.setCode || '').toUpperCase() === activeSetCode
+  const activeSetPlayers = catalogPlayers.filter((p) =>
+    isMarqueeSetCode(activeSetCode)
+      ? p.auctionTier === 'MARQUEE'
+      : (p.setCode || '').toUpperCase() === activeSetCode
   );
+  const currentLotBidderIds = Array.from(
+    new Set(
+      auction.activity
+        .filter((e) => e.type === 'BID' && e.playerId === activePlayer.id && e.franchiseId)
+        .map((e) => e.franchiseId as string)
+    )
+  ).filter((fid) => !auction.passedFranchiseIds.includes(fid));
+  const activeCompetitors = auction.franchises.filter((f) =>
+    currentLotBidderIds.includes(f.id)
+  );
+  const isBiddingWar =
+    auction.status === 'ACTIVE' && activeCompetitors.length >= 2;
+  const latestCommentary = auction.activity[0]?.message ?? null;
   const activeSetProcessedOrLive = activeSetPlayers.filter((p) => {
     const st = playerStateById.get(p.id)?.status ?? p.status;
     return st === 'SOLD' || st === 'UNSOLD' || st === 'IN_AUCTION';
@@ -2263,6 +2490,26 @@ export function LiveAuctionControlRoom({
     <div className="relative min-h-[100dvh] flex flex-col justify-between bg-[#081529] text-white select-none overflow-x-hidden">
       {/* 1. Night Cricket Stadium Background */}
       <StadiumIllustration showCrowd={true} showPitch={true} />
+
+      {dbReconnectNotice && (
+        <div
+          role="status"
+          data-testid="auction-db-reconnecting-banner"
+          className="relative z-40 mx-auto mt-2 max-w-3xl w-[calc(100%-1.5rem)] px-3.5 py-2 rounded-xl bg-[#071B35]/95 border border-[#35C5E8]/60 text-[#9CE7FA] text-xs font-game font-bold flex items-center justify-between gap-3 shadow-lg backdrop-blur-md"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <RefreshCw className="w-3.5 h-3.5 shrink-0 animate-spin text-[#35C5E8]" />
+            <span className="truncate">{dbReconnectNotice}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => void recoverSessionFromServer()}
+            className="px-2.5 py-1 rounded-lg bg-[#35C5E8]/20 hover:bg-[#35C5E8]/35 border border-[#35C5E8]/50 text-white text-[11px] uppercase shrink-0 cursor-pointer"
+          >
+            Sync State
+          </button>
+        </div>
+      )}
 
       {/* ================================================= */}
       {/* MOBILE PORTRAIT & LANDSCAPE ARENA (< lg)          */}
@@ -2584,6 +2831,10 @@ export function LiveAuctionControlRoom({
               nextValidBid={auction.nextValidBid}
               leadingFranchise={leadingFranchise}
               auctionStatus={auction.status}
+              hammerStage={auction.hammerStage}
+              activeCompetitors={activeCompetitors}
+              isBiddingWar={isBiddingWar}
+              latestCommentary={latestCommentary}
               onOpenProfile={() => setProfilePlayer(activePlayer)}
               onOpenSets={() => {
                 playSound('button-click');
@@ -2603,6 +2854,9 @@ export function LiveAuctionControlRoom({
               userFranchise={userFranchise}
               leadingFranchise={leadingFranchise}
               passedFranchiseIds={auction.passedFranchiseIds}
+              activeCompetitors={activeCompetitors}
+              isBiddingWar={isBiddingWar}
+              latestCommentary={latestCommentary}
               aiPendingFranchise={
                 auction.aiPendingFranchiseId
                   ? auction.franchises.find(

@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { and, asc, desc, eq, sql } from 'drizzle-orm';
-import { getDb, type AppDatabase } from '@/db';
+import { runDbOperation, type AppDatabase } from '@/db';
 import {
   auctionActivityLog,
   auctionBids,
@@ -21,9 +21,11 @@ import {
   type AuctionSetOrderRow,
   type GameMode,
   type ParticipantRow,
+  type PlayerAuctionTier,
   type PlayerCategoryRole,
   type PlayerRow,
   type RoomRow,
+  type SessionAiStrategyState,
   type VerifiedPlayerStats,
 } from '@/db/schema';
 import {
@@ -36,9 +38,12 @@ import {
   getEffectiveRoomRulesVersion,
   getSetMeta,
   inrToCrores,
+  isAuctionRoundSetCode,
   isMainSetCode,
+  isMarqueeSetCode,
   lakhsToCrores,
   MAIN_SET_CODES,
+  MARQUEE_SET_CODE,
   MAX_OVERSEAS_PLAYERS,
 } from '@/lib/auction-rules';
 import type { CartoonAvatarConfig } from '@/lib/avatar-system';
@@ -57,6 +62,7 @@ import { getAiConfigForDifficulty } from '@/lib/ai/ai-config';
 import { getPublicFranchisePersonality } from '@/lib/ai/franchise-personalities';
 import { PlayerEvaluationService } from '@/lib/ai/player-evaluation-service';
 import { PlayerScarcityService } from '@/lib/ai/player-scarcity-service';
+import { generateSessionAiStrategyState } from '@/lib/ai/session-strategy';
 import { SquadAnalysisService } from '@/lib/ai/squad-analysis-service';
 import type {
   AuctionActivityItem,
@@ -99,12 +105,55 @@ function comparePlayersCatalogOrder(a: PlayerRow, b: PlayerRow): number {
  */
 export function prepareInitialAuctionPlayers(
   eligiblePlayers: PlayerRow[],
-  initialSetCode?: string
+  initialSetCode?: string,
+  options?: { enableMarqueeOpeningRound?: boolean }
 ): {
   startSetCode: string;
   orderedPlayers: PlayerRow[];
   randomizedStartPlayerIds: string[];
 } {
+  const marqueePlayers = eligiblePlayers.filter(
+    (p) => p.auctionTier === 'MARQUEE'
+  );
+  const normalizedRequested = initialSetCode?.trim().toUpperCase() ?? null;
+  const shouldOpenWithMarquee =
+    (normalizedRequested === MARQUEE_SET_CODE && marqueePlayers.length > 0) ||
+    (!normalizedRequested &&
+      Boolean(options?.enableMarqueeOpeningRound) &&
+      marqueePlayers.length > 0);
+
+  if (shouldOpenWithMarquee) {
+    const shuffledMarquee = serverShuffle(marqueePlayers);
+    const marqueeIds = new Set(shuffledMarquee.map((p) => p.id));
+    const bySet = new Map<string, PlayerRow[]>();
+    for (const player of eligiblePlayers) {
+      if (marqueeIds.has(player.id)) continue;
+      const code = player.setCode.trim().toUpperCase();
+      const list = bySet.get(code) ?? [];
+      list.push(player);
+      bySet.set(code, list);
+    }
+
+    const orderedPlayers: PlayerRow[] = [...shuffledMarquee];
+    for (const code of MAIN_SET_CODES) {
+      const group = bySet.get(code);
+      if (group && group.length > 0) {
+        orderedPlayers.push(...[...group].sort(comparePlayersCatalogOrder));
+      }
+    }
+    for (const [code, group] of bySet.entries()) {
+      if (!(MAIN_SET_CODES as readonly string[]).includes(code) && group.length > 0) {
+        orderedPlayers.push(...[...group].sort(comparePlayersCatalogOrder));
+      }
+    }
+
+    return {
+      startSetCode: MARQUEE_SET_CODE,
+      orderedPlayers,
+      randomizedStartPlayerIds: shuffledMarquee.map((p) => p.id),
+    };
+  }
+
   const bySet = new Map<string, PlayerRow[]>();
   for (const player of eligiblePlayers) {
     const code = player.setCode.trim().toUpperCase();
@@ -114,8 +163,8 @@ export function prepareInitialAuctionPlayers(
   }
 
   const requestedSet =
-    initialSetCode && isMainSetCode(initialSetCode)
-      ? initialSetCode.trim().toUpperCase()
+    normalizedRequested && isMainSetCode(normalizedRequested)
+      ? normalizedRequested
       : null;
 
   const firstMainWithPlayers =
@@ -204,6 +253,17 @@ export interface SerializedAuctionPlayer {
   previousFranchise: string | null;
   profileImageUrl: string | null;
   stats: VerifiedPlayerStats | null;
+  auctionTier: PlayerAuctionTier;
+  playerRating: number;
+  reputationScore: number;
+  battingImpact: number;
+  bowlingImpact: number;
+  allRoundValue: number;
+  consistencyScore: number;
+  roleScarcity: number;
+  expectedAuctionValue: number;
+  minimumCompetitiveValue: number;
+  maximumCompetitiveValue: number;
 }
 
 export interface SerializedAuctionFranchiseState {
@@ -352,11 +412,31 @@ export async function initializeAuctionSessionInTx(
     );
   }
 
-  const { startSetCode, orderedPlayers, randomizedStartPlayerIds } =
-    prepareInitialAuctionPlayers(eligiblePlayers, options?.initialSetCode);
-
   const initialPurseInr = room.virtualPurseInr || croresToInr(room.virtualPurse);
   const isSinglePlayer = room.gameMode === 'single_player';
+  const { startSetCode, orderedPlayers, randomizedStartPlayerIds } =
+    prepareInitialAuctionPlayers(eligiblePlayers, options?.initialSetCode, {
+      enableMarqueeOpeningRound: isSinglePlayer && !options?.initialSetCode,
+    });
+
+  const sessionFranchiseIds = roomParticipants
+    .map((p) => normalizeFranchiseId(p.selectedFranchise))
+    .filter((id): id is string => Boolean(id));
+  const aiStrategyState: SessionAiStrategyState | null = isSinglePlayer
+    ? generateSessionAiStrategyState({
+        sessionSeedKey: `${room.id}:${Date.now()}:${crypto.randomInt(0, 1_000_000)}`,
+        franchiseIds: sessionFranchiseIds,
+        players: orderedPlayers.map((p) => ({
+          playerId: p.id,
+          fullName: p.fullName,
+          primaryRole: p.primaryRole,
+          isOverseas: p.isOverseas,
+          basePriceCrores: Number(p.basePrice),
+          auctionTier: p.auctionTier,
+          playerRating: p.playerRating,
+        })),
+      })
+    : null;
   const humanParticipant = isSinglePlayer
     ? roomParticipants.find((p) => p.id === hostParticipantId && !p.isAi) ??
       roomParticipants.find((p) => !p.isAi)
@@ -392,6 +472,7 @@ export async function initializeAuctionSessionInTx(
       aiDifficulty: (room.aiDifficulty as AiDifficulty | null) ?? null,
       humanParticipantId: humanParticipant?.id ?? null,
       humanFranchiseId,
+      aiStrategyState,
     })
     .returning();
 
@@ -586,6 +667,17 @@ export async function buildSessionSnapshot(
       previousFranchise: player.previousFranchise ?? null,
       profileImageUrl: player.profileImageUrl ?? null,
       stats: player.stats ?? null,
+      auctionTier: player.auctionTier,
+      playerRating: player.playerRating,
+      reputationScore: player.reputationScore,
+      battingImpact: player.battingImpact,
+      bowlingImpact: player.bowlingImpact,
+      allRoundValue: player.allRoundValue,
+      consistencyScore: player.consistencyScore,
+      roleScarcity: player.roleScarcity,
+      expectedAuctionValue: Number(player.expectedAuctionValue),
+      minimumCompetitiveValue: Number(player.minimumCompetitiveValue),
+      maximumCompetitiveValue: Number(player.maximumCompetitiveValue),
     })
   );
 
@@ -677,9 +769,11 @@ export async function buildSessionSnapshot(
     (session.status === 'set_completed' || session.status === 'completed') &&
     currentSetCode
   ) {
-    const setPlayers = serializedPlayers.filter(
-      (p) => p.setCode.toUpperCase() === currentSetCode
-    );
+    const setPlayers = isMarqueeSetCode(currentSetCode)
+      ? serializedPlayers.filter((p) => p.auctionTier === 'MARQUEE')
+      : serializedPlayers.filter(
+          (p) => p.setCode.toUpperCase() === currentSetCode
+        );
     const meta = getSetMeta(currentSetCode);
     const totalAmountSpentLakhs = setPlayers.reduce(
       (sum, p) =>
@@ -763,6 +857,17 @@ export async function buildSessionSnapshot(
         basePriceCrores: currentPlayer.basePrice,
         basePriceInr: currentPlayer.basePriceInr,
         stats: currentPlayer.stats,
+        auctionTier: currentPlayer.auctionTier,
+        playerRating: currentPlayer.playerRating,
+        reputationScore: currentPlayer.reputationScore,
+        battingImpact: currentPlayer.battingImpact,
+        bowlingImpact: currentPlayer.bowlingImpact,
+        allRoundValue: currentPlayer.allRoundValue,
+        consistencyScore: currentPlayer.consistencyScore,
+        roleScarcity: currentPlayer.roleScarcity,
+        expectedAuctionValue: currentPlayer.expectedAuctionValue,
+        minimumCompetitiveValue: currentPlayer.minimumCompetitiveValue,
+        maximumCompetitiveValue: currentPlayer.maximumCompetitiveValue,
       },
       evalConfig
     );
@@ -1050,12 +1155,13 @@ export async function buildSessionSnapshot(
 export async function getAuctionSessionByRoomId(
   roomId: string
 ): Promise<PublicAuctionSessionSnapshot | null> {
-  const db = getDb();
-  const [room] = await db.select().from(rooms).where(eq(rooms.id, roomId));
-  if (!room) {
-    throw new RoomServiceError('ROOM_NOT_FOUND', 'Room not found.', 404);
-  }
-  return buildSessionSnapshot(db, room);
+  return runDbOperation(async (db) => {
+    const [room] = await db.select().from(rooms).where(eq(rooms.id, roomId));
+    if (!room) {
+      throw new RoomServiceError('ROOM_NOT_FOUND', 'Room not found.', 404);
+    }
+    return buildSessionSnapshot(db, room);
+  }, { operationName: 'get-auction-session-by-room' });
 }
 
 export async function getAuctionSessionByRoomCode(
@@ -1064,31 +1170,33 @@ export async function getAuctionSessionByRoomCode(
   roomExists: boolean;
   session: PublicAuctionSessionSnapshot | null;
 }> {
-  const db = getDb();
   const normalizedCode = normalizeRoomCode(code);
-  const [room] = await db
-    .select()
-    .from(rooms)
-    .where(eq(rooms.code, normalizedCode));
+  return runDbOperation(async (db) => {
+    const [room] = await db
+      .select()
+      .from(rooms)
+      .where(eq(rooms.code, normalizedCode));
 
-  if (!room) {
-    throw new RoomServiceError(
-      'ROOM_NOT_FOUND',
-      `No auction room found with code #${normalizedCode}.`,
-      404
-    );
-  }
+    if (!room) {
+      throw new RoomServiceError(
+        'ROOM_NOT_FOUND',
+        `No auction room found with code #${normalizedCode}.`,
+        404
+      );
+    }
 
-  const session = await buildSessionSnapshot(db, room);
-  return {
-    roomExists: true,
-    session,
-  };
+    const session = await buildSessionSnapshot(db, room);
+    return {
+      roomExists: true,
+      session,
+    };
+  }, { operationName: 'get-auction-session-by-code' });
 }
 
 export interface DbMutationResult {
   ok: true;
   session: PublicAuctionSessionSnapshot;
+  deduplicated?: boolean;
   resolvedOutcome?: {
     type: 'SOLD' | 'UNSOLD';
     playerId: string;
@@ -1226,8 +1334,13 @@ export async function syncSinglePlayerAiScheduleInTx(
   let isOverseasPlayer = options?.isOverseasPlayer;
   let playerId = options?.playerId;
   let playerName = options?.playerName;
+  let expectedValueCrores: number | undefined;
 
-  if (isOverseasPlayer === undefined || !playerName) {
+  if (
+    isOverseasPlayer === undefined ||
+    !playerName ||
+    session.currentBid !== null
+  ) {
     const [activeLot] = await tx
       .select({ player: players })
       .from(auctionPlayers)
@@ -1241,6 +1354,9 @@ export async function syncSinglePlayerAiScheduleInTx(
     isOverseasPlayer = Boolean(activeLot?.player.isOverseas);
     playerId = playerId ?? activeLot?.player.id;
     playerName = playerName ?? activeLot?.player.fullName;
+    if (activeLot?.player.expectedAuctionValue) {
+      expectedValueCrores = Number(activeLot.player.expectedAuctionValue);
+    }
   }
 
   const overseasCounts =
@@ -1262,6 +1378,10 @@ export async function syncSinglePlayerAiScheduleInTx(
       passedFranchiseIds: session.passedFranchiseIds ?? [],
       afterFranchiseId: options?.afterFranchiseId,
       isOverseasPlayer,
+      currentBidCrores:
+        session.currentBid !== null ? Number(session.currentBid) : null,
+      expectedValueCrores,
+      lotSeed: `${session.id}:${session.currentLotSequence}`,
     }
   );
 
@@ -1662,12 +1782,19 @@ export async function executeBidInTx(
     };
   }
 
-  const [bidCountRow] = await tx
-    .select({ count: sql<number>`count(*)::int` })
+  const priorLotBids = await tx
+    .select({ franchiseId: auctionBids.franchiseId })
     .from(auctionBids)
     .where(eq(auctionBids.auctionPlayerId, lotRow.auctionPlayer.id));
 
-  const nextSeqInLot = Number(bidCountRow?.count ?? 0) + 1;
+  const nextSeqInLot = priorLotBids.length + 1;
+  const distinctBiddersBefore = new Set(priorLotBids.map((b) => b.franchiseId));
+  const isNewEntrant = !distinctBiddersBefore.has(franchiseState.franchiseId);
+  distinctBiddersBefore.add(franchiseState.franchiseId);
+  const activeCompetitorCount = Array.from(distinctBiddersBefore).filter(
+    (fid) => !passed.includes(fid)
+  ).length;
+  const isBiddingWar = activeCompetitorCount >= 2;
   const now = nextActivityTimestamp();
   const nextTimerExpiresAt =
     room.gameMode === 'single_player'
@@ -1705,9 +1832,28 @@ export async function executeBidInTx(
 
   const meta = getFranchiseById(franchiseState.franchiseId);
   const shortName = meta?.shortName ?? franchiseState.franchiseId.toUpperCase();
-  const bidMessage = participant.isAi
-    ? `${shortName} placed a bid of ${formatCroresShort(requiredBid)} on ${lotRow.player.fullName}.`
-    : `${participant.displayName} (${shortName}) placed a bid of ${formatCroresShort(requiredBid)} on ${lotRow.player.fullName}.`;
+  const prevCrores = currentBidNum ?? 0;
+  let milestoneCrores: number | null = null;
+  if (prevCrores < 20 && requiredBid >= 20) milestoneCrores = 20;
+  else if (prevCrores < 15 && requiredBid >= 15) milestoneCrores = 15;
+  else if (prevCrores < 10 && requiredBid >= 10) milestoneCrores = 10;
+
+  let bidMessage: string;
+  if (milestoneCrores !== null) {
+    bidMessage = `The bidding crosses ₹${milestoneCrores} crore! ${shortName} raises the paddle to ${formatCroresShort(requiredBid)} for ${lotRow.player.fullName}!`;
+  } else if (nextSeqInLot === 1) {
+    bidMessage = participant.isAi
+      ? `${shortName} opens the bidding at ${formatCroresShort(requiredBid)} for ${lotRow.player.fullName}!`
+      : `${participant.displayName} (${shortName}) opens the bidding at ${formatCroresShort(requiredBid)} for ${lotRow.player.fullName}!`;
+  } else if (isNewEntrant) {
+    bidMessage = participant.isAi
+      ? `${shortName} enters the bidding at ${formatCroresShort(requiredBid)} for ${lotRow.player.fullName}!`
+      : `${participant.displayName} (${shortName}) enters the bidding at ${formatCroresShort(requiredBid)}!`;
+  } else if (isBiddingWar && nextSeqInLot % 2 === 0) {
+    bidMessage = `${shortName} raises the paddle to ${formatCroresShort(requiredBid)} for ${lotRow.player.fullName}!`;
+  } else {
+    bidMessage = `${shortName} is still in the race at ${formatCroresShort(requiredBid)}!`;
+  }
 
   await recordActivityInTx(tx, {
     auctionSessionId: session.id,
@@ -1722,7 +1868,19 @@ export async function executeBidInTx(
     amount: requiredBid,
     sequenceInLot: nextSeqInLot,
     message: bidMessage,
-    metadata: options?.activityMetadata ?? null,
+    metadata: {
+      ...(options?.activityMetadata ?? {}),
+      isBiddingWar,
+      activeCompetitorCount,
+      milestoneCrores,
+      commentaryTag: milestoneCrores
+        ? `milestone_${milestoneCrores}cr`
+        : isNewEntrant
+          ? 'new_entrant'
+          : isBiddingWar
+            ? 'bidding_war'
+            : 'bid_raise',
+    },
   });
 
   let resolvedOutcome: DbMutationResult['resolvedOutcome'];
@@ -1861,14 +2019,40 @@ export async function executePassInTx(
   return { ok: true, session: snapshot, resolvedOutcome };
 }
 
+const RECENT_BID_IDEMPOTENCY_TTL_MS = 60_000;
+const MAX_RECENT_BID_IDEMPOTENCY_ENTRIES = 500;
+const recentBidIdempotencyCache = new Map<
+  string,
+  { lotSeq: number; bidAmountLakhs: number; expiresAtMs: number }
+>();
+
+function pruneBidIdempotencyCache(nowMs: number): void {
+  for (const [k, entry] of recentBidIdempotencyCache.entries()) {
+    if (entry.expiresAtMs <= nowMs) {
+      recentBidIdempotencyCache.delete(k);
+    }
+  }
+  while (recentBidIdempotencyCache.size > MAX_RECENT_BID_IDEMPOTENCY_ENTRIES) {
+    const oldestKey = recentBidIdempotencyCache.keys().next().value;
+    if (!oldestKey) break;
+    recentBidIdempotencyCache.delete(oldestKey);
+  }
+}
+
 export async function placeBidInSession(
   roomId: string,
   participantId: string,
-  expectedAmount?: number
+  expectedAmount?: number,
+  options?: { requestId?: string }
 ): Promise<DbAuctionResult> {
-  const db = getDb();
+  const requestId = options?.requestId?.trim();
+  const idempotencyKey = requestId
+    ? `${roomId}:${participantId}:${requestId}`
+    : null;
 
-  return db.transaction(async (tx) => {
+  return runDbOperation(
+    (db) =>
+      db.transaction(async (tx) => {
     const [room] = await tx.select().from(rooms).where(eq(rooms.id, roomId));
     if (!room) {
       return { ok: false, code: 'ROOM_NOT_FOUND', error: 'Auction room not found.' };
@@ -1886,6 +2070,20 @@ export async function placeBidInSession(
         code: 'AUCTION_NOT_INITIALIZED',
         error: 'Auction session has not been initialized.',
       };
+    }
+
+    if (idempotencyKey) {
+      const nowMs = Date.now();
+      pruneBidIdempotencyCache(nowMs);
+      const cached = recentBidIdempotencyCache.get(idempotencyKey);
+      if (
+        cached &&
+        cached.expiresAtMs > nowMs &&
+        cached.lotSeq === session.currentLotSequence
+      ) {
+        const snapshot = (await buildSessionSnapshot(tx, room))!;
+        return { ok: true, session: snapshot, deduplicated: true };
+      }
     }
 
     if (session.status !== 'active') {
@@ -1976,19 +2174,37 @@ export async function placeBidInSession(
       };
     }
 
-    return executeBidInTx(tx, room, session, participant, franchiseState, lotRow, {
-      expectedAmount,
-    });
-  });
+    const result = await executeBidInTx(
+      tx,
+      room,
+      session,
+      participant,
+      franchiseState,
+      lotRow,
+      { expectedAmount }
+    );
+
+    if (result.ok && idempotencyKey) {
+      recentBidIdempotencyCache.set(idempotencyKey, {
+        lotSeq: session.currentLotSequence,
+        bidAmountLakhs: croresToLakhs(result.session.currentBid ?? 0),
+        expiresAtMs: Date.now() + RECENT_BID_IDEMPOTENCY_TTL_MS,
+      });
+    }
+
+    return result;
+  }),
+    { operationName: 'place-bid' }
+  );
 }
 
 export async function passLotInSession(
   roomId: string,
   participantId: string
 ): Promise<DbAuctionResult> {
-  const db = getDb();
-
-  return db.transaction(async (tx) => {
+  return runDbOperation(
+    (db) =>
+      db.transaction(async (tx) => {
     const [room] = await tx.select().from(rooms).where(eq(rooms.id, roomId));
     if (!room) {
       return { ok: false, code: 'ROOM_NOT_FOUND', error: 'Room not found.' };
@@ -2054,14 +2270,17 @@ export async function passLotInSession(
       actorName: callerParticipant?.displayName,
       isAi: callerParticipant?.isAi ?? caller.isAi,
     });
-  });
+  }),
+    { operationName: 'pass-lot' }
+  );
 }
 
 export async function resolveCurrentLotInSession(
   roomId: string
 ): Promise<DbAuctionResult> {
-  const db = getDb();
-  return db.transaction(async (tx) => {
+  return runDbOperation(
+    (db) =>
+      db.transaction(async (tx) => {
     const [room] = await tx.select().from(rooms).where(eq(rooms.id, roomId));
     if (!room) {
       return { ok: false, code: 'ROOM_NOT_FOUND', error: 'Room not found.' };
@@ -2084,7 +2303,9 @@ export async function resolveCurrentLotInSession(
     const resolvedOutcome = await resolveCurrentLotInTx(tx, session);
     const snapshot = (await buildSessionSnapshot(tx, room))!;
     return { ok: true, session: snapshot, resolvedOutcome };
-  });
+  }),
+    { operationName: 'resolve-lot' }
+  );
 }
 
 /**
@@ -2125,7 +2346,9 @@ async function initializeSetOrderInTx(
       and(
         eq(auctionPlayers.auctionSessionId, sessionId),
         eq(auctionPlayers.status, 'upcoming'),
-        eq(players.setCode, setCode)
+        isMarqueeSetCode(setCode)
+          ? eq(players.auctionTier, 'MARQUEE')
+          : eq(players.setCode, setCode)
       )
     )
     .orderBy(asc(auctionPlayers.sequenceNumber));
@@ -2178,9 +2401,9 @@ export async function advanceNextPlayerInSession(
   roomId: string,
   participantId: string
 ): Promise<DbAuctionResult> {
-  const db = getDb();
-
-  return db.transaction(async (tx) => {
+  return runDbOperation(
+    (db) =>
+      db.transaction(async (tx) => {
     const [room] = await tx.select().from(rooms).where(eq(rooms.id, roomId));
     if (!room) {
       return { ok: false, code: 'ROOM_NOT_FOUND', error: 'Room not found.' };
@@ -2258,7 +2481,9 @@ export async function advanceNextPlayerInSession(
         and(
           eq(auctionPlayers.auctionSessionId, session.id),
           eq(auctionPlayers.status, 'upcoming'),
-          eq(players.setCode, activeSetCode)
+          isMarqueeSetCode(activeSetCode)
+            ? eq(players.auctionTier, 'MARQUEE')
+            : eq(players.setCode, activeSetCode)
         )
       )
       .orderBy(asc(auctionPlayers.sequenceNumber));
@@ -2422,26 +2647,28 @@ export async function advanceNextPlayerInSession(
           })
           .where(eq(auctionSessions.id, session.id));
 
-        await recordActivityInTx(tx, {
-          auctionSessionId: session.id,
-          eventType: 'SET_COMPLETED',
-          message: `Set ${activeSetCode} completed.`,
-        });
-      }
+      await recordActivityInTx(tx, {
+        auctionSessionId: session.id,
+        eventType: 'SET_COMPLETED',
+        message: `Set ${activeSetCode} completed.`,
+      });
+    }
     }
 
     const snapshot = (await buildSessionSnapshot(tx, room))!;
     return { ok: true, session: snapshot };
-  });
+  }),
+    { operationName: 'advance-next-player' }
+  );
 }
 
 export async function reauctionLotInSession(
   roomId: string,
   participantId: string
 ): Promise<DbAuctionResult> {
-  const db = getDb();
-
-  return db.transaction(async (tx) => {
+  return runDbOperation(
+    (db) =>
+      db.transaction(async (tx) => {
     const [room] = await tx.select().from(rooms).where(eq(rooms.id, roomId));
     if (!room) {
       return { ok: false, code: 'ROOM_NOT_FOUND', error: 'Room not found.' };
@@ -2555,7 +2782,9 @@ export async function reauctionLotInSession(
 
     const snapshot = (await buildSessionSnapshot(tx, room))!;
     return { ok: true, session: snapshot };
-  });
+  }),
+    { operationName: 'reauction-lot' }
+  );
 }
 
 export async function setPausedInSession(
@@ -2563,9 +2792,9 @@ export async function setPausedInSession(
   participantId: string,
   paused: boolean
 ): Promise<DbAuctionResult> {
-  const db = getDb();
-
-  return db.transaction(async (tx) => {
+  return runDbOperation(
+    (db) =>
+      db.transaction(async (tx) => {
     const [room] = await tx.select().from(rooms).where(eq(rooms.id, roomId));
     if (!room) {
       return { ok: false, code: 'ROOM_NOT_FOUND', error: 'Room not found.' };
@@ -2670,7 +2899,9 @@ export async function setPausedInSession(
 
     const snapshot = (await buildSessionSnapshot(tx, room))!;
     return { ok: true, session: snapshot };
-  });
+  }),
+    { operationName: 'set-paused' }
+  );
 }
 
 /**
@@ -2683,7 +2914,7 @@ export async function enterSetInSession(
   rawSetCode: string
 ): Promise<DbAuctionResult> {
   const setCode = rawSetCode.trim().toUpperCase();
-  if (!isMainSetCode(setCode)) {
+  if (!isAuctionRoundSetCode(setCode)) {
     return {
       ok: false,
       code: 'INVALID_SET_CODE',
@@ -2694,8 +2925,9 @@ export async function enterSetInSession(
     };
   }
 
-  const db = getDb();
-  return db.transaction(async (tx) => {
+  return runDbOperation(
+    (db) =>
+      db.transaction(async (tx) => {
     const [room] = await tx.select().from(rooms).where(eq(rooms.id, roomId));
     if (!room) {
       return { ok: false, code: 'ROOM_NOT_FOUND', error: 'Room not found.' };
@@ -2745,18 +2977,21 @@ export async function enterSetInSession(
       (row) => row.auctionPlayer.sequenceNumber === session.currentLotSequence
     );
 
+    const matchesTargetSet = (p: PlayerRow) =>
+      isMarqueeSetCode(setCode)
+        ? p.auctionTier === 'MARQUEE'
+        : p.setCode.toUpperCase() === setCode;
+
     if (
       currentLot &&
       currentLot.auctionPlayer.status === 'active' &&
-      currentLot.player.setCode.toUpperCase() === setCode
+      matchesTargetSet(currentLot.player)
     ) {
       const snapshot = (await buildSessionSnapshot(tx, room))!;
       return { ok: true, session: snapshot };
     }
 
-    const setLots = allLots.filter(
-      (row) => row.player.setCode.toUpperCase() === setCode
-    );
+    const setLots = allLots.filter((row) => matchesTargetSet(row.player));
     if (setLots.length === 0) {
       return {
         ok: false,
@@ -2809,7 +3044,9 @@ export async function enterSetInSession(
         and(
           eq(auctionPlayers.auctionSessionId, session.id),
           eq(auctionPlayers.status, 'upcoming'),
-          eq(players.setCode, setCode)
+          isMarqueeSetCode(setCode)
+            ? eq(players.auctionTier, 'MARQUEE')
+            : eq(players.setCode, setCode)
         )
       )
       .orderBy(asc(auctionPlayers.sequenceNumber));
@@ -2899,5 +3136,7 @@ export async function enterSetInSession(
 
     const snapshot = (await buildSessionSnapshot(tx, room))!;
     return { ok: true, session: snapshot };
-  });
+  }),
+    { operationName: 'enter-set' }
+  );
 }

@@ -1,8 +1,12 @@
 import type {
   AiDifficulty,
+  FranchiseSessionStrategy,
+  PlayerAuctionTier,
   PlayerCategoryRole,
+  SessionAiStrategyState,
   VerifiedPlayerStats,
 } from '@/db/schema';
+import type { FranchiseOpeningStyle } from '@/lib/ai/franchise-hints';
 
 export type ConfidenceLevel = 'low' | 'medium' | 'high';
 export type BowlingCategory = 'pace' | 'spin' | 'none';
@@ -39,6 +43,13 @@ export interface FranchisePersonalityProfile {
   scarcitySensitivity: number;
   indianCorePreference: number;
   impactPlayerPreference: number;
+  marqueeAppetite?: number;
+  rivalryAffinity?: number;
+  overseasBalancePreference?: number;
+  purseConservationBias?: number;
+  openingStyle?: FranchiseOpeningStyle;
+  preferredRoles?: PlayerCategoryRole[];
+  signatureCandidateNames?: string[];
 }
 
 export interface PublicFranchisePersonalityInfo {
@@ -133,6 +144,17 @@ export interface AiPublicPlayerView {
   basePriceCrores: number;
   basePriceInr: number;
   stats?: VerifiedPlayerStats | null;
+  auctionTier?: PlayerAuctionTier;
+  playerRating?: number;
+  reputationScore?: number;
+  battingImpact?: number;
+  bowlingImpact?: number;
+  allRoundValue?: number;
+  consistencyScore?: number;
+  roleScarcity?: number;
+  expectedAuctionValue?: number;
+  minimumCompetitiveValue?: number;
+  maximumCompetitiveValue?: number;
 }
 
 export interface PlayerDataQualityReport {
@@ -209,6 +231,7 @@ export interface AiFranchiseContext {
   remainingSquadSlots: number;
   overseasCount: number;
   purchasedPlayers?: PurchasedPlayerDetail[];
+  sessionStrategy?: FranchiseSessionStrategy | null;
 }
 
 export interface SquadCompositionAnalysis {
@@ -306,6 +329,18 @@ export interface AiLotContext {
   passedFranchiseIds: string[];
   nextValidBidCrores: number;
   nextValidBidInr: number;
+  activeCompetitorCount?: number;
+  biddersInLot?: string[];
+  bidCountInLot?: number;
+  sessionStrategyState?: SessionAiStrategyState | null;
+  sessionId?: string;
+  allFranchisesSummary?: Array<{
+    franchiseId: string;
+    remainingPurseInr: number;
+    remainingSquadSlots: number;
+    overseasCount: number;
+    isActive: boolean;
+  }>;
 }
 
 export interface AiPlayerEvaluation {

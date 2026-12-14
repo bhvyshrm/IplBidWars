@@ -1,7 +1,12 @@
 import { eq } from 'drizzle-orm';
-import { getDb } from '@/db';
+import { runDbOperation } from '@/db';
 import { players } from '@/db/schema';
-import { getAdjacentSetCodes, getSetMeta, isMainSetCode } from '@/lib/auction-rules';
+import {
+  getAdjacentSetCodes,
+  getSetMeta,
+  isAuctionRoundSetCode,
+  isMarqueeSetCode,
+} from '@/lib/auction-rules';
 import { mapAuctionPlayerStatusToUi } from '@/lib/auction-mappers';
 import { generateDeterministicAvatarConfig } from '@/lib/avatar-system';
 import { getAuctionSessionByRoomCode } from '@/lib/services/auction-service';
@@ -24,8 +29,6 @@ import type { SetOUnsoldEntry } from '@/lib/realtime/auction-types';
 export async function getSetOverviewCatalog(options?: {
   roomCode?: string;
 }): Promise<SetOverviewCatalogPayload & { playersBySet: Record<string, SetOverviewPlayer[]> }> {
-  const db = getDb();
-
   let roomStatus: string | null = null;
   let currentPlayerId: string | null = null;
   let setOUnSoldLog: SetOUnsoldEntry[] = [];
@@ -73,6 +76,9 @@ export async function getSetOverviewCatalog(options?: {
           avatarConfig,
           previousFranchise: sp.previousFranchise,
           stats: sp.stats,
+          auctionTier: sp.auctionTier,
+          playerRating: sp.playerRating,
+          expectedAuctionValue: sp.expectedAuctionValue,
           status: mapAuctionPlayerStatusToUi(sp.status),
           soldPrice: sp.finalSellingPrice ?? undefined,
           soldToFranchiseId: sp.winningFranchiseId ?? undefined,
@@ -84,10 +90,14 @@ export async function getSetOverviewCatalog(options?: {
   }
 
   if (overviewPlayers.length === 0) {
-    const dbRows = await db
-      .select()
-      .from(players)
-      .where(eq(players.isAvailable, true));
+    const dbRows = await runDbOperation(
+      (db) =>
+        db
+          .select()
+          .from(players)
+          .where(eq(players.isAvailable, true)),
+      { operationName: 'set-overview-players' }
+    );
 
     overviewPlayers = dbRows.map((row) => {
       const avatarConfig =
@@ -123,6 +133,9 @@ export async function getSetOverviewCatalog(options?: {
         avatarConfig,
         previousFranchise: row.previousFranchise ?? null,
         stats: row.stats ?? null,
+        auctionTier: row.auctionTier,
+        playerRating: row.playerRating,
+        expectedAuctionValue: Number(row.expectedAuctionValue),
         status: 'UPCOMING',
         accentColor: getAccentColorForSetRole(row.primaryRole),
       };
@@ -194,12 +207,63 @@ export async function getSetDetailByCode(
     };
   }
 
-  if (!isMainSetCode(normalized)) {
+  if (!isAuctionRoundSetCode(normalized)) {
     throw new RoomServiceError(
       'INVALID_SET_CODE',
       `Unknown auction set "${rawSetCode}".`,
       404
     );
+  }
+
+  if (isMarqueeSetCode(normalized)) {
+    const marqueePlayers = Object.values(catalog.playersBySet)
+      .flat()
+      .filter((p) => p.auctionTier === 'MARQUEE');
+    let soldPlayers = 0;
+    let unsoldPlayers = 0;
+    let pendingPlayers = 0;
+    let hasActive = false;
+    const dist = { price2Cr: 0, price1Cr: 0, price50L: 0 };
+    for (const p of marqueePlayers) {
+      if (p.status === 'SOLD') soldPlayers++;
+      else if (p.status === 'UNSOLD') unsoldPlayers++;
+      else {
+        pendingPlayers++;
+        if (p.status === 'IN_AUCTION') hasActive = true;
+      }
+      if (p.basePrice >= 2) dist.price2Cr++;
+      else if (p.basePrice >= 1) dist.price1Cr++;
+      else dist.price50L++;
+    }
+    const meta = getSetMeta('MQ')!;
+    return {
+      set: {
+        code: meta.code,
+        name: meta.name,
+        category: meta.category,
+        playerTier: meta.playerTier,
+        primaryRole: meta.primaryRole,
+        order: meta.order,
+        totalPlayers: marqueePlayers.length,
+        pendingPlayers,
+        soldPlayers,
+        unsoldPlayers,
+        status:
+          marqueePlayers.length > 0 &&
+          soldPlayers + unsoldPlayers === marqueePlayers.length
+            ? 'Completed'
+            : soldPlayers + unsoldPlayers > 0 || hasActive
+              ? 'In Progress'
+              : 'Upcoming',
+        basePriceDistribution: dist,
+        previewPlayers: marqueePlayers.slice(0, 5),
+        isCurrentSet: catalog.currentSetCode === 'MQ',
+      },
+      players: marqueePlayers,
+      navigation: getAdjacentSetCodes('MQ'),
+      currentSetCode: catalog.currentSetCode,
+      roomStatus: catalog.roomStatus,
+    };
   }
 
   const setSummary = catalog.sets.find((s) => s.code === normalized)!;

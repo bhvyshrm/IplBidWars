@@ -1,4 +1,5 @@
 import { INR_PER_LAKH } from '@/lib/auction-rules';
+import type { PlayerAuctionTier } from '@/db/schema';
 import type {
   AiDecisionConfig,
   BudgetPlanResult,
@@ -16,7 +17,11 @@ export const BudgetPlanningService = {
   planBudget(
     squad: SquadCompositionAnalysis,
     configInput?: Partial<AiDecisionConfig>,
-    personalityInput?: FranchisePersonalityProfile
+    personalityInput?: FranchisePersonalityProfile,
+    options?: {
+      auctionTier?: PlayerAuctionTier;
+      isSignatureTarget?: boolean;
+    }
   ): BudgetPlanResult {
     const config = getAiConfigForDifficulty('medium', configInput);
     const personality =
@@ -79,10 +84,10 @@ export const BudgetPlanningService = {
     }
 
     // Soft per-player allocation ceiling:
-    // - Aggressive franchises allocate higher share for priority lots
+    // - Signature / Marquee stars unlock higher early budget share
+    // - Regular/Emerging picks stay disciplined early so franchises conserve purse for Marquee stars
     // - Conservative franchises smooth spend across slots
-    // - Easy difficulty spends less efficiently early on (+8% looseness)
-    const baseEarlyPct =
+    let baseEarlyPct =
       requiredSlotsToMin >= 10
         ? 22
         : requiredSlotsToMin >= 5
@@ -91,17 +96,41 @@ export const BudgetPlanningService = {
         ? 45
         : 100;
 
+    if (options?.auctionTier === 'MARQUEE') {
+      baseEarlyPct = options.isSignatureTarget
+        ? requiredSlotsToMin >= 10
+          ? 34
+          : requiredSlotsToMin >= 5
+          ? 42
+          : requiredSlotsToMin >= 2
+          ? 56
+          : 100
+        : requiredSlotsToMin >= 10
+        ? 28
+        : requiredSlotsToMin >= 5
+        ? 36
+        : requiredSlotsToMin >= 2
+        ? 50
+        : 100;
+    } else if (
+      (options?.auctionTier === 'REGULAR' || options?.auctionTier === 'EMERGING') &&
+      requiredSlotsToMin >= 10
+    ) {
+      baseEarlyPct = 15;
+    }
+
     const aggressionDelta = Math.round((personality.aggression - 55) * 0.14);
     const conservatismDelta = Math.round((personality.budgetConservatism - 55) * 0.12);
     const difficultyLooseness =
       config.difficulty === 'easy' ? 7 : config.difficulty === 'hard' ? -2 : 0;
 
+    const maxPct = options?.auctionTier === 'MARQUEE' ? 68 : 60;
     const adjustedEarlyPct =
       requiredSlotsToMin <= 1
         ? 100
         : Math.max(
-            14,
-            Math.min(60, baseEarlyPct + aggressionDelta - conservatismDelta + difficultyLooseness)
+            12,
+            Math.min(maxPct, baseEarlyPct + aggressionDelta - conservatismDelta + difficultyLooseness)
           );
 
     const recommendedMaxForPlayerInr = Math.min(

@@ -4,6 +4,15 @@ import { sql } from 'drizzle-orm';
 import { getTableConfig, type PgTable } from 'drizzle-orm/pg-core';
 import { getDb, type AppDatabase } from '@/db';
 import {
+  isDbComputeWakingNow,
+  resolveHealthStatusFromError,
+  sanitizeDbErrorMessage,
+  wakeDbComputeOnce,
+  withDbRetry,
+  type DbHealthStatus,
+  type DbRetryOptions,
+} from '@/lib/db/resilience';
+import {
   auctionActivityLog,
   auctionBids,
   auctionFranchiseStates,
@@ -73,6 +82,10 @@ export interface DatabaseIdentity {
 export interface DatabaseReadinessReport {
   ok: boolean;
   status: 'healthy' | 'degraded';
+  dbStatus: DbHealthStatus;
+  retryable: boolean;
+  coldStartRecovered: boolean;
+  retryAttempts: number;
   readinessCode: DatabaseReadinessCode;
   diagnosticCategory: DatabaseDiagnosticCategory;
   database: 'connected' | 'unreachable';
@@ -107,6 +120,7 @@ export interface DatabaseReadinessReport {
 
 export interface ValidateDatabaseReadinessOptions {
   forceRefresh?: boolean;
+  retryOptions?: DbRetryOptions;
 }
 
 const REQUIRED_SCHEMA_TABLES: readonly PgTable[] = [
@@ -160,7 +174,7 @@ function getRequiredSchemaSpec(): Map<string, RequiredTableSpec> {
   return map;
 }
 
-const READY_CACHE_TTL_MS = 30_000;
+const READY_CACHE_TTL_MS = 60_000;
 const DEGRADED_CACHE_TTL_MS = 5_000;
 
 let cachedExpectedMigrationsCount: number | null | undefined;
@@ -168,9 +182,11 @@ let readinessCache: {
   report: DatabaseReadinessReport;
   expiresAtMs: number;
 } | null = null;
+let inFlightReadinessPromise: Promise<DatabaseReadinessReport> | null = null;
 
 export function invalidateDatabaseReadinessCache(): void {
   readinessCache = null;
+  inFlightReadinessPromise = null;
 }
 
 function getExpectedMigrationsCount(): number | null {
@@ -195,91 +211,57 @@ function getExpectedMigrationsCount(): number | null {
   return cachedExpectedMigrationsCount;
 }
 
-function sanitizeDatabaseErrorText(text: string): string {
-  return text.replace(/postgres(?:ql)?:\/\/[^\s'"]+/gi, 'postgresql://***REDACTED***');
-}
-
-function extractConnectionErrorDetails(err: unknown): {
-  message: string;
-  causeMessage: string;
-  code: string | null;
-} {
-  if (!err || typeof err !== 'object') {
-    return {
-      message: sanitizeDatabaseErrorText(String(err ?? '')),
-      causeMessage: '',
-      code: null,
-    };
-  }
-  const rec = err as {
-    message?: unknown;
-    code?: unknown;
-    cause?: { message?: unknown; code?: unknown };
-  };
-  const message =
-    typeof rec.message === 'string' ? sanitizeDatabaseErrorText(rec.message) : '';
-  const causeMessage =
-    typeof rec.cause?.message === 'string'
-      ? sanitizeDatabaseErrorText(rec.cause.message)
-      : '';
-  const code =
-    typeof rec.cause?.code === 'string'
-      ? rec.cause.code
-      : typeof rec.code === 'string'
-      ? rec.code
-      : null;
-  return { message, causeMessage, code };
-}
-
 function classifyConnectionError(err: unknown): {
   code: 'DB_NOT_CONFIGURED' | 'DB_CONNECTION_FAILED';
   category: 'DB_NOT_CONFIGURED' | 'DB_CONNECTION_FAILED';
+  dbStatus: DbHealthStatus;
+  retryable: boolean;
   message: string;
   sanitizedDetail: string;
 } {
-  const details = extractConnectionErrorDetails(err);
+  const resolved = resolveHealthStatusFromError(err, {
+    wakeInProgress: isDbComputeWakingNow(),
+  });
+  const details = resolved.classification;
+  const sanitizedDetail = sanitizeDbErrorMessage(details.sanitizedDetail);
   const combinedLower = `${details.message} ${details.causeMessage}`.toLowerCase();
-  const sanitizedDetail = [
-    details.code ? `code=${details.code}` : null,
-    details.causeMessage || details.message || 'Database unreachable',
-  ]
-    .filter(Boolean)
-    .join(' ');
 
-  if (combinedLower.includes('database_url environment variable is not set')) {
+  if (resolved.dbStatus === 'DATABASE_URL_INVALID') {
+    const isMissing =
+      details.pgCode === 'DATABASE_URL_MISSING' ||
+      combinedLower.includes('database_url environment variable is not set');
     return {
       code: 'DB_NOT_CONFIGURED',
       category: 'DB_NOT_CONFIGURED',
-      message:
-        'Database connection is not configured (DATABASE_URL is missing). Configure Neon PostgreSQL, run migrations, and seed the player pool.',
+      dbStatus: 'DATABASE_URL_INVALID',
+      retryable: false,
+      message: isMissing
+        ? 'Database connection is not configured (DATABASE_URL is missing). Configure Neon PostgreSQL, run migrations, and seed the player pool.'
+        : 'Database connection string is invalid (DATABASE_URL failed URI validation). Verify Vercel environment variables contain a clean postgresql:// URI without quotes or prefixes.',
       sanitizedDetail,
     };
   }
 
-  if (
-    details.code === 'ERR_INVALID_URL' ||
-    combinedLower.includes('database_url environment variable is invalid') ||
-    combinedLower.includes('invalid url')
-  ) {
-    return {
-      code: 'DB_NOT_CONFIGURED',
-      category: 'DB_NOT_CONFIGURED',
-      message:
-        'Database connection string is invalid (DATABASE_URL failed URI validation). Verify Vercel environment variables contain a clean postgresql:// URI without quotes or prefixes.',
-      sanitizedDetail,
-    };
-  }
-
-  if (
-    details.code === '53000' ||
-    combinedLower.includes('exceeded the quota') ||
-    combinedLower.includes('402')
-  ) {
+  if (resolved.dbStatus === 'DB_QUOTA_EXCEEDED') {
     return {
       code: 'DB_CONNECTION_FAILED',
       category: 'DB_CONNECTION_FAILED',
+      dbStatus: 'DB_QUOTA_EXCEEDED',
+      retryable: false,
       message:
-        'Neon PostgreSQL compute is currently unavailable or over quota. Check Neon Console project status and retry.',
+        'Neon PostgreSQL compute or transfer quota has been exceeded. Check Neon Console project usage and quotas.',
+      sanitizedDetail,
+    };
+  }
+
+  if (resolved.dbStatus === 'DB_COMPUTE_WAKING') {
+    return {
+      code: 'DB_CONNECTION_FAILED',
+      category: 'DB_CONNECTION_FAILED',
+      dbStatus: 'DB_COMPUTE_WAKING',
+      retryable: true,
+      message:
+        'Neon PostgreSQL compute is waking from idle scale-to-zero. Retrying automatically shortly.',
       sanitizedDetail,
     };
   }
@@ -287,6 +269,8 @@ function classifyConnectionError(err: unknown): {
   return {
     code: 'DB_CONNECTION_FAILED',
     category: 'DB_CONNECTION_FAILED',
+    dbStatus: 'DB_CONNECTION_FAILED',
+    retryable: resolved.retryable,
     message:
       'Database connection unavailable. Unable to reach Neon PostgreSQL; verify connectivity and retry.',
     sanitizedDetail,
@@ -387,19 +371,41 @@ export async function validateDatabaseReadiness(
     };
   }
 
-  const report = await runDatabaseReadinessInspection(dbOverride);
-  if (canUseCache) {
-    const ttlMs = report.ok ? READY_CACHE_TTL_MS : DEGRADED_CACHE_TTL_MS;
-    readinessCache = {
-      report,
-      expiresAtMs: Date.now() + ttlMs,
-    };
+  if (canUseCache && inFlightReadinessPromise) {
+    return inFlightReadinessPromise;
   }
-  return report;
+
+  const runPromise = (async () => {
+    const report = await runDatabaseReadinessInspection(
+      dbOverride,
+      options?.retryOptions
+    );
+    if (canUseCache) {
+      const ttlMs = report.ok ? READY_CACHE_TTL_MS : DEGRADED_CACHE_TTL_MS;
+      readinessCache = {
+        report,
+        expiresAtMs: Date.now() + ttlMs,
+      };
+    }
+    return report;
+  })();
+
+  if (canUseCache) {
+    inFlightReadinessPromise = runPromise;
+  }
+
+  try {
+    return await runPromise;
+  } finally {
+    if (inFlightReadinessPromise === runPromise) {
+      inFlightReadinessPromise = null;
+    }
+  }
 }
 
 async function runDatabaseReadinessInspection(
-  dbOverride?: AppDatabase
+  dbOverride?: AppDatabase,
+  retryOptions?: DbRetryOptions
 ): Promise<DatabaseReadinessReport> {
   const start = performance.now();
   const checkedAt = new Date().toISOString();
@@ -413,19 +419,41 @@ async function runDatabaseReadinessInspection(
     neonBranch: branchMeta.branchName,
   };
   let db: AppDatabase;
+  let retryAttempts = 1;
+  let coldStartRecovered = false;
 
   try {
     db = dbOverride ?? getDb();
-    await db.execute(sql`SELECT 1`);
+    const probeResult = await withDbRetry(
+      async () => {
+        if (dbOverride) {
+          await db.execute(sql`SELECT 1`);
+          return;
+        }
+        await wakeDbComputeOnce(async () => {
+          await getDb().execute(sql`SELECT 1`);
+        });
+      },
+      {
+        operationName: 'health-probe',
+        ...retryOptions,
+      }
+    );
+    retryAttempts = probeResult.attempts;
+    coldStartRecovered = probeResult.recoveredFromTransient;
   } catch (err) {
     const classified = classifyConnectionError(err);
     console.error(
-      `[readiness] Database check failed (${classified.code}):`,
+      `[readiness] Database check failed (${classified.dbStatus}):`,
       classified.sanitizedDetail
     );
     return {
       ok: false,
       status: 'degraded',
+      dbStatus: classified.dbStatus,
+      retryable: classified.retryable,
+      coldStartRecovered: false,
+      retryAttempts,
       readinessCode: classified.code,
       diagnosticCategory: classified.category,
       database: 'unreachable',
@@ -489,13 +517,15 @@ async function runDatabaseReadinessInspection(
         db.execute(sql`
           SELECT
             current_database() AS database_name,
-            current_schema() AS schema_name
+            current_schema() AS schema_name,
+            to_regclass('drizzle.__drizzle_migrations') AS migrations_reg
         `),
       ]);
 
     const identityRow = (identityResult.rows?.[0] ?? null) as {
       database_name?: unknown;
       schema_name?: unknown;
+      migrations_reg?: unknown;
     } | null;
     const databaseIdentity: DatabaseIdentity = {
       databaseName:
@@ -644,13 +674,18 @@ async function runDatabaseReadinessInspection(
 
     let appliedMigrationsCount: number | null = null;
     try {
-      const regRes = await db.execute(
-        sql`SELECT to_regclass('drizzle.__drizzle_migrations') AS reg`
-      );
-      const regRow = (regRes.rows?.[0] ?? null) as { reg?: unknown } | null;
-      if (regRow?.reg) {
-        const migCountRes = await db.execute(
-          sql`SELECT count(*)::int AS total FROM drizzle.__drizzle_migrations`
+      if (identityRow?.migrations_reg) {
+        const { result: migCountRes } = await withDbRetry(
+          () =>
+            db.execute(
+              sql`SELECT count(*)::int AS total FROM drizzle.__drizzle_migrations`
+            ),
+          {
+            operationName: 'readiness-migrations-count',
+            maxAttempts: 2,
+            coalesceWake: false,
+            ...retryOptions,
+          }
         );
         const countRow = (migCountRes.rows?.[0] ?? null) as {
           total?: unknown;
@@ -763,6 +798,10 @@ async function runDatabaseReadinessInspection(
       return {
         ok: false,
         status: 'degraded',
+        dbStatus: 'DB_SCHEMA_NOT_READY',
+        retryable: false,
+        coldStartRecovered,
+        retryAttempts,
         readinessCode: 'DB_SCHEMA_OUTDATED',
         diagnosticCategory: diag.diagnosticCategory,
         database: 'connected',
@@ -799,6 +838,10 @@ async function runDatabaseReadinessInspection(
       return {
         ok: false,
         status: 'degraded',
+        dbStatus: 'DB_SCHEMA_NOT_READY',
+        retryable: false,
+        coldStartRecovered,
+        retryAttempts,
         readinessCode: 'PLAYER_POOL_EMPTY',
         diagnosticCategory: 'PLAYER_POOL_EMPTY',
         database: 'connected',
@@ -838,6 +881,10 @@ async function runDatabaseReadinessInspection(
       return {
         ok: false,
         status: 'degraded',
+        dbStatus: 'DB_SCHEMA_NOT_READY',
+        retryable: false,
+        coldStartRecovered,
+        retryAttempts,
         readinessCode: 'PLAYER_POOL_INCOMPLETE',
         diagnosticCategory: 'PLAYER_POOL_INCOMPLETE',
         database: 'connected',
@@ -870,6 +917,10 @@ async function runDatabaseReadinessInspection(
     return {
       ok: true,
       status: 'healthy',
+      dbStatus: 'DB_READY',
+      retryable: false,
+      coldStartRecovered,
+      retryAttempts,
       readinessCode: 'READY',
       diagnosticCategory: 'READY',
       database: 'connected',
@@ -898,15 +949,20 @@ async function runDatabaseReadinessInspection(
       message: 'Database ready (schema verified and 300-player catalog available).',
     };
   } catch (err) {
+    const classified = classifyConnectionError(err);
     console.error(
       '[readiness] Readiness inspection failed:',
-      err instanceof Error ? err.message : 'Unexpected database error'
+      classified.sanitizedDetail
     );
     return {
       ok: false,
       status: 'degraded',
-      readinessCode: 'DB_CONNECTION_FAILED',
-      diagnosticCategory: 'DB_CONNECTION_FAILED',
+      dbStatus: classified.dbStatus,
+      retryable: classified.retryable,
+      coldStartRecovered,
+      retryAttempts,
+      readinessCode: classified.code,
+      diagnosticCategory: classified.category,
       database: 'unreachable',
       dbLatencyMs: Number((performance.now() - start).toFixed(2)),
       schemaReady: false,
@@ -930,8 +986,7 @@ async function runDatabaseReadinessInspection(
       missingOrIncompleteSets: [],
       cached: false,
       checkedAt,
-      message:
-        'Database connection unavailable. Unable to inspect schema readiness against Neon PostgreSQL.',
+      message: classified.message,
     };
   }
 }
@@ -946,6 +1001,7 @@ export type DiagnosticStatus =
 export interface DatabaseDiagnosticsReport {
   ok: boolean;
   diagnosticStatus: DiagnosticStatus;
+  dbStatus: DbHealthStatus;
   connectivity: {
     connected: boolean;
     latencyMs: number;
@@ -988,6 +1044,7 @@ export async function runDatabaseDiagnostics(
     return {
       ok: false,
       diagnosticStatus: 'CONFIGURATION_ERROR',
+      dbStatus: 'DATABASE_URL_INVALID',
       connectivity: { connected: false, latencyMs: 0 },
       database: {
         name: environment.pooled.databaseName,
@@ -1020,6 +1077,7 @@ export async function runDatabaseDiagnostics(
     return {
       ok: false,
       diagnosticStatus: 'CONFIGURATION_ERROR',
+      dbStatus: readiness.dbStatus,
       connectivity: { connected: false, latencyMs: readiness.dbLatencyMs },
       database: {
         name: readiness.databaseIdentity.databaseName,
@@ -1048,6 +1106,7 @@ export async function runDatabaseDiagnostics(
     return {
       ok: false,
       diagnosticStatus: 'CONNECTION_ERROR',
+      dbStatus: readiness.dbStatus,
       connectivity: { connected: false, latencyMs: readiness.dbLatencyMs },
       database: {
         name: readiness.databaseIdentity.databaseName,
@@ -1137,6 +1196,7 @@ export async function runDatabaseDiagnostics(
   return {
     ok,
     diagnosticStatus,
+    dbStatus: ok ? 'DB_READY' : readiness.dbStatus,
     connectivity: {
       connected: true,
       latencyMs: readiness.dbLatencyMs,

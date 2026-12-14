@@ -27,7 +27,7 @@ export interface OfficialSeedPlayer {
   fullName: string;
   setCode: string;
   setCategory: string;
-  playerTier: 'Indian' | 'Overseas' | 'Indian A';
+  playerTier: 'Indian' | 'Overseas' | 'Indian A' | 'Elite Marquee';
   nationality: 'Indian' | 'Overseas';
   isOverseas: boolean;
   primaryRole: 'Batter' | 'Bowler' | 'All-rounder' | 'Wicketkeeper' | 'Spinner';

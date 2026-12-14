@@ -1,4 +1,5 @@
 import type { CartoonAvatarConfig } from '@/lib/avatar-system';
+import type { PlayerAuctionTier } from '@/db/schema';
 
 export type PlayerRole =
   | 'Batter'
@@ -53,6 +54,17 @@ export interface Player {
   previousFranchise?: string | null;
   profileImageUrl?: string | null;
   marqueeTier?: string;
+  auctionTier?: PlayerAuctionTier;
+  playerRating?: number;
+  reputationScore?: number;
+  battingImpact?: number;
+  bowlingImpact?: number;
+  allRoundValue?: number;
+  consistencyScore?: number;
+  roleScarcity?: number;
+  expectedAuctionValue?: number;
+  minimumCompetitiveValue?: number;
+  maximumCompetitiveValue?: number;
   accentColor?: string;
 }
 

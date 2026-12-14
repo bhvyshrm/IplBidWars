@@ -1,4 +1,5 @@
 import type { AiDifficulty } from '@/db/schema';
+import { FRANCHISE_PERSONALITY_HINTS } from '@/lib/ai/franchise-hints';
 import type {
   FranchisePersonalityProfile,
   PublicFranchisePersonalityInfo,
@@ -354,8 +355,20 @@ export function getFranchisePersonality(
     ...DEFAULT_PERSONALITY_METRICS,
   };
 
+  const hint = FRANCHISE_PERSONALITY_HINTS[key];
   return validateFranchisePersonality({
     ...base,
+    ...(hint
+      ? {
+          marqueeAppetite: hint.marqueeAppetite,
+          rivalryAffinity: hint.rivalryAffinity,
+          overseasBalancePreference: hint.overseasBalancePreference,
+          purseConservationBias: hint.purseConservationBias,
+          openingStyle: hint.openingStyle,
+          preferredRoles: hint.preferredRoles,
+          signatureCandidateNames: hint.signatureCandidateNames,
+        }
+      : {}),
     ...overrides,
     franchiseId: base.franchiseId,
   });

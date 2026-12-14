@@ -207,6 +207,16 @@ export function GameActivitySidebar({
                           HIGHEST
                         </span>
                       )}
+                      {evt.metadata?.milestoneCrores && (
+                        <span className="text-[8px] font-game font-black uppercase px-1.5 py-0.2 rounded bg-[#FFC94A] text-[#071B35]">
+                          ₹{evt.metadata.milestoneCrores}CR+
+                        </span>
+                      )}
+                      {evt.metadata?.isBiddingWar && !evt.metadata?.milestoneCrores && (
+                        <span className="text-[8px] font-game font-black uppercase px-1.5 py-0.2 rounded bg-[#FF5D68]/30 text-[#FF9CA3] border border-[#FF5D68]/50">
+                          WAR
+                        </span>
+                      )}
                     </div>
                     <span className="font-numbers text-[10px] text-white/50 shrink-0">
                       {evt.sequenceInLot ? `#${evt.sequenceInLot} • ` : ''}

@@ -6,6 +6,7 @@ import { getFranchisePersonality } from '@/lib/ai/franchise-personalities';
 import { FranchiseValuationService } from '@/lib/ai/franchise-valuation-service';
 import { PlayerEvaluationService } from '@/lib/ai/player-evaluation-service';
 import { PlayerScarcityService } from '@/lib/ai/player-scarcity-service';
+import { resolveSessionStrategyForFranchise } from '@/lib/ai/session-strategy';
 import { SquadAnalysisService } from '@/lib/ai/squad-analysis-service';
 import type {
   AiBidDecision,
@@ -54,29 +55,52 @@ export function decideAiAction(
     contextExtras?.remainingPool
   );
 
-  // 4. Integer-INR reserve and budget planning (difficulty + personality)
+  // 4. Resolve per-session dynamic AI strategy (signature targets, rivalries, pacing)
+  const sessionStrategy =
+    franchise.sessionStrategy ??
+    (lot.sessionId
+      ? resolveSessionStrategyForFranchise({
+          sessionId: lot.sessionId,
+          aiStrategyState: lot.sessionStrategyState,
+          franchiseId: franchise.franchiseId,
+        })
+      : null);
+  const franchiseWithStrategy: AiFranchiseContext =
+    sessionStrategy && !franchise.sessionStrategy
+      ? { ...franchise, sessionStrategy }
+      : franchise;
+  const isSignatureTarget = Boolean(
+    sessionStrategy?.signatureTargetIds.includes(player.playerId)
+  );
+
+  // 5. Integer-INR reserve and budget planning (difficulty + personality + tier)
   const budgetPlan = BudgetPlanningService.planBudget(
     squadAnalysis,
     config,
-    personality
+    personality,
+    {
+      auctionTier: player.auctionTier,
+      isSignatureTarget,
+    }
   );
 
-  // 5. Franchise-specific valuation integrating quality, squad fit, personality, and context
+  // 6. Franchise-specific valuation integrating quality, squad fit, personality, and context
   const valuation = FranchiseValuationService.valuePlayerForFranchise(
     player,
     cricketEvaluation,
     squadAnalysis,
     scarcity,
     budgetPlan,
-    franchise,
-    config,
-    personality
+    franchiseWithStrategy,
+    configOverrides,
+    personality,
+    { lot }
   );
 
-  // 6. Hard eligibility & tactical bid strategy evaluation
+  // 7. Hard eligibility & tactical bid strategy evaluation
   const strategy = BidStrategyService.evaluateBidStrategy({
     player,
-    franchise,
+    franchise: franchiseWithStrategy,
     lot,
     cricketEvaluation,
     squad: squadAnalysis,

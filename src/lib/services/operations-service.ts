@@ -1,5 +1,6 @@
 import { count, desc, eq, inArray } from 'drizzle-orm';
-import { getDb } from '@/db';
+import { getDb, runDbOperation } from '@/db';
+import type { DbHealthStatus } from '@/lib/db/resilience';
 import {
   auctionPlayers,
   auctionSessions,
@@ -79,6 +80,10 @@ export async function getSystemHealthSummary(
 ): Promise<{
   ok: boolean;
   status: 'healthy' | 'degraded';
+  dbStatus: DbHealthStatus;
+  retryable: boolean;
+  coldStartRecovered: boolean;
+  retryAttempts: number;
   readinessCode: DatabaseReadinessCode;
   diagnosticCategory: DatabaseDiagnosticCategory;
   database: 'connected' | 'unreachable';
@@ -112,6 +117,10 @@ export async function getSystemHealthSummary(
   return {
     ok: report.ok,
     status: report.status,
+    dbStatus: report.dbStatus,
+    retryable: report.retryable,
+    coldStartRecovered: report.coldStartRecovered,
+    retryAttempts: report.retryAttempts,
     readinessCode: report.readinessCode,
     diagnosticCategory: report.diagnosticCategory,
     database: report.database,
@@ -210,8 +219,6 @@ export async function getAdminOperationsOverview() {
     };
   }
 
-  const db = getDb();
-
   const [
     allRooms,
     allSessions,
@@ -220,47 +227,51 @@ export async function getAdminOperationsOverview() {
     recentErrors,
     recentFeedbackRows,
     eventAggregateRows,
-  ] = await Promise.all([
-    db
-      .select({
-        status: rooms.status,
-        gameMode: rooms.gameMode,
-      })
-      .from(rooms),
-    db
-      .select({
-        status: auctionSessions.status,
-        gameMode: auctionSessions.gameMode,
-        aiDifficulty: auctionSessions.aiDifficulty,
-      })
-      .from(auctionSessions),
-    db
-      .select({ total: count() })
-      .from(auctionPlayers)
-      .where(eq(auctionPlayers.status, 'sold')),
-    db
-      .select({ total: count() })
-      .from(auctionPlayers)
-      .where(eq(auctionPlayers.status, 'unsold')),
-    db
-      .select()
-      .from(gameplayEvents)
-      .where(inArray(gameplayEvents.severity, ['error', 'warn']))
-      .orderBy(desc(gameplayEvents.createdAt))
-      .limit(20),
-    db
-      .select()
-      .from(userFeedback)
-      .orderBy(desc(userFeedback.createdAt))
-      .limit(30),
-    db
-      .select({
-        eventType: gameplayEvents.eventType,
-        total: count(),
-      })
-      .from(gameplayEvents)
-      .groupBy(gameplayEvents.eventType),
-  ]);
+  ] = await runDbOperation(
+    (dbClient) =>
+      Promise.all([
+        dbClient
+          .select({
+            status: rooms.status,
+            gameMode: rooms.gameMode,
+          })
+          .from(rooms),
+        dbClient
+          .select({
+            status: auctionSessions.status,
+            gameMode: auctionSessions.gameMode,
+            aiDifficulty: auctionSessions.aiDifficulty,
+          })
+          .from(auctionSessions),
+        dbClient
+          .select({ total: count() })
+          .from(auctionPlayers)
+          .where(eq(auctionPlayers.status, 'sold')),
+        dbClient
+          .select({ total: count() })
+          .from(auctionPlayers)
+          .where(eq(auctionPlayers.status, 'unsold')),
+        dbClient
+          .select()
+          .from(gameplayEvents)
+          .where(inArray(gameplayEvents.severity, ['error', 'warn']))
+          .orderBy(desc(gameplayEvents.createdAt))
+          .limit(20),
+        dbClient
+          .select()
+          .from(userFeedback)
+          .orderBy(desc(userFeedback.createdAt))
+          .limit(30),
+        dbClient
+          .select({
+            eventType: gameplayEvents.eventType,
+            total: count(),
+          })
+          .from(gameplayEvents)
+          .groupBy(gameplayEvents.eventType),
+      ]),
+    { operationName: 'admin-ops-overview' }
+  );
 
   const activeRoomsCount = allRooms.filter((r) => r.status !== 'completed').length;
   const multiplayerRoomsCount = allRooms.filter(

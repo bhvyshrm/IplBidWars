@@ -2,6 +2,12 @@ import { NextRequest, NextResponse } from 'next/server';
 import { ZodError, type ZodType } from 'zod';
 import { getRoomCookieName } from '@/lib/auth/guest-session';
 import { mapSessionToAuctionStateSnapshot } from '@/lib/auction-mappers';
+import {
+  isDbComputeWakingNow,
+  resolveHealthStatusFromError,
+  sanitizeDbErrorMessage,
+  type DbHealthStatus,
+} from '@/lib/db/resilience';
 import type { DbAuctionResult } from '@/lib/services/auction-service';
 import { recordGameplayEventSafe } from '@/lib/services/operations-service';
 import { RoomServiceError } from '@/lib/services/room-service';
@@ -104,40 +110,21 @@ function extractErrorInfo(err: unknown): ExtractedErrorInfo {
 }
 
 function sanitizeLogText(text: string): string {
-  return text.replace(/postgres(?:ql)?:\/\/[^\s'"]+/gi, 'postgresql://***REDACTED***');
+  return sanitizeDbErrorMessage(text);
 }
 
-function classifyInfrastructureError(info: ExtractedErrorInfo): {
+function classifyInfrastructureError(
+  err: unknown,
+  info: ExtractedErrorInfo
+): {
   status: number;
   code: string;
+  dbStatus?: DbHealthStatus;
+  retryable?: boolean;
   error: string;
   skipDbTelemetry?: boolean;
 } | null {
   const msgLower = info.message.toLowerCase();
-
-  if (msgLower.includes('database_url environment variable is not set')) {
-    return {
-      status: 503,
-      code: 'DB_NOT_CONFIGURED',
-      error:
-        'Database is not configured on the server (DATABASE_URL is missing). Configure Neon PostgreSQL, run migrations, and seed the player pool.',
-      skipDbTelemetry: true,
-    };
-  }
-
-  if (
-    info.pgCode === 'ERR_INVALID_URL' ||
-    msgLower.includes('database_url environment variable is invalid') ||
-    msgLower.includes('invalid url')
-  ) {
-    return {
-      status: 503,
-      code: 'DB_NOT_CONFIGURED',
-      error:
-        'Database connection string is invalid on the server (DATABASE_URL failed URI validation). Verify environment configuration without surrounding quotes or CLI prefixes.',
-      skipDbTelemetry: true,
-    };
-  }
 
   if (msgLower.includes('session_secret environment variable must be set')) {
     return {
@@ -147,29 +134,59 @@ function classifyInfrastructureError(info: ExtractedErrorInfo): {
     };
   }
 
-  const connPgCodes = new Set(['08001', '08004', '08006', '28P01', '3D000', '53000', '57P01']);
-  const connNodeCodes = new Set([
-    'ECONNREFUSED',
-    'ENOTFOUND',
-    'ETIMEDOUT',
-    'ECONNRESET',
-    'EAI_AGAIN',
-  ]);
+  const resolved = resolveHealthStatusFromError(err, {
+    wakeInProgress: isDbComputeWakingNow(),
+  });
+
+  if (resolved.dbStatus === 'DATABASE_URL_INVALID') {
+    const isMissing =
+      resolved.classification.pgCode === 'DATABASE_URL_MISSING' ||
+      msgLower.includes('database_url environment variable is not set');
+    return {
+      status: 503,
+      code: 'DB_NOT_CONFIGURED',
+      dbStatus: 'DATABASE_URL_INVALID',
+      retryable: false,
+      error: isMissing
+        ? 'Database is not configured on the server (DATABASE_URL is missing). Configure Neon PostgreSQL, run migrations, and seed the player pool.'
+        : 'Database connection string is invalid on the server (DATABASE_URL failed URI validation). Verify environment configuration without surrounding quotes or CLI prefixes.',
+      skipDbTelemetry: true,
+    };
+  }
+
+  if (resolved.dbStatus === 'DB_QUOTA_EXCEEDED') {
+    return {
+      status: 503,
+      code: 'DB_CONNECTION_FAILED',
+      dbStatus: 'DB_QUOTA_EXCEEDED',
+      retryable: false,
+      error:
+        'Neon PostgreSQL compute or transfer quota has been exceeded. Please check Neon Console project quotas.',
+      skipDbTelemetry: true,
+    };
+  }
+
+  if (resolved.dbStatus === 'DB_COMPUTE_WAKING') {
+    return {
+      status: 503,
+      code: 'DB_CONNECTION_FAILED',
+      dbStatus: 'DB_COMPUTE_WAKING',
+      retryable: true,
+      error:
+        'Database is waking up from idle sleep. Retrying automatically — your auction state is safe.',
+      skipDbTelemetry: true,
+    };
+  }
+
   if (
-    info.isWebSocketErrorEvent ||
-    (info.pgCode && (connPgCodes.has(info.pgCode) || connNodeCodes.has(info.pgCode))) ||
-    msgLower.includes('websocket') ||
-    msgLower.includes('connection terminated') ||
-    msgLower.includes('connect econnrefused') ||
-    msgLower.includes('getaddrinfo enotfound') ||
-    msgLower.includes('password authentication failed') ||
-    msgLower.includes('error connecting to database') ||
-    msgLower.includes('fetch failed') ||
-    msgLower.includes('exceeded the quota')
+    resolved.dbStatus === 'DB_CONNECTION_FAILED' ||
+    resolved.classification.category === 'DB_CONNECTION_FAILED'
   ) {
     return {
       status: 503,
       code: 'DB_CONNECTION_FAILED',
+      dbStatus: 'DB_CONNECTION_FAILED',
+      retryable: resolved.retryable,
       error:
         'Unable to connect to the Neon PostgreSQL database. Check database connectivity and try again.',
       skipDbTelemetry: true,
@@ -181,6 +198,8 @@ function classifyInfrastructureError(info: ExtractedErrorInfo): {
     return {
       status: 500,
       code: 'DB_SCHEMA_OUTDATED',
+      dbStatus: 'DB_SCHEMA_NOT_READY',
+      retryable: false,
       error: `Missing required database table${tableDetail}. Run database migrations (npm run db:migrate) and seed the player pool.`,
       skipDbTelemetry: true,
     };
@@ -196,6 +215,8 @@ function classifyInfrastructureError(info: ExtractedErrorInfo): {
     return {
       status: 500,
       code: 'DB_SCHEMA_OUTDATED',
+      dbStatus: 'DB_SCHEMA_NOT_READY',
+      retryable: false,
       error: `Missing required database column${colDetail}. Run pending database migrations (npm run db:migrate).`,
       skipDbTelemetry: true,
     };
@@ -205,6 +226,8 @@ function classifyInfrastructureError(info: ExtractedErrorInfo): {
     return {
       status: 500,
       code: 'DB_SCHEMA_OUTDATED',
+      dbStatus: 'DB_SCHEMA_NOT_READY',
+      retryable: false,
       error:
         'Database migration pending (missing required enum or type). Run database migrations (npm run db:migrate).',
       skipDbTelemetry: true,
@@ -283,10 +306,10 @@ export function handleApiError(err: unknown): NextResponse {
   }
 
   const info = extractErrorInfo(err);
-  const classified = classifyInfrastructureError(info);
+  const classified = classifyInfrastructureError(err, info);
 
   console.error(
-    `[api] Error code=${classified?.code ?? 'INTERNAL_ERROR'} pgCode=${info.pgCode ?? '-'} table=${info.table ?? '-'} column=${info.column ?? '-'} constraint=${info.constraint ?? '-'} msg=${sanitizeLogText(info.causeMessage || info.message || (info.isWebSocketErrorEvent ? 'WebSocket connection error' : 'Unexpected error'))}`
+    `[api] Error code=${classified?.code ?? 'INTERNAL_ERROR'} dbStatus=${classified?.dbStatus ?? '-'} pgCode=${info.pgCode ?? '-'} table=${info.table ?? '-'} column=${info.column ?? '-'} constraint=${info.constraint ?? '-'} msg=${sanitizeLogText(info.causeMessage || info.message || (info.isWebSocketErrorEvent ? 'WebSocket connection error' : 'Unexpected error'))}`
   );
 
   if (classified) {
@@ -301,6 +324,10 @@ export function handleApiError(err: unknown): NextResponse {
       {
         error: classified.error,
         code: classified.code,
+        ...(classified.dbStatus ? { dbStatus: classified.dbStatus } : {}),
+        ...(typeof classified.retryable === 'boolean'
+          ? { retryable: classified.retryable }
+          : {}),
       },
       { status: classified.status }
     );
