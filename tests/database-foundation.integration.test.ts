@@ -10,7 +10,10 @@ import {
   inspectPostgresUrl,
   validateDatabaseEnvironment,
 } from '@/lib/neon-env';
-import { runDatabaseDiagnostics } from '@/lib/services/db-readiness';
+import {
+  runDatabaseDiagnostics,
+  validateDatabaseReadiness,
+} from '@/lib/services/db-readiness';
 import { GET as healthRoute } from '@/app/api/health/route';
 
 describe('Phase 1 Database Foundation — Environment, Diagnostics & Health', () => {
@@ -151,6 +154,50 @@ describe('Phase 1 Database Foundation — Environment, Diagnostics & Health', ()
     expect(migDiag.migrations.appliedCount).toBe(1);
     expect(migDiag.migrations.pendingCount).toBeGreaterThan(0);
     expect(migDiag.migrations.migrationReady).toBe(false);
+
+    // 6. validateDatabaseReadiness & /api/health MUST NOT report READY when migrations are pending
+    const readinessWithPendingMig = await validateDatabaseReadiness(db, {
+      forceRefresh: true,
+    });
+    expect(readinessWithPendingMig.ok).toBe(false);
+    expect(readinessWithPendingMig.readinessCode).toBe('DB_SCHEMA_OUTDATED');
+    expect(readinessWithPendingMig.diagnosticCategory).toBe('MIGRATION_PENDING');
+    expect(readinessWithPendingMig.migrationReady).toBe(false);
+
+    const healthPendingRes = await healthRoute(
+      new NextRequest('http://localhost:3000/api/health?refresh=true')
+    );
+    expect(healthPendingRes.status).toBe(503);
+    const healthPendingBody = await healthPendingRes.json();
+    expect(healthPendingBody.ok).toBe(false);
+    expect(healthPendingBody.diagnosticCategory).toBe('MIGRATION_PENDING');
+  });
+
+  it('detects column type/nullability schema drift and un-backfilled player valuations', async () => {
+    // 1. Un-backfilled player valuations (300 players, 0 MARQUEE) -> PLAYER_POOL_INCOMPLETE
+    await db.execute(sql`UPDATE players SET auction_tier = 'REGULAR'`);
+    const unbackfilled = await validateDatabaseReadiness(db, { forceRefresh: true });
+    expect(unbackfilled.ok).toBe(false);
+    expect(unbackfilled.readinessCode).toBe('PLAYER_POOL_INCOMPLETE');
+    expect(unbackfilled.message).toContain('backfill');
+
+    // Restore MARQUEE tier for Virat Kohli, then introduce column nullability/type drift
+    await db.execute(
+      sql`UPDATE players SET auction_tier = 'MARQUEE' WHERE full_name = 'Virat Kohli'`
+    );
+    await db.execute(
+      sql`ALTER TABLE players ALTER COLUMN auction_tier DROP NOT NULL`
+    );
+    const driftReport = await validateDatabaseReadiness(db, { forceRefresh: true });
+    expect(driftReport.ok).toBe(false);
+    expect(driftReport.readinessCode).toBe('DB_SCHEMA_OUTDATED');
+    expect(driftReport.diagnosticCategory).toBe('SCHEMA_DRIFT');
+    expect(driftReport.columnTypeMismatches).toContainEqual(
+      expect.objectContaining({
+        table: 'players',
+        column: 'auction_tier',
+      })
+    );
   });
 
   it('GET /api/health reports safe databaseIdentity and migration readiness without leaking sensitive details', async () => {

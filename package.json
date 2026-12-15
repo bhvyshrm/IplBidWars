@@ -12,11 +12,15 @@
     "lint": "eslint",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
+    "db:migrate:safe": "tsx src/db/migrate-safe.ts",
+    "db:backfill-valuations": "tsx src/db/backfill-player-valuations.ts",
+    "db:verify:migrations": "tsx src/db/verify-migration-sync.ts",
     "db:push": "drizzle-kit push",
     "db:drizzle:check": "drizzle-kit check",
     "db:seed": "tsx src/db/seed-players.ts",
     "db:seed:dry-run": "tsx src/db/seed-players.ts --dry-run",
-    "db:check": "tsx src/db/check-readiness.ts"
+    "db:check": "tsx src/db/check-readiness.ts",
+    "verify:prod": "npm run db:drizzle:check && npm run db:verify:migrations && npm run db:check"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1189.0",

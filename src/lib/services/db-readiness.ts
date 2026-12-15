@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { getTableConfig, type PgTable } from 'drizzle-orm/pg-core';
 import { getDb, type AppDatabase } from '@/db';
@@ -53,6 +54,7 @@ export type DatabaseDiagnosticCategory =
   | 'DB_CONNECTION_FAILED'
   | 'MISSING_REQUIRED_TABLE'
   | 'MISSING_REQUIRED_COLUMN'
+  | 'SCHEMA_DRIFT'
   | 'MIGRATION_PENDING'
   | 'PLAYER_POOL_EMPTY'
   | 'PLAYER_POOL_INCOMPLETE';
@@ -60,6 +62,13 @@ export type DatabaseDiagnosticCategory =
 export interface MissingColumnSpec {
   table: string;
   column: string;
+}
+
+export interface ColumnTypeMismatchSpec {
+  table: string;
+  column: string;
+  expected: string;
+  actual: string;
 }
 
 export interface MissingEnumSpec {
@@ -96,6 +105,7 @@ export interface DatabaseReadinessReport {
   databaseIdentity: DatabaseIdentity;
   missingTables: string[];
   missingColumns: MissingColumnSpec[];
+  columnTypeMismatches: ColumnTypeMismatchSpec[];
   missingEnums: MissingEnumSpec[];
   missingRelationships: MissingObjectSpec[];
   missingIndexes: MissingObjectSpec[];
@@ -151,8 +161,14 @@ function truncatePgIdentifier(name: string): string {
   return name.slice(0, PG_IDENTIFIER_MAX_LEN);
 }
 
+interface RequiredColumnSpec {
+  name: string;
+  sqlType: string;
+  notNull: boolean;
+}
+
 interface RequiredTableSpec {
-  columns: string[];
+  columns: RequiredColumnSpec[];
   foreignKeys: string[];
   indexes: string[];
   checks: string[];
@@ -163,7 +179,11 @@ function getRequiredSchemaSpec(): Map<string, RequiredTableSpec> {
   for (const table of REQUIRED_SCHEMA_TABLES) {
     const cfg = getTableConfig(table);
     map.set(cfg.name, {
-      columns: cfg.columns.map((c) => c.name),
+      columns: cfg.columns.map((c) => ({
+        name: c.name,
+        sqlType: c.getSQLType(),
+        notNull: c.notNull,
+      })),
       foreignKeys: cfg.foreignKeys.map((fk) => fk.getName()),
       indexes: cfg.indexes
         .map((idx) => idx.config.name)
@@ -172,6 +192,81 @@ function getRequiredSchemaSpec(): Map<string, RequiredTableSpec> {
     });
   }
   return map;
+}
+
+function normalizeObservedColumnType(row: {
+  udt_name?: unknown;
+  character_maximum_length?: unknown;
+  numeric_precision?: unknown;
+  numeric_scale?: unknown;
+}): string {
+  const udt = typeof row.udt_name === 'string' ? row.udt_name : 'unknown';
+  if (udt === 'varchar') {
+    const len = Number(row.character_maximum_length);
+    return Number.isFinite(len) && len > 0 ? `varchar(${len})` : 'varchar';
+  }
+  if (udt === 'numeric') {
+    const precision = Number(row.numeric_precision);
+    const scale = Number(row.numeric_scale);
+    if (Number.isFinite(precision) && Number.isFinite(scale)) {
+      return `numeric(${precision}, ${scale})`;
+    }
+    return 'numeric';
+  }
+  if (udt === 'int4') return 'integer';
+  if (udt === 'int8') return 'bigint';
+  if (udt === 'bool') return 'boolean';
+  if (udt === 'timestamptz') return 'timestamp with time zone';
+  return udt;
+}
+
+interface ExpectedMigrationSpec {
+  idx: number;
+  tag: string;
+  hash: string;
+}
+
+let cachedExpectedMigrations: ExpectedMigrationSpec[] | null | undefined;
+
+function getExpectedMigrations(): ExpectedMigrationSpec[] | null {
+  if (cachedExpectedMigrations !== undefined) {
+    return cachedExpectedMigrations;
+  }
+  try {
+    const drizzleDir = path.resolve(process.cwd(), 'drizzle');
+    const journalPath = path.join(drizzleDir, 'meta/_journal.json');
+    if (!fs.existsSync(journalPath)) {
+      cachedExpectedMigrations = null;
+      return null;
+    }
+    const raw = JSON.parse(fs.readFileSync(journalPath, 'utf8')) as {
+      entries?: Array<{ idx?: unknown; tag?: unknown }>;
+    };
+    if (!Array.isArray(raw.entries)) {
+      cachedExpectedMigrations = null;
+      return null;
+    }
+    const specs: ExpectedMigrationSpec[] = [];
+    for (const entry of raw.entries) {
+      if (typeof entry.tag !== 'string' || typeof entry.idx !== 'number') continue;
+      const sqlPath = path.join(drizzleDir, `${entry.tag}.sql`);
+      if (!fs.existsSync(sqlPath)) {
+        cachedExpectedMigrations = null;
+        return null;
+      }
+      const hash = crypto
+        .createHash('sha256')
+        .update(fs.readFileSync(sqlPath, 'utf8'))
+        .digest('hex');
+      specs.push({ idx: entry.idx, tag: entry.tag, hash });
+    }
+    cachedExpectedMigrations = specs;
+    cachedExpectedMigrationsCount = specs.length;
+    return specs;
+  } catch {
+    cachedExpectedMigrations = null;
+    return null;
+  }
 }
 
 const READY_CACHE_TTL_MS = 60_000;
@@ -280,11 +375,13 @@ function classifyConnectionError(err: unknown): {
 function buildSchemaFailureDiagnostics(params: {
   missingTables: string[];
   missingColumns: MissingColumnSpec[];
+  columnTypeMismatches: ColumnTypeMismatchSpec[];
   missingEnums: MissingEnumSpec[];
   missingRelationships: MissingObjectSpec[];
   missingIndexes: MissingObjectSpec[];
   missingConstraints: MissingObjectSpec[];
   pendingMigrationsCount: number | null;
+  missingMigrationTable?: boolean;
 }): {
   diagnosticCategory: DatabaseDiagnosticCategory;
   message: string;
@@ -292,11 +389,13 @@ function buildSchemaFailureDiagnostics(params: {
   const {
     missingTables,
     missingColumns,
+    columnTypeMismatches,
     missingEnums,
     missingRelationships,
     missingIndexes,
     missingConstraints,
     pendingMigrationsCount,
+    missingMigrationTable,
   } = params;
 
   if (missingTables.length > 0) {
@@ -325,7 +424,25 @@ function buildSchemaFailureDiagnostics(params: {
     };
   }
 
+  if (columnTypeMismatches.length > 0) {
+    const preview = columnTypeMismatches
+      .slice(0, 3)
+      .map((m) => `${m.table}.${m.column} (${m.actual} != ${m.expected})`)
+      .join(', ');
+    const suffix =
+      columnTypeMismatches.length > 3 ? `, +${columnTypeMismatches.length - 3} more` : '';
+    return {
+      diagnosticCategory: 'SCHEMA_DRIFT',
+      message: `Schema drift detected on ${columnTypeMismatches.length} column${
+        columnTypeMismatches.length === 1 ? '' : 's'
+      }: ${preview}${suffix}. Reconcile with a forward Drizzle migration.`,
+    };
+  }
+
   const missingDetailParts: string[] = [];
+  if (missingMigrationTable) {
+    missingDetailParts.push('drizzle.__drizzle_migrations tracking table missing');
+  }
   if (typeof pendingMigrationsCount === 'number' && pendingMigrationsCount > 0) {
     missingDetailParts.push(`${pendingMigrationsCount} migration(s) pending`);
   }
@@ -464,6 +581,7 @@ async function runDatabaseReadinessInspection(
       databaseIdentity: defaultIdentity,
       missingTables: [],
       missingColumns: [],
+      columnTypeMismatches: [],
       missingEnums: [],
       missingRelationships: [],
       missingIndexes: [],
@@ -487,7 +605,14 @@ async function runDatabaseReadinessInspection(
     const [colResult, constraintResult, indexResult, enumResult, identityResult] =
       await Promise.all([
         db.execute(sql`
-          SELECT table_name, column_name
+          SELECT
+            table_name,
+            column_name,
+            udt_name,
+            character_maximum_length,
+            numeric_precision,
+            numeric_scale,
+            is_nullable
           FROM information_schema.columns
           WHERE table_schema = 'public'
         `),
@@ -540,10 +665,18 @@ async function runDatabaseReadinessInspection(
       neonBranch: defaultIdentity.neonBranch,
     };
 
-    const existingByTable = new Map<string, Set<string>>();
+    const existingByTable = new Map<
+      string,
+      Map<string, { sqlType: string; notNull: boolean }>
+    >();
     for (const row of (colResult.rows ?? []) as Array<{
       table_name?: unknown;
       column_name?: unknown;
+      udt_name?: unknown;
+      character_maximum_length?: unknown;
+      numeric_precision?: unknown;
+      numeric_scale?: unknown;
+      is_nullable?: unknown;
     }>) {
       const tableName =
         typeof row.table_name === 'string' ? row.table_name : null;
@@ -552,10 +685,13 @@ async function runDatabaseReadinessInspection(
       if (!tableName || !columnName) continue;
       let cols = existingByTable.get(tableName);
       if (!cols) {
-        cols = new Set<string>();
+        cols = new Map<string, { sqlType: string; notNull: boolean }>();
         existingByTable.set(tableName, cols);
       }
-      cols.add(columnName);
+      cols.set(columnName, {
+        sqlType: normalizeObservedColumnType(row),
+        notNull: row.is_nullable === 'NO',
+      });
     }
 
     const existingFksByTable = new Map<string, Set<string>>();
@@ -621,6 +757,7 @@ async function runDatabaseReadinessInspection(
     const required = getRequiredSchemaSpec();
     const missingTables: string[] = [];
     const missingColumns: MissingColumnSpec[] = [];
+    const columnTypeMismatches: ColumnTypeMismatchSpec[] = [];
     const missingEnums: MissingEnumSpec[] = [];
     const missingRelationships: MissingObjectSpec[] = [];
     const missingIndexes: MissingObjectSpec[] = [];
@@ -633,8 +770,19 @@ async function runDatabaseReadinessInspection(
         continue;
       }
       for (const col of spec.columns) {
-        if (!existingCols.has(col)) {
-          missingColumns.push({ table: tableName, column: col });
+        const observed = existingCols.get(col.name);
+        if (!observed) {
+          missingColumns.push({ table: tableName, column: col.name });
+        } else if (
+          observed.sqlType !== col.sqlType ||
+          observed.notNull !== col.notNull
+        ) {
+          columnTypeMismatches.push({
+            table: tableName,
+            column: col.name,
+            expected: `${col.sqlType}${col.notNull ? ' NOT NULL' : ''}`,
+            actual: `${observed.sqlType}${observed.notNull ? ' NOT NULL' : ''}`,
+          });
         }
       }
       const existingFks = existingFksByTable.get(tableName) ?? new Set<string>();
@@ -672,52 +820,78 @@ async function runDatabaseReadinessInspection(
       }
     }
 
+    const expectedMigrations = getExpectedMigrations();
+    const hasMigrationsTable = Boolean(identityRow?.migrations_reg);
     let appliedMigrationsCount: number | null = null;
+    let missingMigrationHashesCount = 0;
+
     try {
-      if (identityRow?.migrations_reg) {
-        const { result: migCountRes } = await withDbRetry(
+      if (hasMigrationsTable) {
+        const { result: migRowsRes } = await withDbRetry(
           () =>
             db.execute(
-              sql`SELECT count(*)::int AS total FROM drizzle.__drizzle_migrations`
+              sql`SELECT hash FROM drizzle.__drizzle_migrations ORDER BY id`
             ),
           {
-            operationName: 'readiness-migrations-count',
+            operationName: 'readiness-migrations-list',
             maxAttempts: 2,
             coalesceWake: false,
             ...retryOptions,
           }
         );
-        const countRow = (migCountRes.rows?.[0] ?? null) as {
-          total?: unknown;
-        } | null;
-        if (countRow && countRow.total !== undefined && countRow.total !== null) {
-          appliedMigrationsCount = Number(countRow.total);
+        const rows = (migRowsRes.rows ?? []) as Array<{ hash?: unknown }>;
+        appliedMigrationsCount = rows.length;
+        if (expectedMigrations) {
+          const appliedHashSet = new Set(
+            rows
+              .map((r) => (typeof r.hash === 'string' ? r.hash : ''))
+              .filter(Boolean)
+          );
+          missingMigrationHashesCount = expectedMigrations.filter(
+            (m) => !appliedHashSet.has(m.hash)
+          ).length;
         }
       }
     } catch {
       appliedMigrationsCount = null;
     }
 
+    const requireMigrationTracking =
+      !dbOverride && process.env.NODE_ENV !== 'test';
+    const missingMigrationTable = requireMigrationTracking && !hasMigrationsTable;
+
     const pendingMigrationsCount =
       expectedMigrationsCount !== null && appliedMigrationsCount !== null
-        ? Math.max(0, expectedMigrationsCount - appliedMigrationsCount)
-        : null;
+        ? Math.max(
+            0,
+            expectedMigrationsCount - appliedMigrationsCount,
+            missingMigrationHashesCount
+          )
+        : missingMigrationTable && expectedMigrationsCount !== null
+          ? expectedMigrationsCount
+          : null;
 
     const schemaReady =
       missingTables.length === 0 &&
       missingColumns.length === 0 &&
+      columnTypeMismatches.length === 0 &&
       missingEnums.length === 0 &&
       missingRelationships.length === 0 &&
       missingIndexes.length === 0 &&
       missingConstraints.length === 0;
 
+    const migrationsPending =
+      missingMigrationTable ||
+      (typeof pendingMigrationsCount === 'number' && pendingMigrationsCount > 0);
+
     const migrationReady =
       pendingMigrationsCount !== null
-        ? pendingMigrationsCount === 0 && schemaReady
+        ? !migrationsPending && schemaReady
         : null;
 
     let playersCount = 0;
     let availablePlayersCount = 0;
+    let marqueePlayersCount = 0;
     const setCounts: Record<string, number> = {};
 
     const playersCols = existingByTable.get('players');
@@ -725,30 +899,45 @@ async function runDatabaseReadinessInspection(
       playersCols &&
       playersCols.has('set_code') &&
       playersCols.has('is_available');
+    const hasAuctionTierCol = Boolean(playersCols?.has('auction_tier'));
 
     if (canQueryPlayersPool) {
-      const setRowsRes = await db.execute(sql`
-        SELECT
-          UPPER(set_code) AS set_code,
-          count(*)::int AS total,
-          count(*) FILTER (WHERE is_available = true)::int AS available
-        FROM players
-        GROUP BY UPPER(set_code)
-      `);
+      const setRowsRes = hasAuctionTierCol
+        ? await db.execute(sql`
+            SELECT
+              UPPER(set_code) AS set_code,
+              count(*)::int AS total,
+              count(*) FILTER (WHERE is_available = true)::int AS available,
+              count(*) FILTER (WHERE auction_tier = 'MARQUEE')::int AS marquee
+            FROM players
+            GROUP BY UPPER(set_code)
+          `)
+        : await db.execute(sql`
+            SELECT
+              UPPER(set_code) AS set_code,
+              count(*)::int AS total,
+              count(*) FILTER (WHERE is_available = true)::int AS available,
+              0::int AS marquee
+            FROM players
+            GROUP BY UPPER(set_code)
+          `);
 
       for (const row of (setRowsRes.rows ?? []) as Array<{
         set_code?: unknown;
         total?: unknown;
         available?: unknown;
+        marquee?: unknown;
       }>) {
         const code = typeof row.set_code === 'string' ? row.set_code : '';
         const total = Number(row.total ?? 0);
         const available = Number(row.available ?? 0);
+        const marquee = Number(row.marquee ?? 0);
         if (code) {
           setCounts[code] = (setCounts[code] ?? 0) + total;
         }
         playersCount += total;
         availablePlayersCount += available;
+        marqueePlayersCount += marquee;
       }
     }
 
@@ -770,21 +959,25 @@ async function runDatabaseReadinessInspection(
 
     const latencyMs = Number((performance.now() - start).toFixed(2));
 
-    if (!schemaReady) {
+    if (!schemaReady || migrationsPending) {
       const diag = buildSchemaFailureDiagnostics({
         missingTables,
         missingColumns,
+        columnTypeMismatches,
         missingEnums,
         missingRelationships,
         missingIndexes,
         missingConstraints,
         pendingMigrationsCount,
+        missingMigrationTable,
       });
       console.error(
         `[readiness] Database schema incomplete (${diag.diagnosticCategory}): missingTables=[${missingTables.join(
           ','
         )}] missingColumns=[${missingColumns
           .map((c) => `${c.table}.${c.column}`)
+          .join(',')}] typeMismatches=[${columnTypeMismatches
+          .map((m) => `${m.table}.${m.column}`)
           .join(',')}] missingEnums=[${missingEnums
           .map((e) => `${e.enumName}(${e.missingValues.join('|')})`)
           .join(',')}] missingRelationships=[${missingRelationships
@@ -793,7 +986,7 @@ async function runDatabaseReadinessInspection(
           .map((i) => `${i.table}.${i.name}`)
           .join(',')}] missingConstraints=[${missingConstraints
           .map((c) => `${c.table}.${c.name}`)
-          .join(',')}] appliedMigrations=${appliedMigrationsCount ?? 'unknown'}`
+          .join(',')}] appliedMigrations=${appliedMigrationsCount ?? 'unknown'} pendingMigrations=${pendingMigrationsCount ?? 'unknown'}`
       );
       return {
         ok: false,
@@ -806,12 +999,13 @@ async function runDatabaseReadinessInspection(
         diagnosticCategory: diag.diagnosticCategory,
         database: 'connected',
         dbLatencyMs: latencyMs,
-        schemaReady: false,
+        schemaReady,
         migrationReady,
         playerPoolReady: false,
         databaseIdentity,
         missingTables,
         missingColumns,
+        columnTypeMismatches,
         missingEnums,
         missingRelationships,
         missingIndexes,
@@ -852,6 +1046,7 @@ async function runDatabaseReadinessInspection(
         databaseIdentity,
         missingTables: [],
         missingColumns: [],
+        columnTypeMismatches: [],
         missingEnums: [],
         missingRelationships: [],
         missingIndexes: [],
@@ -872,9 +1067,17 @@ async function runDatabaseReadinessInspection(
       };
     }
 
-    if (missingOrIncompleteSets.length > 0 || availablePlayersCount < 300) {
+    if (
+      missingOrIncompleteSets.length > 0 ||
+      availablePlayersCount < 300 ||
+      marqueePlayersCount === 0
+    ) {
+      const valuationMissing =
+        missingOrIncompleteSets.length === 0 &&
+        availablePlayersCount >= 300 &&
+        marqueePlayersCount === 0;
       console.warn(
-        `[readiness] Player pool incomplete: total=${playersCount} available=${availablePlayersCount} incompleteSets=${JSON.stringify(
+        `[readiness] Player pool incomplete: total=${playersCount} available=${availablePlayersCount} marquee=${marqueePlayersCount} incompleteSets=${JSON.stringify(
           missingOrIncompleteSets
         )}`
       );
@@ -895,6 +1098,7 @@ async function runDatabaseReadinessInspection(
         databaseIdentity,
         missingTables: [],
         missingColumns: [],
+        columnTypeMismatches: [],
         missingEnums: [],
         missingRelationships: [],
         missingIndexes: [],
@@ -910,7 +1114,9 @@ async function runDatabaseReadinessInspection(
         missingOrIncompleteSets,
         cached: false,
         checkedAt,
-        message: `Player catalog incomplete (${availablePlayersCount}/300 available players; ${missingOrIncompleteSets.length} set(s) incomplete). Run npm run db:seed.`,
+        message: valuationMissing
+          ? 'Player valuation metadata is not backfilled (0 Marquee players found). Run npm run db:backfill-valuations.'
+          : `Player catalog incomplete (${availablePlayersCount}/300 available players; ${missingOrIncompleteSets.length} set(s) incomplete). Run npm run db:seed.`,
       };
     }
 
@@ -931,6 +1137,7 @@ async function runDatabaseReadinessInspection(
       databaseIdentity,
       missingTables: [],
       missingColumns: [],
+      columnTypeMismatches: [],
       missingEnums: [],
       missingRelationships: [],
       missingIndexes: [],
@@ -971,6 +1178,7 @@ async function runDatabaseReadinessInspection(
       databaseIdentity: defaultIdentity,
       missingTables: [],
       missingColumns: [],
+      columnTypeMismatches: [],
       missingEnums: [],
       missingRelationships: [],
       missingIndexes: [],

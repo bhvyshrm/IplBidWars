@@ -472,6 +472,7 @@ export async function updatePlayer(
   const nextRole = updates.primaryRole ?? existing.primaryRole;
   const nextCappedStatus = updates.cappedStatus ?? existing.cappedStatus;
   const nextTier = updates.playerTier ?? existing.playerTier;
+  const nextSetCode = updates.setCode ?? existing.setCode;
 
   if (nextNormalizedName !== existing.normalizedName) {
     const [conflict] = await db
@@ -495,6 +496,15 @@ export async function updatePlayer(
     isOverseas: nextIsOverseas,
     cappedStatus: nextCappedStatus,
   });
+  const valuation = resolvePlayerValuationMetadata({
+    playerCode: existing.playerCode,
+    fullName: nextFullName,
+    setCode: nextSetCode,
+    primaryRole: nextRole,
+    basePriceCrores: nextBasePrice,
+    isOverseas: nextIsOverseas,
+    isCapped: nextCappedStatus === 'Capped',
+  });
 
   try {
     const [updated] = await db
@@ -502,7 +512,7 @@ export async function updatePlayer(
       .set({
         fullName: nextFullName,
         normalizedName: nextNormalizedName,
-        setCode: updates.setCode ?? existing.setCode,
+        setCode: nextSetCode,
         setCategory: updates.setCategory ?? existing.setCategory,
         playerTier: nextTier,
         nationality: nextNationality,
@@ -536,6 +546,17 @@ export async function updatePlayer(
             ? updates.profileImageUrl
             : existing.profileImageUrl,
         stats: updates.stats !== undefined ? updates.stats : existing.stats,
+        auctionTier: valuation.auctionTier,
+        playerRating: valuation.playerRating,
+        reputationScore: valuation.reputationScore,
+        battingImpact: valuation.battingImpact,
+        bowlingImpact: valuation.bowlingImpact,
+        allRoundValue: valuation.allRoundValue,
+        consistencyScore: valuation.consistencyScore,
+        roleScarcity: valuation.roleScarcity,
+        expectedAuctionValue: valuation.expectedAuctionValue.toFixed(2),
+        minimumCompetitiveValue: valuation.minimumCompetitiveValue.toFixed(2),
+        maximumCompetitiveValue: valuation.maximumCompetitiveValue.toFixed(2),
         isAvailable:
           updates.isAvailable !== undefined
             ? updates.isAvailable

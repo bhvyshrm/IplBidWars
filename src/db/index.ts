@@ -97,6 +97,19 @@ function configureNeonTransport(): void {
 }
 
 /**
+ * Resets the cached Neon Pool so the next query establishes a fresh WebSocket/HTTP transport.
+ */
+export function resetDbPool(): void {
+  if (globalForDb.__iplBidWarsPool) {
+    const stalePool = globalForDb.__iplBidWarsPool;
+    globalForDb.__iplBidWarsPool = undefined;
+    globalForDb.__iplBidWarsPoolUrl = undefined;
+    globalForDb.__iplBidWarsDb = undefined;
+    void stalePool.end().catch(() => {});
+  }
+}
+
+/**
  * Allows automated tests to inject an isolated PostgreSQL (e.g. PGlite) Drizzle instance.
  */
 export function setTestDatabase(db: AppDatabase | null): void {
@@ -166,6 +179,18 @@ export async function runDbOperationWithMeta<T>(
     (attempt) => operation(getDb(), attempt),
     {
       ...options,
+      onRetry: (info) => {
+        if (
+          !globalForDb.__iplBidWarsTestDb &&
+          (info.classification.isWebSocketErrorEvent ||
+            info.classification.pgCode === '57P01' ||
+            info.classification.pgCode === '08006' ||
+            info.classification.pgCode === '08003')
+        ) {
+          resetDbPool();
+        }
+        options?.onRetry?.(info);
+      },
       wakeProbeFn: async () => {
         const db = getDb();
         await db.execute(sql`SELECT 1`);

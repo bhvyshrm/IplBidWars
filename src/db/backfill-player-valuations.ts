@@ -108,7 +108,12 @@ export async function backfillExistingPlayerValuations(
   };
 }
 
-if (require.main === module) {
+const isDirectExecution =
+  typeof process !== 'undefined' &&
+  Array.isArray(process.argv) &&
+  process.argv[1]?.includes('backfill-player-valuations');
+
+if (isDirectExecution) {
   const dryRun = process.argv.includes('--dry-run');
   backfillExistingPlayerValuations(getDb(), { dryRun })
     .then((summary) => {
