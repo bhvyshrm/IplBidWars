@@ -4,6 +4,7 @@ import type {
   VerifiedPlayerStats,
 } from '@/db/schema';
 import {
+  compareSequentialPlayerOrder,
   croresToLakhs,
   getAccentColorForRole,
   getAdjacentSetCodes,
@@ -137,23 +138,13 @@ export function getAccentColorForSetRole(role: string): string {
 }
 
 /**
- * Sorts players strictly in official catalog order (playerCode numeric-aware ascending, then name).
+ * Sorts players strictly in official catalog order (set order, then ascending numeric playerCode).
  */
 export function compareCatalogOrder(
-  a: Pick<SetOverviewPlayer, 'playerCode' | 'name' | 'id'>,
-  b: Pick<SetOverviewPlayer, 'playerCode' | 'name' | 'id'>
+  a: Pick<SetOverviewPlayer, 'playerCode' | 'setCode' | 'name' | 'id'>,
+  b: Pick<SetOverviewPlayer, 'playerCode' | 'setCode' | 'name' | 'id'>
 ): number {
-  const codeA = a.playerCode ?? '';
-  const codeB = b.playerCode ?? '';
-  if (codeA && codeB) {
-    const diff = codeA.localeCompare(codeB, undefined, { numeric: true });
-    if (diff !== 0) return diff;
-  } else if (codeA || codeB) {
-    return codeA ? -1 : 1;
-  }
-  const nameDiff = a.name.localeCompare(b.name);
-  if (nameDiff !== 0) return nameDiff;
-  return a.id.localeCompare(b.id);
+  return compareSequentialPlayerOrder(a, b);
 }
 
 export function sortSetPlayers(

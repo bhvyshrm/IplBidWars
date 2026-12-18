@@ -1,7 +1,7 @@
 import seedPlayersData from '@/db/seeds/players.seed.json';
 import {
+  compareSequentialPlayerOrder,
   getAccentColorForRole,
-  getSetMeta,
   mapDbRoleToUiRole,
 } from '@/lib/auction-rules';
 import { generateDeterministicAvatarConfig } from '@/lib/avatar-system';
@@ -13,17 +13,10 @@ type RawSeedEntry = (typeof seedPlayersData)[number];
 
 /**
  * Client-safe canonical 300-player catalog built from the official PDF seed dataset.
- * Sorted with marquee ₹2 Cr sets first, then set order (A-N, P), matching DB initialization order.
+ * Strictly ordered by set progression (A-N, P) and ascending numeric playerCode (IPL-A-001, IPL-A-002...).
  */
 export const AUCTION_PLAYER_CATALOG: Player[] = [...(seedPlayersData as RawSeedEntry[])]
-  .sort((a, b) => {
-    const priceDiff = b.basePrice - a.basePrice;
-    if (priceDiff !== 0) return priceDiff;
-    const setDiff =
-      (getSetMeta(a.setCode)?.order ?? 50) - (getSetMeta(b.setCode)?.order ?? 50);
-    if (setDiff !== 0) return setDiff;
-    return a.playerCode.localeCompare(b.playerCode);
-  })
+  .sort(compareSequentialPlayerOrder)
   .map((entry) => {
     const role = entry.primaryRole as PlayerCategoryRole;
     const valuation = resolvePlayerValuationMetadata({

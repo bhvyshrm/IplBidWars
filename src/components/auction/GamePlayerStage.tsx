@@ -147,7 +147,7 @@ export function GamePlayerStage({
           {showRevealBadge && (
             <span className="inline-flex items-center gap-1 font-game font-black text-[10px] uppercase px-2 py-0.5 rounded-lg bg-[#FFC94A] text-[#071B35] animate-pulse">
               <Sparkles className="w-3 h-3" />
-              RANDOMIZED DRAW
+              NEXT LOT
             </span>
           )}
         </div>

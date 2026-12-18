@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, ilike, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, eq, ilike, or, sql, type SQL } from 'drizzle-orm';
 import { runDbOperation } from '@/db';
 import {
   auctionSessions,
@@ -13,6 +13,7 @@ import {
 import { resolvePlayerValuationMetadata } from '@/lib/player-valuations';
 import { normalizeRoomCode } from '@/lib/validation/rooms';
 import {
+  compareSequentialPlayerOrder,
   getBasePriceInr,
   getPriceTierFromBasePrice,
   getSetMeta,
@@ -406,7 +407,7 @@ export async function listPlayers(
       .select()
       .from(players)
       .where(whereClause)
-      .orderBy(asc(players.setCode), desc(players.basePrice), asc(players.playerCode), asc(players.fullName));
+      .orderBy(asc(players.setCode), asc(players.playerCode), asc(players.fullName));
 
     if (filters.limit !== undefined) {
       const page = filters.page ?? 1;
@@ -416,7 +417,7 @@ export async function listPlayers(
     }
 
     const rows = await baseQuery;
-    return rows.map(serializePlayerRecord);
+    return rows.sort(compareSequentialPlayerOrder).map(serializePlayerRecord);
   }, { operationName: 'list-players' });
 }
 

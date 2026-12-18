@@ -177,7 +177,7 @@ export function HostPreAuctionPanel({
             <strong className="text-[#FFC94A] font-numbers">
               {firstSetCount} Players
             </strong>{' '}
-            • Randomized server order on start • Base prices ₹50 L, ₹1 Cr, ₹2 Cr
+            • Sequential catalog order on start • Base prices ₹50 L, ₹1 Cr, ₹2 Cr
           </p>
           <p className="text-[11px] font-game text-white/60">
             Sequence: A → B → C → D → E → F → G → H → I → J → K → L → M → N → P (Set O separate)

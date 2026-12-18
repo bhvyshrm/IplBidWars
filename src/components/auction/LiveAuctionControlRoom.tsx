@@ -54,9 +54,9 @@ import { FRANCHISE_CATALOG, normalizeFranchiseId } from '@/lib/franchises';
 import { buildInitialDemoAuction } from '@/lib/demo-auction';
 import {
   calculateNextValidBid,
+  compareSequentialPlayerOrder,
   croresToLakhs,
   findNextMainSetCode,
-  fisherYatesShuffle,
   getNextBidIncrement,
   getSetMeta,
   INITIAL_PURSE_CRORES,
@@ -1731,7 +1731,7 @@ export function LiveAuctionControlRoom({
       return;
     }
 
-    // Demo Mode set entry with Fisher-Yates shuffle on first entry
+    // Demo Mode set entry with strict sequential player-number order
     const currentP =
       sessionPlayers.find((p) => p.id === auction.currentPlayerId) ??
       sessionPlayers[auction.currentPlayerIndex];
@@ -1787,19 +1787,19 @@ export function LiveAuctionControlRoom({
           targetIndices.push(idx);
         }
       });
-      const shuffledPairs = fisherYatesShuffle(
-        targetIndices.map((idx) => ({
+      const sequentialPairs = targetIndices
+        .map((idx) => ({
           player: nextCatalog[idx],
           state: nextStates[idx],
         }))
-      );
+        .sort((a, b) => compareSequentialPlayerOrder(a.player, b.player));
       targetIndices.forEach((slotIdx, i) => {
-        nextCatalog[slotIdx] = shuffledPairs[i].player;
-        nextStates[slotIdx] = shuffledPairs[i].state;
+        nextCatalog[slotIdx] = sequentialPairs[i].player;
+        nextStates[slotIdx] = sequentialPairs[i].state;
       });
       nextSetOrders.push({
         setCode: normalizedSet,
-        randomizedPlayerIds: shuffledPairs.map((pair) => pair.player.id),
+        randomizedPlayerIds: sequentialPairs.map((pair) => pair.player.id),
         currentPosition: 0,
         status: 'active',
       });

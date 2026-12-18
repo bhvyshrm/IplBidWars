@@ -32,10 +32,10 @@ import {
 } from '@/db/schema';
 import {
   calculateNextValidBid,
+  compareSequentialPlayerOrder,
   croresToInr,
   croresToLakhs,
   findNextMainSetCode,
-  fisherYatesShuffle,
   formatCroresShort,
   getEffectiveRoomRulesVersion,
   getSetMeta,
@@ -80,30 +80,12 @@ export type DbExecutor =
   | Parameters<Parameters<AppDatabase['transaction']>[0]>[0]
   | AppDatabase;
 
-function serverShuffle<T>(items: readonly T[]): T[] {
-  return fisherYatesShuffle(items, (maxExclusive) =>
-    crypto.randomInt(0, maxExclusive)
-  );
-}
-
-function comparePlayersCatalogOrder(a: PlayerRow, b: PlayerRow): number {
-  const codeA = a.playerCode ?? '';
-  const codeB = b.playerCode ?? '';
-  if (codeA && codeB) {
-    const diff = codeA.localeCompare(codeB, undefined, { numeric: true });
-    if (diff !== 0) return diff;
-  } else if (codeA || codeB) {
-    return codeA ? -1 : 1;
-  }
-  const nameDiff = a.normalizedName.localeCompare(b.normalizedName);
-  if (nameDiff !== 0) return nameDiff;
-  return a.id.localeCompare(b.id);
-}
-
 /**
- * Groups eligible players strictly by set (never mixing sets):
- * - Randomizes ONLY the starting set using server-side Fisher-Yates.
- * - Keeps all remaining unstarted sets in deterministic catalog order until entered.
+ * Groups eligible players strictly by set/category (never mixing sets or shuffling):
+ * - Preserves each category's designated players in strict ascending player-number order
+ *   (e.g. IPL-A-001, IPL-A-002, IPL-A-003...).
+ * - When opening with the Marquee round, places Marquee players first in their sequential order,
+ *   followed by regular sets A through P in ascending player-number order.
  */
 export function prepareInitialAuctionPlayers(
   eligiblePlayers: PlayerRow[],
@@ -125,8 +107,10 @@ export function prepareInitialAuctionPlayers(
       marqueePlayers.length > 0);
 
   if (shouldOpenWithMarquee) {
-    const shuffledMarquee = serverShuffle(marqueePlayers);
-    const marqueeIds = new Set(shuffledMarquee.map((p) => p.id));
+    const orderedMarquee = [...marqueePlayers].sort(
+      compareSequentialPlayerOrder
+    );
+    const marqueeIds = new Set(orderedMarquee.map((p) => p.id));
     const bySet = new Map<string, PlayerRow[]>();
     for (const player of eligiblePlayers) {
       if (marqueeIds.has(player.id)) continue;
@@ -136,23 +120,26 @@ export function prepareInitialAuctionPlayers(
       bySet.set(code, list);
     }
 
-    const orderedPlayers: PlayerRow[] = [...shuffledMarquee];
+    const orderedPlayers: PlayerRow[] = [...orderedMarquee];
     for (const code of MAIN_SET_CODES) {
       const group = bySet.get(code);
       if (group && group.length > 0) {
-        orderedPlayers.push(...[...group].sort(comparePlayersCatalogOrder));
+        orderedPlayers.push(...[...group].sort(compareSequentialPlayerOrder));
       }
     }
     for (const [code, group] of bySet.entries()) {
-      if (!(MAIN_SET_CODES as readonly string[]).includes(code) && group.length > 0) {
-        orderedPlayers.push(...[...group].sort(comparePlayersCatalogOrder));
+      if (
+        !(MAIN_SET_CODES as readonly string[]).includes(code) &&
+        group.length > 0
+      ) {
+        orderedPlayers.push(...[...group].sort(compareSequentialPlayerOrder));
       }
     }
 
     return {
       startSetCode: MARQUEE_SET_CODE,
       orderedPlayers,
-      randomizedStartPlayerIds: shuffledMarquee.map((p) => p.id),
+      randomizedStartPlayerIds: orderedMarquee.map((p) => p.id),
     };
   }
 
@@ -191,23 +178,21 @@ export function prepareInitialAuctionPlayers(
   }
 
   const orderedPlayers: PlayerRow[] = [];
-  let randomizedStartPlayerIds: string[] = [];
+  let sequentialStartPlayerIds: string[] = [];
 
   for (const code of orderedSetCodes) {
     const group = bySet.get(code) ?? [];
+    const sortedGroup = [...group].sort(compareSequentialPlayerOrder);
     if (code === startSetCode) {
-      const shuffled = serverShuffle(group);
-      randomizedStartPlayerIds = shuffled.map((p) => p.id);
-      orderedPlayers.push(...shuffled);
-    } else {
-      orderedPlayers.push(...[...group].sort(comparePlayersCatalogOrder));
+      sequentialStartPlayerIds = sortedGroup.map((p) => p.id);
     }
+    orderedPlayers.push(...sortedGroup);
   }
 
   return {
     startSetCode,
     orderedPlayers,
-    randomizedStartPlayerIds,
+    randomizedStartPlayerIds: sequentialStartPlayerIds,
   };
 }
 
@@ -2381,10 +2366,10 @@ export async function resolveCurrentLotInSession(
 }
 
 /**
- * Ensures a persisted Fisher-Yates randomized order exists for `setCode` in `auction_set_orders`.
- * If already initialized, returns the existing persisted order without re-randomizing.
- * Otherwise shuffles only the eligible `upcoming` players in `setCode`, persists the order,
- * and updates their `sequenceNumber`s atomically within the set's contiguous sequence slots.
+ * Ensures a persisted strict sequential ascending player-number order exists for `setCode` in `auction_set_orders`.
+ * If already initialized, returns the existing persisted order without re-sorting or resetting position.
+ * Otherwise sorts the eligible `upcoming` players in `setCode` by ascending player number (e.g. IPL-A-001, IPL-A-002...),
+ * persists the order, and aligns their `sequenceNumber`s within the set's contiguous sequence slots.
  */
 async function initializeSetOrderInTx(
   tx: DbExecutor,
@@ -2432,27 +2417,29 @@ async function initializeSetOrderInTx(
   const slots = upcomingInSet
     .map((r) => r.auctionPlayer.sequenceNumber)
     .sort((a, b) => a - b);
-  const shuffled = serverShuffle(upcomingInSet);
+  const sequentialOrder = [...upcomingInSet].sort((a, b) =>
+    compareSequentialPlayerOrder(a.player, b.player)
+  );
 
   // Two-phase sequence reassignment avoids transient unique index collisions
-  for (let i = 0; i < shuffled.length; i++) {
+  for (let i = 0; i < sequentialOrder.length; i++) {
     await tx
       .update(auctionPlayers)
       .set({
         sequenceNumber: 1_000_000 + slots[i],
         updatedAt: new Date(),
       })
-      .where(eq(auctionPlayers.id, shuffled[i].auctionPlayer.id));
+      .where(eq(auctionPlayers.id, sequentialOrder[i].auctionPlayer.id));
   }
 
-  for (let i = 0; i < shuffled.length; i++) {
+  for (let i = 0; i < sequentialOrder.length; i++) {
     await tx
       .update(auctionPlayers)
       .set({
         sequenceNumber: slots[i],
         updatedAt: new Date(),
       })
-      .where(eq(auctionPlayers.id, shuffled[i].auctionPlayer.id));
+      .where(eq(auctionPlayers.id, sequentialOrder[i].auctionPlayer.id));
   }
 
   const [createdOrder] = await tx
@@ -2460,7 +2447,7 @@ async function initializeSetOrderInTx(
     .values({
       auctionSessionId: sessionId,
       setCode,
-      randomizedPlayerIds: shuffled.map((r) => r.player.id),
+      randomizedPlayerIds: sequentialOrder.map((r) => r.player.id),
       currentPosition: 0,
       status: 'active',
     })

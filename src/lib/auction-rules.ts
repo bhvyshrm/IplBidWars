@@ -117,7 +117,7 @@ export const PRE_AUCTION_RULES: readonly PreAuctionRuleItem[] = [
     title: 'Auction Sets',
     summary: 'Official progression A → B → C → D → E → F → G → H → I → J → K → L → M → N → P.',
     details: [
-      'Main auction sets progress strictly from A through P (skipping Set O), with each set’s player order randomized by the server.',
+      'Main auction sets progress strictly from A through P (skipping Set O), with players auctioned in sequential ascending player-number order.',
       'Set O remains a separate dynamic unsold-player stage outside the main sequence.',
     ],
   },
@@ -415,6 +415,95 @@ export function mapDbRoleToUiRole(
   role: PlayerCategoryRole | PlayerRole
 ): PlayerRole {
   return role === 'All-rounder' ? 'All-Rounder' : (role as PlayerRole);
+}
+
+export interface ParsedPlayerCodeOrder {
+  setOrder: number;
+  playerNumber: number;
+  setCode: string;
+}
+
+/**
+ * Extracts canonical set order and numeric player number from a playerCode (e.g., IPL-A-001 -> set A order 1, number 1).
+ */
+export function parsePlayerCodeOrder(
+  playerCode: string | null | undefined,
+  fallbackSetCode?: string | null
+): ParsedPlayerCodeOrder {
+  const code = (playerCode ?? '').trim().toUpperCase();
+  const structuredMatch = code.match(/^IPL-([A-Z]+)-(\d+)$/);
+  if (structuredMatch) {
+    const setCode = structuredMatch[1];
+    const playerNumber = Number.parseInt(structuredMatch[2], 10);
+    return {
+      setCode,
+      setOrder: getSetMeta(setCode)?.order ?? 50,
+      playerNumber: Number.isFinite(playerNumber)
+        ? playerNumber
+        : Number.MAX_SAFE_INTEGER,
+    };
+  }
+
+  const normalizedFallbackSet = (fallbackSetCode ?? '').trim().toUpperCase();
+  const trailingDigitsMatch = code.match(/(\d+)$/);
+  const playerNumber = trailingDigitsMatch
+    ? Number.parseInt(trailingDigitsMatch[1], 10)
+    : Number.MAX_SAFE_INTEGER;
+
+  return {
+    setCode: normalizedFallbackSet,
+    setOrder: normalizedFallbackSet
+      ? (getSetMeta(normalizedFallbackSet)?.order ?? 50)
+      : 50,
+    playerNumber: Number.isFinite(playerNumber)
+      ? playerNumber
+      : Number.MAX_SAFE_INTEGER,
+  };
+}
+
+export interface SequentialComparablePlayer {
+  playerCode?: string | null;
+  setCode?: string | null;
+  normalizedName?: string | null;
+  fullName?: string | null;
+  name?: string | null;
+  id?: string | null;
+}
+
+/**
+ * Strictly deterministic ascending player-number comparator.
+ * Orders by official set progression (A..P), then numeric player number (001, 002, 003...),
+ * never by base price, alphabetical name first, or random shuffle.
+ */
+export function compareSequentialPlayerOrder(
+  a: SequentialComparablePlayer,
+  b: SequentialComparablePlayer
+): number {
+  const parsedA = parsePlayerCodeOrder(a.playerCode, a.setCode);
+  const parsedB = parsePlayerCodeOrder(b.playerCode, b.setCode);
+
+  if (parsedA.setOrder !== parsedB.setOrder) {
+    return parsedA.setOrder - parsedB.setOrder;
+  }
+  if (parsedA.playerNumber !== parsedB.playerNumber) {
+    return parsedA.playerNumber - parsedB.playerNumber;
+  }
+
+  const codeA = (a.playerCode ?? '').trim();
+  const codeB = (b.playerCode ?? '').trim();
+  if (codeA && codeB) {
+    const diff = codeA.localeCompare(codeB, undefined, { numeric: true });
+    if (diff !== 0) return diff;
+  } else if (codeA || codeB) {
+    return codeA ? -1 : 1;
+  }
+
+  const nameA = (a.normalizedName ?? a.fullName ?? a.name ?? '').trim();
+  const nameB = (b.normalizedName ?? b.fullName ?? b.name ?? '').trim();
+  const nameDiff = nameA.localeCompare(nameB);
+  if (nameDiff !== 0) return nameDiff;
+
+  return (a.id ?? '').localeCompare(b.id ?? '');
 }
 
 /**

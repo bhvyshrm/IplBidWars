@@ -1,5 +1,5 @@
 import {
-  fisherYatesShuffle,
+  compareSequentialPlayerOrder,
   getNextBidIncrement,
   INITIAL_PURSE_CRORES,
   INITIAL_PURSE_INR,
@@ -52,14 +52,13 @@ function buildDemoOrderedCatalog(initialSetCode?: string): {
   let randomizedStartIds: string[] = [];
 
   for (const code of orderedCodes) {
-    const group = bySet.get(code) ?? [];
+    const group = [...(bySet.get(code) ?? [])].sort(
+      compareSequentialPlayerOrder
+    );
     if (code === startSetCode) {
-      const shuffled = fisherYatesShuffle(group);
-      randomizedStartIds = shuffled.map((p) => p.id);
-      catalog.push(...shuffled);
-    } else {
-      catalog.push(...group);
+      randomizedStartIds = group.map((p) => p.id);
     }
+    catalog.push(...group);
   }
 
   return { startSetCode, catalog, randomizedStartIds };
