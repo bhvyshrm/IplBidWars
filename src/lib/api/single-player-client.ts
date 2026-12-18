@@ -1,5 +1,8 @@
 import type { AuctionStateSnapshot } from '@/lib/realtime/auction-types';
-import type { PublicAuctionSessionSnapshot } from '@/lib/services/auction-service';
+import type {
+  CompactBidDelta,
+  PublicAuctionSessionSnapshot,
+} from '@/lib/services/auction-service';
 import type { PublicRoomSnapshot } from '@/lib/services/room-service';
 import type { CreateSinglePlayerSessionInput } from '@/lib/validation/single-player';
 import { requestJson } from '@/lib/api/rooms-client';
@@ -27,6 +30,13 @@ export interface SinglePlayerMutationResponse {
   };
 }
 
+export interface SinglePlayerCompactBidResponse {
+  ok: true;
+  compact: true;
+  delta: CompactBidDelta;
+  deduplicated?: boolean;
+}
+
 export function createSinglePlayerSessionApi(
   input: CreateSinglePlayerSessionInput
 ): Promise<SinglePlayerSessionResponse> {
@@ -48,15 +58,17 @@ export function fetchSinglePlayerSessionApi(
 export function singlePlayerBidApi(
   code: string,
   expectedAmount?: number,
-  requestId?: string
-): Promise<SinglePlayerMutationResponse> {
-  return requestJson<SinglePlayerMutationResponse>(
+  requestId?: string,
+  options?: { compact?: boolean }
+): Promise<SinglePlayerMutationResponse | SinglePlayerCompactBidResponse> {
+  return requestJson<SinglePlayerMutationResponse | SinglePlayerCompactBidResponse>(
     `/api/single-player/${encodeURIComponent(code.toUpperCase())}/bid`,
     {
       method: 'POST',
       body: JSON.stringify({
         expectedAmount,
         ...(requestId ? { requestId } : {}),
+        compact: options?.compact ?? true,
       }),
     }
   );

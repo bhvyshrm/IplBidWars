@@ -38,6 +38,7 @@ import {
   findNextMainSetCode,
   formatCroresShort,
   getEffectiveRoomRulesVersion,
+  getNextBidIncrement,
   getSetMeta,
   inrToCrores,
   isAuctionRoundSetCode,
@@ -54,6 +55,7 @@ import {
   normalizeFranchiseId,
   VALID_FRANCHISE_IDS,
 } from '@/lib/franchises';
+import { verifySessionTokenHash } from '@/lib/auth/guest-session';
 import { normalizeRoomCode } from '@/lib/validation/rooms';
 import { RoomServiceError } from '@/lib/services/room-service';
 import {
@@ -1205,6 +1207,38 @@ export async function getAuctionSessionByRoomCode(
   }, { operationName: 'get-auction-session-by-code' });
 }
 
+export interface CompactBidDelta {
+  roomId: string;
+  roomCode: string;
+  currentPlayerId: string;
+  currentPlayerIndex: number;
+  status: 'ACTIVE';
+  currentBid: number;
+  previousBid: number | null;
+  leadingFranchiseId: string;
+  leadingParticipantId: string | null;
+  bidIncrement: number;
+  nextValidBid: number;
+  timerDuration: number;
+  timerExpiresAt: string | null;
+  remainingSeconds: number;
+  hammerStage: 0 | 1 | 2 | 3;
+  nextAiActionAt: string | null;
+  aiPendingFranchiseId: string | null;
+  passedFranchiseIds: string[];
+  stateVersion: number;
+  serverNow: string;
+  updatedAt: string;
+  activityItem: AuctionActivityItem;
+}
+
+export interface DbCompactBidResult {
+  ok: true;
+  compact: true;
+  delta: CompactBidDelta;
+  deduplicated?: boolean;
+}
+
 export interface DbMutationResult {
   ok: true;
   session: PublicAuctionSessionSnapshot;
@@ -1252,29 +1286,37 @@ export async function recordActivityInTx(
     message: string;
     metadata?: AuctionActivityMetadata | null;
   }
-): Promise<void> {
-  await tx.insert(auctionActivityLog).values({
-    auctionSessionId: params.auctionSessionId,
-    eventType: params.eventType,
-    playerId: params.playerId ?? null,
-    playerName: params.playerName ?? null,
-    franchiseId: params.franchiseId ?? null,
-    participantId: params.participantId ?? null,
-    actorName: params.actorName ?? null,
-    isAi: Boolean(params.isAi),
-    previousAmount:
-      params.previousAmount !== null && params.previousAmount !== undefined
-        ? params.previousAmount.toFixed(2)
-        : null,
-    amount:
-      params.amount !== null && params.amount !== undefined
-        ? params.amount.toFixed(2)
-        : null,
-    sequenceInLot: params.sequenceInLot ?? null,
-    message: params.message,
-    metadata: params.metadata ?? null,
-    createdAt: nextActivityTimestamp(),
-  });
+): Promise<{ id: string; createdAt: Date }> {
+  const createdAt = nextActivityTimestamp();
+  const [inserted] = await tx
+    .insert(auctionActivityLog)
+    .values({
+      auctionSessionId: params.auctionSessionId,
+      eventType: params.eventType,
+      playerId: params.playerId ?? null,
+      playerName: params.playerName ?? null,
+      franchiseId: params.franchiseId ?? null,
+      participantId: params.participantId ?? null,
+      actorName: params.actorName ?? null,
+      isAi: Boolean(params.isAi),
+      previousAmount:
+        params.previousAmount !== null && params.previousAmount !== undefined
+          ? params.previousAmount.toFixed(2)
+          : null,
+      amount:
+        params.amount !== null && params.amount !== undefined
+          ? params.amount.toFixed(2)
+          : null,
+      sequenceInLot: params.sequenceInLot ?? null,
+      message: params.message,
+      metadata: params.metadata ?? null,
+      createdAt,
+    })
+    .returning({
+      id: auctionActivityLog.id,
+      createdAt: auctionActivityLog.createdAt,
+    });
+  return inserted ?? { id: crypto.randomUUID(), createdAt };
 }
 
 export async function getOverseasCountByFranchiseInTx(
@@ -1710,13 +1752,44 @@ export async function executeBidInTx(
   participant: ParticipantRow,
   franchiseState: AuctionFranchiseStateRow,
   lotRow: { auctionPlayer: typeof auctionPlayers.$inferSelect; player: PlayerRow },
+  options: {
+    expectedAmount?: number;
+    overrideAiDelayMs?: number;
+    activityMetadata?: AuctionActivityMetadata | null;
+    allFranchises?: AuctionFranchiseStateRow[];
+    compact: true;
+  }
+): Promise<DbAuctionResult | DbCompactBidResult>;
+export async function executeBidInTx(
+  tx: DbExecutor,
+  room: RoomRow,
+  session: AuctionSessionRow,
+  participant: ParticipantRow,
+  franchiseState: AuctionFranchiseStateRow,
+  lotRow: { auctionPlayer: typeof auctionPlayers.$inferSelect; player: PlayerRow },
   options?: {
     expectedAmount?: number;
     overrideAiDelayMs?: number;
     activityMetadata?: AuctionActivityMetadata | null;
     allFranchises?: AuctionFranchiseStateRow[];
+    compact?: false;
   }
-): Promise<DbAuctionResult> {
+): Promise<DbAuctionResult>;
+export async function executeBidInTx(
+  tx: DbExecutor,
+  room: RoomRow,
+  session: AuctionSessionRow,
+  participant: ParticipantRow,
+  franchiseState: AuctionFranchiseStateRow,
+  lotRow: { auctionPlayer: typeof auctionPlayers.$inferSelect; player: PlayerRow },
+  options?: {
+    expectedAmount?: number;
+    overrideAiDelayMs?: number;
+    activityMetadata?: AuctionActivityMetadata | null;
+    allFranchises?: AuctionFranchiseStateRow[];
+    compact?: boolean;
+  }
+): Promise<DbAuctionResult | DbCompactBidResult> {
   if (session.introPhase && session.introPhase !== 'none') {
     return {
       ok: false,
@@ -1815,10 +1888,13 @@ export async function executeBidInTx(
     };
   }
 
-  const priorLotBids = await tx
-    .select({ franchiseId: auctionBids.franchiseId })
-    .from(auctionBids)
-    .where(eq(auctionBids.auctionPlayerId, lotRow.auctionPlayer.id));
+  const priorLotBids =
+    currentBidNum === null
+      ? []
+      : await tx
+          .select({ franchiseId: auctionBids.franchiseId })
+          .from(auctionBids)
+          .where(eq(auctionBids.auctionPlayerId, lotRow.auctionPlayer.id));
 
   const nextSeqInLot = priorLotBids.length + 1;
   const distinctBiddersBefore = new Set(priorLotBids.map((b) => b.franchiseId));
@@ -1834,34 +1910,70 @@ export async function executeBidInTx(
       ? new Date(now.getTime() + session.auctionTimerDuration * 1000)
       : session.timerExpiresAt;
 
-  await tx.insert(auctionBids).values({
-    auctionSessionId: session.id,
-    auctionPlayerId: lotRow.auctionPlayer.id,
-    playerId: lotRow.player.id,
-    franchiseId: franchiseState.franchiseId,
-    participantId: participant.id,
-    bidAmount: requiredBid.toFixed(2),
-    bidAmountInr: requiredBidInr,
-    previousBidAmount: session.currentBid,
-    sequenceInLot: nextSeqInLot,
-  });
+  let allFranchises: AuctionFranchiseStateRow[] | undefined =
+    options?.allFranchises;
+  let allRivalsPassed = false;
+  let scheduledNextAiActionAt: Date | null = session.nextAiActionAt ?? null;
+  let scheduledAiPendingFranchiseId: string | null =
+    session.aiPendingFranchiseId ?? null;
+
+  if (room.gameMode === 'single_player') {
+    allFranchises =
+      allFranchises ??
+      (await tx
+        .select()
+        .from(auctionFranchiseStates)
+        .where(eq(auctionFranchiseStates.auctionSessionId, session.id)));
+    const overseasCountByFranchise = lotRow.player.isOverseas
+      ? await getOverseasCountByFranchiseInTx(tx, session.id)
+      : new Map<string, number>();
+
+    allRivalsPassed = haveAllEligibleRivalsPassed(allFranchises, {
+      leadingFranchiseId: franchiseState.franchiseId,
+      passedFranchiseIds: passed,
+      isOverseasPlayer: lotRow.player.isOverseas,
+      overseasCountByFranchise,
+    });
+
+    if (allRivalsPassed) {
+      scheduledNextAiActionAt = null;
+      scheduledAiPendingFranchiseId = null;
+    } else {
+      const nextAi = pickNextEligibleAiFranchise(
+        allFranchises.map((f) => ({
+          franchiseId: f.franchiseId,
+          isAi: f.isAi,
+          participantStatus: f.participantStatus,
+          remainingSquadSlots: f.remainingSquadSlots,
+          overseasCount: overseasCountByFranchise.get(f.franchiseId) ?? 0,
+        })),
+        {
+          leadingFranchiseId: franchiseState.franchiseId,
+          passedFranchiseIds: passed,
+          afterFranchiseId: franchiseState.franchiseId,
+          isOverseasPlayer: lotRow.player.isOverseas,
+          currentBidCrores: requiredBid,
+          expectedValueCrores: Number(lotRow.player.expectedAuctionValue),
+          lotSeed: `${session.id}:${session.currentLotSequence}`,
+        }
+      );
+
+      if (!nextAi) {
+        scheduledNextAiActionAt = null;
+        scheduledAiPendingFranchiseId = null;
+      } else {
+        const schedule = computeAiResponseSchedule(session.aiDifficulty, {
+          timerExpiresAtMs: nextTimerExpiresAt?.getTime() ?? null,
+          overrideDelayMs: options?.overrideAiDelayMs,
+          franchiseId: nextAi.franchiseId,
+        });
+        scheduledNextAiActionAt = schedule.scheduledAt;
+        scheduledAiPendingFranchiseId = nextAi.franchiseId;
+      }
+    }
+  }
 
   const nextVersion = session.stateVersion + 1;
-  const [updatedSession] = await tx
-    .update(auctionSessions)
-    .set({
-      previousBid: session.currentBid,
-      previousBidInr: session.currentBidInr,
-      currentBid: requiredBid.toFixed(2),
-      currentBidInr: requiredBidInr,
-      leadingFranchiseId: franchiseState.franchiseId,
-      leadingParticipantId: participant.id,
-      stateVersion: nextVersion,
-      timerExpiresAt: nextTimerExpiresAt,
-      updatedAt: now,
-    })
-    .where(eq(auctionSessions.id, session.id))
-    .returning();
 
   const meta = getFranchiseById(franchiseState.franchiseId);
   const shortName = meta?.shortName ?? franchiseState.franchiseId.toUpperCase();
@@ -1888,67 +2000,128 @@ export async function executeBidInTx(
     bidMessage = `${shortName} is still in the race at ${formatCroresShort(requiredBid)}!`;
   }
 
-  await recordActivityInTx(tx, {
-    auctionSessionId: session.id,
-    eventType: 'BID',
-    playerId: lotRow.player.id,
-    playerName: lotRow.player.fullName,
-    franchiseId: franchiseState.franchiseId,
-    participantId: participant.id,
-    actorName: participant.displayName,
-    isAi: participant.isAi,
-    previousAmount: currentBidNum,
-    amount: requiredBid,
-    sequenceInLot: nextSeqInLot,
-    message: bidMessage,
-    metadata: {
-      ...(options?.activityMetadata ?? {}),
-      isBiddingWar,
-      activeCompetitorCount,
-      milestoneCrores,
-      commentaryTag: milestoneCrores
-        ? `milestone_${milestoneCrores}cr`
-        : isNewEntrant
-          ? 'new_entrant'
-          : isBiddingWar
-            ? 'bidding_war'
-            : 'bid_raise',
-    },
-  });
+  const activityMetadata: AuctionActivityMetadata = {
+    ...(options?.activityMetadata ?? {}),
+    isBiddingWar,
+    activeCompetitorCount,
+    milestoneCrores,
+    commentaryTag: milestoneCrores
+      ? `milestone_${milestoneCrores}cr`
+      : isNewEntrant
+        ? 'new_entrant'
+        : isBiddingWar
+          ? 'bidding_war'
+          : 'bid_raise',
+  };
 
-  let resolvedOutcome: DbMutationResult['resolvedOutcome'];
-  if (room.gameMode === 'single_player' && updatedSession) {
-    const allFranchises =
-      options?.allFranchises ??
-      (await tx
-        .select()
-        .from(auctionFranchiseStates)
-        .where(eq(auctionFranchiseStates.auctionSessionId, session.id)));
-    const overseasCountByFranchise = lotRow.player.isOverseas
-      ? await getOverseasCountByFranchiseInTx(tx, session.id)
-      : new Map<string, number>();
-
-    if (
-      haveAllEligibleRivalsPassed(allFranchises, {
+  const [, updatedSessions, insertedActivity] = await Promise.all([
+    tx.insert(auctionBids).values({
+      auctionSessionId: session.id,
+      auctionPlayerId: lotRow.auctionPlayer.id,
+      playerId: lotRow.player.id,
+      franchiseId: franchiseState.franchiseId,
+      participantId: participant.id,
+      bidAmount: requiredBid.toFixed(2),
+      bidAmountInr: requiredBidInr,
+      previousBidAmount: session.currentBid,
+      sequenceInLot: nextSeqInLot,
+    }),
+    tx
+      .update(auctionSessions)
+      .set({
+        previousBid: session.currentBid,
+        previousBidInr: session.currentBidInr,
+        currentBid: requiredBid.toFixed(2),
+        currentBidInr: requiredBidInr,
         leadingFranchiseId: franchiseState.franchiseId,
-        passedFranchiseIds: passed,
-        isOverseasPlayer: lotRow.player.isOverseas,
-        overseasCountByFranchise,
+        leadingParticipantId: participant.id,
+        stateVersion: nextVersion,
+        timerExpiresAt: nextTimerExpiresAt,
+        nextAiActionAt: scheduledNextAiActionAt,
+        aiPendingFranchiseId: scheduledAiPendingFranchiseId,
+        updatedAt: now,
       })
-    ) {
-      resolvedOutcome = await resolveCurrentLotInTx(tx, updatedSession);
-    } else {
-      await syncSinglePlayerAiScheduleInTx(tx, updatedSession, {
-        franchiseStates: allFranchises,
-        overseasCountByFranchise,
-        isOverseasPlayer: lotRow.player.isOverseas,
-        playerId: lotRow.player.id,
-        playerName: lotRow.player.fullName,
-        afterFranchiseId: franchiseState.franchiseId,
-        overrideDelayMs: options?.overrideAiDelayMs,
-        logConsidering: false,
-      });
-    }
+      .where(eq(auctionSessions.id, session.id))
+      .returning(),
+    recordActivityInTx(tx, {
+      auctionSessionId: session.id,
+      eventType: 'BID',
+      playerId: lotRow.player.id,
+      playerName: lotRow.player.fullName,
+      franchiseId: franchiseState.franchiseId,
+      participantId: participant.id,
+      actorName: participant.displayName,
+      isAi: participant.isAi,
+      previousAmount: currentBidNum,
+      amount: requiredBid,
+      sequenceInLot: nextSeqInLot,
+      message: bidMessage,
+      metadata: activityMetadata,
+    }),
+  ]);
+
+  const updatedSession = updatedSessions[0];
+  let resolvedOutcome: DbMutationResult['resolvedOutcome'];
+  if (room.gameMode === 'single_player' && updatedSession && allRivalsPassed) {
+    resolvedOutcome = await resolveCurrentLotInTx(tx, updatedSession);
+  }
+
+  if (options?.compact && !resolvedOutcome && updatedSession) {
+    const serverNowDate = new Date();
+    const timerExpiresAtMs = updatedSession.timerExpiresAt?.getTime() ?? null;
+    const remainingSeconds =
+      timerExpiresAtMs !== null
+        ? Math.max(0, Math.ceil((timerExpiresAtMs - serverNowDate.getTime()) / 1000))
+        : updatedSession.auctionTimerDuration;
+    const nextValidBid = calculateNextValidBid(requiredBid, basePriceNum);
+    const bidIncrement = getNextBidIncrement(requiredBid);
+
+    return {
+      ok: true,
+      compact: true,
+      delta: {
+        roomId: room.id,
+        roomCode: room.code,
+        currentPlayerId: lotRow.player.id,
+        currentPlayerIndex: Math.max(0, updatedSession.currentLotSequence - 1),
+        status: 'ACTIVE',
+        currentBid: requiredBid,
+        previousBid: currentBidNum,
+        leadingFranchiseId: franchiseState.franchiseId,
+        leadingParticipantId: participant.id,
+        bidIncrement,
+        nextValidBid,
+        timerDuration: updatedSession.auctionTimerDuration,
+        timerExpiresAt: updatedSession.timerExpiresAt
+          ? updatedSession.timerExpiresAt.toISOString()
+          : null,
+        remainingSeconds,
+        hammerStage: 0,
+        nextAiActionAt: updatedSession.nextAiActionAt
+          ? updatedSession.nextAiActionAt.toISOString()
+          : null,
+        aiPendingFranchiseId: updatedSession.aiPendingFranchiseId ?? null,
+        passedFranchiseIds: updatedSession.passedFranchiseIds ?? [],
+        stateVersion: updatedSession.stateVersion,
+        serverNow: serverNowDate.toISOString(),
+        updatedAt: updatedSession.updatedAt.toISOString(),
+        activityItem: {
+          id: insertedActivity.id,
+          timestamp: insertedActivity.createdAt.toTimeString().slice(0, 8),
+          type: 'BID',
+          playerId: lotRow.player.id,
+          playerName: lotRow.player.fullName,
+          franchiseId: franchiseState.franchiseId,
+          actorName: participant.displayName,
+          isAi: participant.isAi,
+          previousAmount: currentBidNum,
+          amount: requiredBid,
+          sequenceInLot: nextSeqInLot,
+          message: bidMessage,
+          metadata: activityMetadata,
+        },
+      },
+    };
   }
 
   const snapshot = (await buildSessionSnapshot(tx, room))!;
@@ -2067,7 +2240,12 @@ const RECENT_BID_IDEMPOTENCY_TTL_MS = 60_000;
 const MAX_RECENT_BID_IDEMPOTENCY_ENTRIES = 500;
 const recentBidIdempotencyCache = new Map<
   string,
-  { lotSeq: number; bidAmountLakhs: number; expiresAtMs: number }
+  {
+    lotSeq: number;
+    bidAmountLakhs: number;
+    expiresAtMs: number;
+    compactDelta?: CompactBidDelta;
+  }
 >();
 
 function pruneBidIdempotencyCache(nowMs: number): void {
@@ -2243,6 +2421,228 @@ export async function placeBidInSession(
     return result;
   }),
     { operationName: 'place-bid' }
+  );
+}
+
+/**
+ * Single-transaction fast-path for single-player human bids (`/api/single-player/[code]/bid`).
+ * Combines token authentication, room + session row locking, parallel franchise/lot lookup,
+ * and optional compact response serialization to minimize Neon DB round trips.
+ */
+export async function placeSinglePlayerBidByCode(
+  roomCode: string,
+  sessionToken: string | null | undefined,
+  expectedAmount?: number,
+  options?: { requestId?: string; compact?: boolean }
+): Promise<DbAuctionResult | DbCompactBidResult> {
+  if (!sessionToken) {
+    throw new RoomServiceError(
+      'UNAUTHORIZED',
+      'You must join this room before performing this action.',
+      401
+    );
+  }
+
+  const normalizedCode = normalizeRoomCode(roomCode);
+  const requestId = options?.requestId?.trim();
+
+  return runDbOperation(
+    (db) =>
+      db.transaction(async (tx) => {
+        const [room] = await tx
+          .select()
+          .from(rooms)
+          .where(eq(rooms.code, normalizedCode));
+
+        if (!room) {
+          throw new RoomServiceError('ROOM_NOT_FOUND', 'Room not found.', 404);
+        }
+
+        if (room.gameMode !== 'single_player') {
+          throw new RoomServiceError(
+            'NOT_SINGLE_PLAYER_SESSION',
+            'This endpoint only supports single-player sessions.',
+            400
+          );
+        }
+
+        const [participantRows, rawSessions] = await Promise.all([
+          tx
+            .select()
+            .from(participants)
+            .where(eq(participants.roomId, room.id)),
+          tx
+            .select()
+            .from(auctionSessions)
+            .where(eq(auctionSessions.roomId, room.id))
+            .for('update'),
+        ]);
+
+        const participant = participantRows.find((p) =>
+          verifySessionTokenHash(sessionToken, p.sessionTokenHash)
+        );
+        if (!participant) {
+          throw new RoomServiceError(
+            'UNAUTHORIZED',
+            'Your room session is invalid or you are no longer a participant in this room.',
+            401
+          );
+        }
+        if (participant.isAi) {
+          throw new RoomServiceError(
+            'FORBIDDEN',
+            'AI participants cannot perform human session actions.',
+            403
+          );
+        }
+
+        const rawSession = rawSessions[0];
+        if (!rawSession) {
+          return {
+            ok: false,
+            code: 'AUCTION_NOT_INITIALIZED',
+            error: 'Auction session has not been initialized.',
+          };
+        }
+
+        const session = await reconcilePoolIntroInTx(tx, room, rawSession);
+        const idempotencyKey = requestId
+          ? `${room.id}:${participant.id}:${requestId}`
+          : null;
+
+        if (idempotencyKey) {
+          const nowMs = Date.now();
+          pruneBidIdempotencyCache(nowMs);
+          const cached = recentBidIdempotencyCache.get(idempotencyKey);
+          if (
+            cached &&
+            cached.expiresAtMs > nowMs &&
+            cached.lotSeq === session.currentLotSequence
+          ) {
+            if (options?.compact && cached.compactDelta) {
+              return {
+                ok: true,
+                compact: true,
+                delta: cached.compactDelta,
+                deduplicated: true,
+              };
+            }
+            const snapshot = (await buildSessionSnapshot(tx, room))!;
+            return { ok: true, session: snapshot, deduplicated: true };
+          }
+        }
+
+        if (session.status !== 'active') {
+          return {
+            ok: false,
+            code: 'LOT_NOT_ACTIVE',
+            error:
+              session.status === 'paused'
+                ? 'Auction is currently paused by the host.'
+                : 'Bidding is closed for the current auction.',
+          };
+        }
+
+        if (
+          session.timerExpiresAt &&
+          Date.now() > session.timerExpiresAt.getTime()
+        ) {
+          return {
+            ok: false,
+            code: 'TIMER_EXPIRED',
+            error: 'Auction timer has expired for this player.',
+          };
+        }
+
+        if (!participant.isOnline) {
+          return {
+            ok: false,
+            code: 'PARTICIPANT_DISCONNECTED',
+            error:
+              'Disconnected participants cannot place bids. Reconnecting...',
+          };
+        }
+
+        const [allFranchises, lotRows] = await Promise.all([
+          tx
+            .select()
+            .from(auctionFranchiseStates)
+            .where(eq(auctionFranchiseStates.auctionSessionId, session.id))
+            .for('update'),
+          tx
+            .select({
+              auctionPlayer: auctionPlayers,
+              player: players,
+            })
+            .from(auctionPlayers)
+            .innerJoin(players, eq(auctionPlayers.playerId, players.id))
+            .where(
+              and(
+                eq(auctionPlayers.auctionSessionId, session.id),
+                eq(auctionPlayers.sequenceNumber, session.currentLotSequence)
+              )
+            )
+            .for('update'),
+        ]);
+
+        const franchiseState = allFranchises.find(
+          (f) => f.participantId === participant.id
+        );
+        if (!franchiseState) {
+          return {
+            ok: false,
+            code: 'NO_FRANCHISE',
+            error: 'You must control a franchise to place a bid.',
+          };
+        }
+
+        const lotRow = lotRows[0];
+        if (!lotRow) {
+          return {
+            ok: false,
+            code: 'LOT_NOT_ACTIVE',
+            error: 'Bidding is closed for the current player lot.',
+          };
+        }
+
+        const result = options?.compact
+          ? await executeBidInTx(
+              tx,
+              room,
+              session,
+              participant,
+              franchiseState,
+              lotRow,
+              { expectedAmount, allFranchises, compact: true }
+            )
+          : await executeBidInTx(
+              tx,
+              room,
+              session,
+              participant,
+              franchiseState,
+              lotRow,
+              { expectedAmount, allFranchises }
+            );
+
+        if (result.ok && idempotencyKey) {
+          const isCompact = 'compact' in result && result.compact === true;
+          const bidCrores = isCompact
+            ? (result as DbCompactBidResult).delta.currentBid
+            : ((result as DbMutationResult).session.currentBid ?? 0);
+          recentBidIdempotencyCache.set(idempotencyKey, {
+            lotSeq: session.currentLotSequence,
+            bidAmountLakhs: croresToLakhs(bidCrores),
+            expiresAtMs: Date.now() + RECENT_BID_IDEMPOTENCY_TTL_MS,
+            ...(isCompact
+              ? { compactDelta: (result as DbCompactBidResult).delta }
+              : {}),
+          });
+        }
+
+        return result;
+      }),
+    { operationName: 'place-single-player-bid' }
   );
 }
 

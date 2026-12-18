@@ -19,6 +19,7 @@ import {
   HelpCircle,
   Info,
   Layers,
+  Loader2,
   MessageSquarePlus,
   MoreVertical,
   Pause,
@@ -75,6 +76,7 @@ interface MobileAuctionArenaProps {
   aiPendingFranchise?: AuctionFranchiseState;
   hasPassed: boolean;
   isSubmitting: boolean;
+  isPendingBid?: boolean;
   copiedCode: boolean;
   feedbackBanner: { type: 'success' | 'error' | 'info'; message: string } | null;
   onPlaceBid: () => void;
@@ -117,6 +119,7 @@ export function MobileAuctionArena({
   aiPendingFranchise,
   hasPassed,
   isSubmitting,
+  isPendingBid = false,
   copiedCode,
   feedbackBanner,
   onPlaceBid,
@@ -202,7 +205,7 @@ export function MobileAuctionArena({
     bidDisabledReason = 'Auction complete';
   } else if (hasPassed) {
     bidDisabledReason = 'You passed on this player';
-  } else if (isLeading) {
+  } else if (isLeading && !isPendingBid) {
     bidDisabledReason = 'You hold the highest bid';
   } else if (isSquadFull) {
     bidDisabledReason = 'Your squad is full';
@@ -215,7 +218,11 @@ export function MobileAuctionArena({
   }
 
   const canBid =
-    !bidDisabledReason && !isSubmitting && !bidCooldownActive && isLotActive;
+    !bidDisabledReason &&
+    !isSubmitting &&
+    !isPendingBid &&
+    !bidCooldownActive &&
+    isLotActive;
   const canPass =
     isLotActive &&
     Boolean(userFranchise) &&
@@ -636,12 +643,23 @@ export function MobileAuctionArena({
                     isActive={isLotActive}
                   />
                   <span className="font-game font-black text-xs text-white truncate">
-                    {leadingFranchise.shortName}
-                    {leadingFranchise.id === userFranchise?.id
-                      ? ' (YOU)'
-                      : leadingFranchise.isAi
-                      ? ' (AI)'
-                      : ''}
+                    {isPendingBid ? (
+                      <span
+                        data-testid="mobile-optimistic-bid-pending"
+                        className="text-[#FFC94A] animate-pulse"
+                      >
+                        {leadingFranchise.shortName} (CONFIRMING...)
+                      </span>
+                    ) : (
+                      <>
+                        {leadingFranchise.shortName}
+                        {leadingFranchise.id === userFranchise?.id
+                          ? ' (YOU)'
+                          : leadingFranchise.isAi
+                          ? ' (AI)'
+                          : ''}
+                      </>
+                    )}
                   </span>
                 </div>
               ) : (
@@ -920,15 +938,23 @@ export function MobileAuctionArena({
             disabled={!canBid}
             onClick={handleSafePlaceBid}
             data-testid="mobile-bid-btn"
-            className={`arcade-btn flex-1 min-h-[54px] px-4 text-base sm:text-lg flex items-center justify-center gap-2 tracking-wide ${
-              canBid
-                ? 'arcade-btn-green'
+            className={`arcade-btn touch-manipulation select-none flex-1 min-h-[54px] px-4 text-base sm:text-lg flex items-center justify-center gap-2 tracking-wide transition-transform duration-75 ${
+              isPendingBid
+                ? 'bg-[#FFC94A]/20 text-[#FFC94A] border-2 border-[#FFC94A] cursor-wait'
+                : canBid
+                ? 'arcade-btn-green active:scale-[0.98]'
                 : 'bg-[#101C32] text-white/40 border-white/15 shadow-none cursor-not-allowed active:transform-none'
             }`}
           >
-            <Gavel className="w-5 h-5 shrink-0" />
+            {isPendingBid ? (
+              <Loader2 className="w-5 h-5 animate-spin shrink-0" />
+            ) : (
+              <Gavel className="w-5 h-5 shrink-0" />
+            )}
             <span className="truncate">
-              {isLeading
+              {isPendingBid
+                ? `PLACING ${formatCrores(auction.currentBid ?? auction.nextValidBid)}...`
+                : isLeading
                 ? 'TOP BIDDER'
                 : !canAfford && userFranchise && isLotActive
                 ? 'LOW PURSE'
@@ -944,7 +970,7 @@ export function MobileAuctionArena({
               onPass();
             }}
             data-testid="mobile-pass-btn"
-            className={`arcade-btn min-w-[96px] min-h-[54px] px-3.5 text-xs flex items-center justify-center gap-1.5 ${
+            className={`arcade-btn touch-manipulation select-none min-w-[96px] min-h-[54px] px-3.5 text-xs flex items-center justify-center gap-1.5 ${
               canPass
                 ? 'arcade-btn-dark text-white hover:border-[#FF8138]'
                 : 'bg-[#0B1628] text-white/35 border-white/10 shadow-none cursor-not-allowed active:transform-none'
@@ -1239,15 +1265,24 @@ export function MobileAuctionArena({
               type="button"
               disabled={!canBid}
               onClick={handleSafePlaceBid}
-              className={`arcade-btn w-full py-2.5 px-3 text-sm min-h-[44px] flex items-center justify-center gap-1.5 ${
-                canBid
-                  ? 'arcade-btn-green'
+              data-testid="mobile-landscape-bid-btn"
+              className={`arcade-btn touch-manipulation select-none w-full py-2.5 px-3 text-sm min-h-[44px] flex items-center justify-center gap-1.5 transition-transform duration-75 ${
+                isPendingBid
+                  ? 'bg-[#FFC94A]/20 text-[#FFC94A] border-2 border-[#FFC94A] cursor-wait'
+                  : canBid
+                  ? 'arcade-btn-green active:scale-[0.98]'
                   : 'bg-[#101C32] text-white/40 border-white/15 shadow-none cursor-not-allowed'
               }`}
             >
-              <Gavel className="w-4 h-4" />
+              {isPendingBid ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Gavel className="w-4 h-4" />
+              )}
               <span>
-                {isLeading
+                {isPendingBid
+                  ? `PLACING ${formatCrores(auction.currentBid ?? auction.nextValidBid)}...`
+                  : isLeading
                   ? 'TOP BIDDER'
                   : `BID ${formatCrores(auction.nextValidBid)}`}
               </span>
@@ -1258,7 +1293,7 @@ export function MobileAuctionArena({
                 type="button"
                 disabled={!canPass}
                 onClick={onPass}
-                className={`arcade-btn flex-1 py-2 px-2 text-xs min-h-[38px] ${
+                className={`arcade-btn touch-manipulation select-none flex-1 py-2 px-2 text-xs min-h-[38px] ${
                   canPass
                     ? 'arcade-btn-dark text-white'
                     : 'bg-[#0B1628] text-white/35 border-white/10 shadow-none cursor-not-allowed'

@@ -98,6 +98,7 @@ import {
   singlePlayerStartPoolIntroApi,
 } from '@/lib/api/single-player-client';
 import { useRoomSocket } from '@/lib/realtime/use-room-socket';
+import type { CompactBidDelta } from '@/lib/services/auction-service';
 import type { PublicRoomSnapshot } from '@/lib/services/room-service';
 import type {
   AuctionActivityItem,
@@ -182,6 +183,15 @@ export function LiveAuctionControlRoom({
   // Feedback, Copy & Toasts
   const [copiedCode, setCopiedCode] = useState<boolean>(false);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [pendingUserBid, setPendingUserBid] = useState<{
+    lotKey: string;
+    expectedAmount: number;
+    franchiseId: string;
+    nextValidBid: number;
+    bidIncrement: number;
+    previousBid: number | null;
+    previousLeadingFranchiseId: string | null;
+  } | null>(null);
   const [isStartingPoolIntro, setIsStartingPoolIntro] = useState<boolean>(false);
   const [feedbackBanner, setFeedbackBanner] = useState<{
     type: 'success' | 'error' | 'info';
@@ -570,13 +580,91 @@ export function LiveAuctionControlRoom({
     (nextAuction: AuctionStateSnapshot) => {
       syncServerClockOffset(nextAuction);
       setDbReconnectNotice(null);
+      setPendingUserBid(null);
       if (nextAuction.status === 'ACTIVE' && nextAuction.remainingSeconds > 0) {
         singlePlayerResolvingRef.current = null;
       }
-      setAuction(nextAuction);
-      handleAuctionAudioEffects(nextAuction, userFranchiseId);
+      let accepted = true;
+      setAuction((prev) => {
+        if (
+          prev &&
+          prev.roomId === nextAuction.roomId &&
+          typeof prev.stateVersion === 'number' &&
+          typeof nextAuction.stateVersion === 'number' &&
+          nextAuction.stateVersion < prev.stateVersion
+        ) {
+          accepted = false;
+          return prev;
+        }
+        return nextAuction;
+      });
+      if (accepted) {
+        handleAuctionAudioEffects(nextAuction, userFranchiseId);
+      }
     },
     [handleAuctionAudioEffects, syncServerClockOffset, userFranchiseId]
+  );
+
+  const applyCompactBidDelta = useCallback(
+    (delta: CompactBidDelta) => {
+      if (delta.serverNow) {
+        const serverMs = Date.parse(delta.serverNow);
+        if (!Number.isNaN(serverMs)) {
+          serverClockOffsetMsRef.current = serverMs - Date.now();
+        }
+      }
+      setDbReconnectNotice(null);
+      setPendingUserBid(null);
+      singlePlayerResolvingRef.current = null;
+
+      let mergedSnapshot: AuctionStateSnapshot | null = null;
+      setAuction((prev) => {
+        if (!prev || prev.roomId !== delta.roomId) return prev;
+        if (
+          typeof prev.stateVersion === 'number' &&
+          delta.stateVersion < prev.stateVersion
+        ) {
+          return prev;
+        }
+        const hasActivity = prev.activity.some(
+          (a) => a.id === delta.activityItem.id
+        );
+        const nextActivity = hasActivity
+          ? prev.activity
+          : [delta.activityItem, ...prev.activity].slice(0, 60);
+
+        const nextSnapshot: AuctionStateSnapshot = {
+          ...prev,
+          status: delta.status,
+          currentPlayerId: delta.currentPlayerId,
+          currentPlayerIndex: delta.currentPlayerIndex,
+          currentBid: delta.currentBid,
+          previousBid: delta.previousBid,
+          leadingFranchiseId: delta.leadingFranchiseId,
+          leadingParticipantId: delta.leadingParticipantId,
+          bidIncrement: delta.bidIncrement,
+          nextValidBid: delta.nextValidBid,
+          timerDuration: delta.timerDuration,
+          timerExpiresAt: delta.timerExpiresAt,
+          remainingSeconds: delta.remainingSeconds,
+          hammerStage: delta.hammerStage,
+          nextAiActionAt: delta.nextAiActionAt,
+          aiPendingFranchiseId: delta.aiPendingFranchiseId,
+          passedFranchiseIds: delta.passedFranchiseIds,
+          stateVersion: delta.stateVersion,
+          serverNow: delta.serverNow,
+          updatedAt: delta.updatedAt,
+          activity: nextActivity,
+        };
+        mergedSnapshot = nextSnapshot;
+        return nextSnapshot;
+      });
+
+      if (mergedSnapshot) {
+        handleAuctionAudioEffects(mergedSnapshot, userFranchiseId);
+      }
+    },
+    [handleAuctionAudioEffects, userFranchiseId]
   );
 
   const recoverSessionFromServer = useCallback(async (): Promise<boolean> => {
@@ -892,6 +980,7 @@ export function LiveAuctionControlRoom({
     hasValidParticipantAccess &&
     sessionInitialized &&
     !isPoolIntroActive &&
+    !pendingUserBid &&
     auction?.status === 'ACTIVE' &&
     auction.remainingSeconds > 0 &&
     Boolean(auction?.nextAiActionAt) &&
@@ -1162,15 +1251,42 @@ export function LiveAuctionControlRoom({
   // ACTION HANDLERS (SERVER-AUTHORITATIVE IN LIVE & SINGLE-PLAYER)
   // =====================================================
   const handlePlaceBid = async () => {
-    if (!auction) return;
+    if (!auction || auction.status !== 'ACTIVE') return;
+
+    const myFranchise = userFranchiseId
+      ? auction.franchises.find((f) => f.id === userFranchiseId)
+      : undefined;
+    const expectedAmount = auction.nextValidBid;
+    const currentLotPlayer =
+      sessionPlayers.find((p) => p.id === auction.currentPlayerId) ??
+      sessionPlayers[auction.currentPlayerIndex];
+    const basePrice = currentLotPlayer?.basePrice ?? expectedAmount;
 
     if (isSinglePlayer) {
-      if (bidInFlightRef.current) return;
-      bidInFlightRef.current = true;
-      setIsSubmitting(true);
+      if (bidInFlightRef.current || !userFranchiseId) return;
+      if (myFranchise && myFranchise.purse < expectedAmount) {
+        playSound('insufficient-purse');
+        showBanner(
+          'error',
+          `Insufficient purse for ${formatCrores(expectedAmount)}.`
+        );
+        return;
+      }
 
       const lotKey = `${auction.currentPlayerId}:${auction.currentPlayerIndex}`;
-      const expectedAmount = auction.nextValidBid;
+      bidInFlightRef.current = true;
+      setIsSubmitting(true);
+      setPendingUserBid({
+        lotKey,
+        expectedAmount,
+        franchiseId: userFranchiseId,
+        nextValidBid: calculateNextValidBid(expectedAmount, basePrice),
+        bidIncrement: getNextBidIncrement(expectedAmount),
+        previousBid: auction.currentBid,
+        previousLeadingFranchiseId: auction.leadingFranchiseId,
+      });
+      playSound('button-click');
+
       const existingPending = pendingBidRequestRef.current;
       const requestId =
         existingPending &&
@@ -1184,22 +1300,37 @@ export function LiveAuctionControlRoom({
         const res = await singlePlayerBidApi(
           normalizedCode,
           expectedAmount,
-          requestId
+          requestId,
+          { compact: true }
         );
         pendingBidRequestRef.current = null;
-        if (
-          res.auction.status !== 'ACTIVE' ||
-          res.auction.currentPlayerId !== auction.currentPlayerId ||
-          sessionPlayers.length !== res.session.players.length
-        ) {
-          setSessionPlayers(res.session.players.map(mapSessionPlayerToUiPlayer));
+
+        if ('compact' in res && res.compact === true) {
+          applyCompactBidDelta(res.delta);
+          showBanner(
+            'success',
+            `Bid accepted! Leading at ${formatCrores(res.delta.currentBid)}`
+          );
+        } else {
+          const fullRes = res;
+          if (!('auction' in fullRes)) return;
+          if (
+            fullRes.auction.status !== 'ACTIVE' ||
+            fullRes.auction.currentPlayerId !== auction.currentPlayerId ||
+            sessionPlayers.length !== fullRes.session.players.length
+          ) {
+            setSessionPlayers(
+              fullRes.session.players.map(mapSessionPlayerToUiPlayer)
+            );
+          }
+          handleServerAuctionState(fullRes.auction);
+          showBanner(
+            'success',
+            `Bid accepted! Leading at ${formatCrores(fullRes.auction.currentBid ?? expectedAmount)}`
+          );
         }
-        handleServerAuctionState(res.auction);
-        showBanner(
-          'success',
-          `Bid accepted! Leading at ${formatCrores(res.auction.currentBid ?? expectedAmount)}`
-        );
       } catch (err) {
+        setPendingUserBid(null);
         const msg = err instanceof Error ? err.message : 'Unable to place bid.';
         const errCode = (err as { code?: string } | null)?.code;
         if (isTransientApiError(err)) {
@@ -1244,9 +1375,34 @@ export function LiveAuctionControlRoom({
     }
 
     if (!isDemo) {
+      if (bidInFlightRef.current || !userFranchiseId) return;
+      if (myFranchise && myFranchise.purse < expectedAmount) {
+        playSound('insufficient-purse');
+        showBanner(
+          'error',
+          `Insufficient purse for ${formatCrores(expectedAmount)}.`
+        );
+        return;
+      }
+
+      const lotKey = `${auction.currentPlayerId}:${auction.currentPlayerIndex}`;
+      bidInFlightRef.current = true;
       setIsSubmitting(true);
-      const res = await emitPlaceBid(auction.nextValidBid);
+      setPendingUserBid({
+        lotKey,
+        expectedAmount,
+        franchiseId: userFranchiseId,
+        nextValidBid: calculateNextValidBid(expectedAmount, basePrice),
+        bidIncrement: getNextBidIncrement(expectedAmount),
+        previousBid: auction.currentBid,
+        previousLeadingFranchiseId: auction.leadingFranchiseId,
+      });
+      playSound('button-click');
+
+      const res = await emitPlaceBid(expectedAmount);
+      bidInFlightRef.current = false;
       setIsSubmitting(false);
+      setPendingUserBid(null);
       if (!res) {
         playSound('error');
         showBanner('error', 'Connection lost. Waiting for server...');
@@ -1258,14 +1414,13 @@ export function LiveAuctionControlRoom({
       } else {
         showBanner(
           'success',
-          `Bid accepted! Leading at ${formatCrores(res.auction.currentBid ?? auction.nextValidBid)}`
+          `Bid accepted! Leading at ${formatCrores(res.auction.currentBid ?? expectedAmount)}`
         );
       }
       return;
     }
 
     // Demo Mode bid handler
-    const myFranchise = auction.franchises.find((f) => f.id === userFranchiseId);
     if (!myFranchise || auction.status !== 'ACTIVE') return;
     if (myFranchise.purse < auction.nextValidBid) {
       playSound('insufficient-purse');
@@ -2555,6 +2710,33 @@ export function LiveAuctionControlRoom({
   const leadingFranchise = auction.leadingFranchiseId
     ? auction.franchises.find((f) => f.id === auction.leadingFranchiseId)
     : undefined;
+
+  const currentLotKey = `${auction.currentPlayerId}:${auction.currentPlayerIndex}`;
+  const activePendingBid =
+    pendingUserBid &&
+    auction.status === 'ACTIVE' &&
+    pendingUserBid.lotKey === currentLotKey &&
+    pendingUserBid.previousLeadingFranchiseId === auction.leadingFranchiseId &&
+    auction.leadingFranchiseId !== pendingUserBid.franchiseId
+      ? pendingUserBid
+      : null;
+
+  const displayedAuction: AuctionStateSnapshot = activePendingBid
+    ? {
+        ...auction,
+        previousBid: auction.currentBid,
+        currentBid: activePendingBid.expectedAmount,
+        leadingFranchiseId: activePendingBid.franchiseId,
+        bidIncrement: activePendingBid.bidIncrement,
+        nextValidBid: activePendingBid.nextValidBid,
+        remainingSeconds: auction.timerDuration,
+        hammerStage: 0,
+      }
+    : auction;
+
+  const effectiveLeadingFranchise = displayedAuction.leadingFranchiseId
+    ? auction.franchises.find((f) => f.id === displayedAuction.leadingFranchiseId)
+    : undefined;
   const inspectedFranchise = inspectedFranchiseId
     ? auction.franchises.find((f) => f.id === inspectedFranchiseId)
     : undefined;
@@ -2828,7 +3010,7 @@ export function LiveAuctionControlRoom({
         aiOpponentCount={room?.aiOpponentCount ?? Math.max(0, auction.franchises.length - 1)}
         onlineCount={onlineCount}
         totalParticipants={room?.participants.length ?? 0}
-        auction={auction}
+        auction={displayedAuction}
         activePlayer={activePlayer}
         catalogPlayers={catalogPlayers}
         activeSetCode={activeSetCode}
@@ -2838,14 +3020,15 @@ export function LiveAuctionControlRoom({
           remainingInSet: activeSetRemaining,
         }}
         userFranchise={userFranchise}
-        leadingFranchise={leadingFranchise}
+        leadingFranchise={effectiveLeadingFranchise}
         aiPendingFranchise={
-          auction.aiPendingFranchiseId
-            ? auction.franchises.find((f) => f.id === auction.aiPendingFranchiseId)
+          displayedAuction.aiPendingFranchiseId
+            ? auction.franchises.find((f) => f.id === displayedAuction.aiPendingFranchiseId)
             : undefined
         }
         hasPassed={hasPassed}
         isSubmitting={isSubmitting}
+        isPendingBid={Boolean(activePendingBid)}
         copiedCode={copiedCode}
         feedbackBanner={feedbackBanner}
         onPlaceBid={handlePlaceBid}
@@ -3130,11 +3313,11 @@ export function LiveAuctionControlRoom({
                 totalInSet: activeSetPlayers.length,
                 remainingInSet: activeSetRemaining,
               }}
-              currentBid={auction.currentBid}
-              nextValidBid={auction.nextValidBid}
-              leadingFranchise={leadingFranchise}
-              auctionStatus={auction.status}
-              hammerStage={auction.hammerStage}
+              currentBid={displayedAuction.currentBid}
+              nextValidBid={displayedAuction.nextValidBid}
+              leadingFranchise={effectiveLeadingFranchise}
+              auctionStatus={displayedAuction.status}
+              hammerStage={displayedAuction.hammerStage}
               activeCompetitors={activeCompetitors}
               isBiddingWar={isBiddingWar}
               latestCommentary={latestCommentary}
@@ -3148,22 +3331,22 @@ export function LiveAuctionControlRoom({
 
             <GameBiddingPanel
               player={activePlayer}
-              auctionStatus={auction.status}
-              currentBid={auction.currentBid}
-              nextValidBid={auction.nextValidBid}
-              timerSeconds={auction.remainingSeconds}
-              maxTimerSeconds={auction.timerDuration}
-              hammerStage={auction.hammerStage}
+              auctionStatus={displayedAuction.status}
+              currentBid={displayedAuction.currentBid}
+              nextValidBid={displayedAuction.nextValidBid}
+              timerSeconds={displayedAuction.remainingSeconds}
+              maxTimerSeconds={displayedAuction.timerDuration}
+              hammerStage={displayedAuction.hammerStage}
               userFranchise={userFranchise}
-              leadingFranchise={leadingFranchise}
-              passedFranchiseIds={auction.passedFranchiseIds}
+              leadingFranchise={effectiveLeadingFranchise}
+              passedFranchiseIds={displayedAuction.passedFranchiseIds}
               activeCompetitors={activeCompetitors}
               isBiddingWar={isBiddingWar}
               latestCommentary={latestCommentary}
               aiPendingFranchise={
-                auction.aiPendingFranchiseId
+                displayedAuction.aiPendingFranchiseId
                   ? auction.franchises.find(
-                      (f) => f.id === auction.aiPendingFranchiseId
+                      (f) => f.id === displayedAuction.aiPendingFranchiseId
                     )
                   : undefined
               }
@@ -3173,6 +3356,7 @@ export function LiveAuctionControlRoom({
               isSinglePlayer={isSinglePlayer}
               isHost={isHost}
               isSubmitting={isSubmitting}
+              isPendingBid={Boolean(activePendingBid)}
               feedbackBanner={feedbackBanner}
               onPlaceBid={handlePlaceBid}
               onPass={handlePass}

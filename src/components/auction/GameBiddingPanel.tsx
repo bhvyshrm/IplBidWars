@@ -7,6 +7,7 @@ import {
   SkipForward,
   AlertTriangle,
   CheckCircle2,
+  Loader2,
   PauseCircle,
   Swords,
   ArrowRight,
@@ -44,6 +45,7 @@ interface GameBiddingPanelProps {
   isSinglePlayer?: boolean;
   isHost?: boolean;
   isSubmitting?: boolean;
+  isPendingBid?: boolean;
   feedbackBanner?: { type: 'success' | 'error' | 'info'; message: string } | null;
   onPlaceBid: () => void;
   onPass: () => void;
@@ -77,6 +79,7 @@ export function GameBiddingPanel({
   isSinglePlayer = false,
   isHost = false,
   isSubmitting = false,
+  isPendingBid = false,
   feedbackBanner,
   onPlaceBid,
   onPass,
@@ -136,7 +139,7 @@ export function GameBiddingPanel({
     bidDisabledReason = 'Auction complete';
   } else if (hasPassed) {
     bidDisabledReason = 'You passed on this player';
-  } else if (isLeading) {
+  } else if (isLeading && !isPendingBid) {
     bidDisabledReason = 'You hold the highest bid';
   } else if (isSquadFull) {
     bidDisabledReason = 'Your squad is full';
@@ -147,7 +150,11 @@ export function GameBiddingPanel({
   }
 
   const canBid =
-    !bidDisabledReason && !isSubmitting && !bidCooldownActive && isLotActive;
+    !bidDisabledReason &&
+    !isSubmitting &&
+    !isPendingBid &&
+    !bidCooldownActive &&
+    isLotActive;
 
   const handleSafePlaceBid = () => {
     if (!canBid) return;
@@ -204,9 +211,18 @@ export function GameBiddingPanel({
               {currentBid !== null ? formatCrores(currentBid) : '—'}
             </span>
             <span className="font-game text-[11px] text-white/80 block truncate">
-              {leadingFranchise
-                ? `${leadingFranchise.shortName}${leadingFranchise.isAi ? ' (AI)' : ''}${leadingFranchise.managerName ? ` • ${leadingFranchise.managerName}` : ''}`
-                : `Opens at ${formatCrores(player.basePrice)}`}
+              {isPendingBid ? (
+                <span
+                  data-testid="optimistic-bid-pending"
+                  className="text-[#FFC94A] font-bold animate-pulse"
+                >
+                  Confirming {leadingFranchise?.shortName ?? 'your'} bid...
+                </span>
+              ) : leadingFranchise ? (
+                `${leadingFranchise.shortName}${leadingFranchise.isAi ? ' (AI)' : ''}${leadingFranchise.managerName ? ` • ${leadingFranchise.managerName}` : ''}`
+              ) : (
+                `Opens at ${formatCrores(player.basePrice)}`
+              )}
             </span>
           </div>
           {leadingFranchise && (
@@ -371,19 +387,28 @@ export function GameBiddingPanel({
             onMouseEnter={() => {
               if (canBid) playSound('button-hover');
             }}
-            className={`arcade-btn w-full py-3.5 sm:py-4 px-5 text-base sm:text-xl flex items-center justify-center gap-2.5 tracking-wide transition-all ${
-              canBid
-                ? 'arcade-btn-green'
+            data-testid="desktop-bid-btn"
+            className={`arcade-btn touch-manipulation select-none w-full py-3.5 sm:py-4 px-5 text-base sm:text-xl flex items-center justify-center gap-2.5 tracking-wide transition-transform duration-75 ${
+              isPendingBid
+                ? 'bg-[#FFC94A]/20 text-[#FFC94A] border-2 border-[#FFC94A] shadow-[0_0_20px_rgba(255,201,74,0.3)] cursor-wait'
+                : canBid
+                ? 'arcade-btn-green active:scale-[0.98]'
                 : 'bg-[#101C32] text-white/45 border-white/15 shadow-none cursor-not-allowed active:transform-none'
             }`}
           >
-            {!isDemo && !isSinglePlayer && !isConnected ? (
+            {isPendingBid ? (
+              <Loader2 className="w-5 h-5 animate-spin shrink-0" />
+            ) : !isDemo && !isSinglePlayer && !isConnected ? (
               <WifiOff className="w-5 h-5" />
             ) : (
               <Gavel className="w-5 h-5" />
             )}
             <span className="uppercase">
-              {isLeading
+              {isPendingBid ? (
+                <span data-testid="bid-confirming-state">
+                  PLACING {formatCrores(currentBid ?? nextValidBid)}...
+                </span>
+              ) : isLeading
                 ? 'YOU HOLD TOP BID'
                 : !canAfford && userFranchise && isLotActive
                 ? `INSUFFICIENT PURSE (${formatCrores(nextValidBid)})`
@@ -409,7 +434,7 @@ export function GameBiddingPanel({
               onMouseEnter={() => {
                 if (canPass) playSound('button-hover');
               }}
-              className={`arcade-btn w-full py-3.5 sm:py-4 px-4 text-sm sm:text-base flex items-center justify-center gap-2 ${
+              className={`arcade-btn touch-manipulation select-none w-full py-3.5 sm:py-4 px-4 text-sm sm:text-base flex items-center justify-center gap-2 ${
                 canPass
                   ? 'arcade-btn-dark text-white hover:border-[#FF8138]'
                   : 'bg-[#0B1628] text-white/35 border-white/10 shadow-none cursor-not-allowed active:transform-none'

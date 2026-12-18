@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { NextRequest } from 'next/server';
 import { eq } from 'drizzle-orm';
 import { setupTestDatabase } from './helpers/test-db';
 import type { AppDatabase } from '@/db';
 import { auctionSessions } from '@/db/schema';
+import { getRoomCookieName } from '@/lib/auth/guest-session';
+import { POST as spBidRoute } from '@/app/api/single-player/[code]/bid/route';
 import {
   DEFAULT_TIMER_SECONDS,
   SOLD_SPOTLIGHT_DURATION_MS,
@@ -312,5 +315,117 @@ describe('Faster Bidding & Player Result Transitions', () => {
     );
     expect(p3State.session.status).toBe('active');
     expect(p3State.session.currentPlayer?.playerId).toBe(player3Expected.playerId);
+  });
+
+  it('confirms /bid compact fast-path under 500ms without 300-player bloat, prevents duplicate bids, and handles AI race cleanly', async () => {
+    const created = await createSinglePlayerSession({
+      playerName: 'InstantBidTester',
+      franchiseId: 'csk',
+      aiOpponentCount: 3,
+      difficulty: 'medium',
+      rulesAcknowledged: true,
+    });
+
+    await startPoolIntroCountdownInSession(created.room.id, created.participantId);
+    await completePoolIntroCountdownInSession(created.room.id);
+
+    const startState = await getSinglePlayerSessionState(
+      created.room.code,
+      created.sessionToken
+    );
+    const player = startState.session.currentPlayer!;
+    const cookieHeader = `${getRoomCookieName(created.room.code)}=${created.sessionToken}`;
+    const openBid = player.basePrice;
+
+    const bidStartMs = performance.now();
+    const res1 = await spBidRoute(
+      new NextRequest(`http://localhost:3000/api/single-player/${created.room.code}/bid`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: cookieHeader,
+        },
+        body: JSON.stringify({
+          expectedAmount: openBid,
+          requestId: 'req-instant-1',
+          compact: true,
+        }),
+      }),
+      { params: Promise.resolve({ code: created.room.code }) }
+    );
+    const bidLatencyMs = performance.now() - bidStartMs;
+    expect(res1.status).toBe(200);
+    expect(bidLatencyMs).toBeLessThan(500);
+
+    const json1 = await res1.json();
+    expect(json1.ok).toBe(true);
+    expect(json1.compact).toBe(true);
+    expect(json1.session).toBeUndefined();
+    expect(json1.delta.currentBid).toBe(openBid);
+    expect(json1.delta.leadingFranchiseId).toBe('csk');
+    expect(json1.delta.nextValidBid).toBe(
+      calculateNextValidBid(openBid, player.basePrice)
+    );
+    expect(json1.delta.stateVersion).toBe(startState.session.stateVersion + 1);
+    expect(json1.delta.nextAiActionAt).toBeTruthy();
+    expect(json1.delta.activityItem.type).toBe('BID');
+
+    // Purse must NOT be deducted while lot is still active
+    const midLotState = await getSinglePlayerSessionState(
+      created.room.code,
+      created.sessionToken
+    );
+    const cskState = midLotState.session.franchises.find(
+      (f) => f.franchiseId === 'csk'
+    )!;
+    expect(cskState.remainingPurse).toBe(100);
+    expect(cskState.playersPurchased).toBe(0);
+
+    // Duplicate rapid retry with same requestId returns deduplicated compact response
+    const dupRes = await spBidRoute(
+      new NextRequest(`http://localhost:3000/api/single-player/${created.room.code}/bid`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: cookieHeader,
+        },
+        body: JSON.stringify({
+          expectedAmount: openBid,
+          requestId: 'req-instant-1',
+          compact: true,
+        }),
+      }),
+      { params: Promise.resolve({ code: created.room.code }) }
+    );
+    expect(dupRes.status).toBe(200);
+    const dupJson = await dupRes.json();
+    expect(dupJson.deduplicated).toBe(true);
+    expect(dupJson.delta.currentBid).toBe(openBid);
+
+    // AI counter-bids synchronously -> human stale bid at old amount is rejected with 409 STALE_BID
+    await db
+      .update(auctionSessions)
+      .set({ nextAiActionAt: new Date(Date.now() - 10) })
+      .where(eq(auctionSessions.id, created.session.id));
+    await processPendingAiTurnInSession(created.room.id);
+
+    const staleRes = await spBidRoute(
+      new NextRequest(`http://localhost:3000/api/single-player/${created.room.code}/bid`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: cookieHeader,
+        },
+        body: JSON.stringify({
+          expectedAmount: openBid,
+          requestId: 'req-stale-after-ai',
+          compact: true,
+        }),
+      }),
+      { params: Promise.resolve({ code: created.room.code }) }
+    );
+    expect(staleRes.status).toBe(409);
+    const staleJson = await staleRes.json();
+    expect(staleJson.code).toBe('STALE_BID');
   });
 });

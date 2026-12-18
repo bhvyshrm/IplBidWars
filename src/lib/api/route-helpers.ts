@@ -8,7 +8,10 @@ import {
   sanitizeDbErrorMessage,
   type DbHealthStatus,
 } from '@/lib/db/resilience';
-import type { DbAuctionResult } from '@/lib/services/auction-service';
+import type {
+  DbAuctionResult,
+  DbCompactBidResult,
+} from '@/lib/services/auction-service';
 import { recordGameplayEventSafe } from '@/lib/services/operations-service';
 import { RoomServiceError } from '@/lib/services/room-service';
 
@@ -347,7 +350,15 @@ export function handleApiError(err: unknown): NextResponse {
   );
 }
 
-export function toAuctionMutationResponse(result: DbAuctionResult): NextResponse {
+function isCompactBidResult(
+  result: DbAuctionResult | DbCompactBidResult
+): result is DbCompactBidResult {
+  return result.ok && 'compact' in result && result.compact === true;
+}
+
+export function toAuctionMutationResponse(
+  result: DbAuctionResult | DbCompactBidResult
+): NextResponse {
   if (!result.ok) {
     const status =
       result.code === 'FORBIDDEN' || result.code === 'UNAUTHORIZED'
@@ -369,6 +380,15 @@ export function toAuctionMutationResponse(result: DbAuctionResult): NextResponse
       { code: result.code, error: result.error },
       { status }
     );
+  }
+
+  if (isCompactBidResult(result)) {
+    return NextResponse.json({
+      ok: true,
+      compact: true,
+      delta: result.delta,
+      ...(result.deduplicated ? { deduplicated: true } : {}),
+    });
   }
 
   return NextResponse.json({

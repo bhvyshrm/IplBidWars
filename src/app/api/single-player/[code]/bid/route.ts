@@ -1,6 +1,5 @@
 import { NextRequest } from 'next/server';
-import { placeBidInSession } from '@/lib/services/auction-service';
-import { authenticateSinglePlayerHuman } from '@/lib/services/single-player-service';
+import { placeSinglePlayerBidByCode } from '@/lib/services/auction-service';
 import { singlePlayerBidSchema } from '@/lib/validation/single-player';
 import {
   getSessionTokenFromRequest,
@@ -16,18 +15,19 @@ export async function POST(
   try {
     const { code } = await context.params;
     const sessionToken = getSessionTokenFromRequest(request, code);
-    const { room, participant } = await authenticateSinglePlayerHuman(
-      code,
-      sessionToken
-    );
-
-    const { expectedAmount, requestId } = await parseJsonBody(
+    const { expectedAmount, requestId, compact } = await parseJsonBody(
       request,
       singlePlayerBidSchema
     );
-    const result = await placeBidInSession(room.id, participant.id, expectedAmount, {
-      requestId,
-    });
+    const result = await placeSinglePlayerBidByCode(
+      code,
+      sessionToken,
+      expectedAmount,
+      {
+        requestId,
+        compact,
+      }
+    );
     return toAuctionMutationResponse(result);
   } catch (err) {
     return handleApiError(err);
