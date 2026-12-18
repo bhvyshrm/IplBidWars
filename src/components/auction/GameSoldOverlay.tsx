@@ -1,9 +1,11 @@
 'use client';
 
-import React from 'react';
-import { ArrowRight, Sparkles } from 'lucide-react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Clock, Sparkles, Star, Wallet } from 'lucide-react';
 import type { Player } from '@/lib/types';
 import type { AuctionFranchiseState } from '@/lib/realtime/auction-types';
+import { SOLD_SPOTLIGHT_DURATION_MS } from '@/lib/auction-rules';
+import { buildPlayerHighlights } from '@/lib/pool-briefing';
 import { formatCrores } from '@/lib/utils';
 import { FranchiseBadge } from '@/components/game/FranchiseBadge';
 import { CartoonPlayerArt } from '@/components/game/CartoonPlayerArt';
@@ -29,27 +31,77 @@ export function GameSoldOverlay({
   onDismiss,
 }: GameSoldOverlayProps) {
   const { playSound } = useAudio();
+  const [remainingMs, setRemainingMs] = useState<number>(
+    SOLD_SPOTLIGHT_DURATION_MS
+  );
+  const completedLotRef = useRef<string | null>(null);
+  const onNextPlayerRef = useRef(onNextPlayer);
+
+  useEffect(() => {
+    onNextPlayerRef.current = onNextPlayer;
+  }, [onNextPlayer]);
+
+  const highlights = useMemo(() => {
+    const items = buildPlayerHighlights(player);
+    if (player.pricingReason && items.length < 3) {
+      return [...items, player.pricingReason];
+    }
+    return items;
+  }, [player]);
+
+  useEffect(() => {
+    completedLotRef.current = null;
+    setRemainingMs(SOLD_SPOTLIGHT_DURATION_MS);
+
+    const startedAt = Date.now();
+    const interval = setInterval(() => {
+      const elapsed = Date.now() - startedAt;
+      const nextRemaining = Math.max(0, SOLD_SPOTLIGHT_DURATION_MS - elapsed);
+      setRemainingMs(nextRemaining);
+
+      if (nextRemaining <= 0) {
+        clearInterval(interval);
+        if (canControlLot && completedLotRef.current !== player.id) {
+          completedLotRef.current = player.id;
+          onNextPlayerRef.current();
+        }
+      }
+    }, 100);
+
+    return () => {
+      clearInterval(interval);
+    };
+  }, [player.id, canControlLot]);
+
+  const secondsLeft = Math.max(0, Math.ceil(remainingMs / 1000));
+  const progressPct = Math.max(
+    0,
+    Math.min(100, (remainingMs / SOLD_SPOTLIGHT_DURATION_MS) * 100)
+  );
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 pt-12 overflow-y-auto bg-[#071B35]/85 backdrop-blur-md animate-in fade-in duration-200 select-none">
+    <div
+      data-testid="sold-spotlight-overlay"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 pt-10 sm:pt-12 landscape:p-3 landscape:pt-6 overflow-y-auto bg-[#071B35]/88 backdrop-blur-md animate-in fade-in duration-200 select-none"
+    >
       <div
-        className="relative w-full max-w-lg game-card-elevated p-6 sm:p-8 text-center border-4 z-10 flex flex-col items-center"
+        className="relative w-full max-w-lg landscape:max-w-2xl game-card-elevated p-5 sm:p-7 landscape:p-4 text-center border-4 z-10 flex flex-col items-center"
         style={{
           borderColor: winningFranchise.primaryColor,
           boxShadow: `0 20px 80px ${winningFranchise.primaryColor}66`,
         }}
       >
         {/* Animated Rubber Stamp */}
-        <div className="absolute -top-7 sm:-top-9 z-30 animate-sold-slam pointer-events-none">
+        <div className="absolute -top-7 sm:-top-9 landscape:-top-5 z-30 animate-sold-slam pointer-events-none">
           <div
-            className="px-6 py-2 rounded-2xl border-4 shadow-[0_8px_25px_rgba(0,0,0,0.8)] transform -rotate-12"
+            className="px-6 py-1.5 sm:py-2 landscape:px-4 landscape:py-1 rounded-2xl border-4 shadow-[0_8px_25px_rgba(0,0,0,0.8)] transform -rotate-12"
             style={{
               backgroundColor: winningFranchise.primaryColor,
               borderColor: winningFranchise.secondaryColor,
             }}
           >
             <span
-              className="font-display text-4xl sm:text-6xl font-black tracking-widest uppercase drop-shadow"
+              className="font-display text-4xl sm:text-5xl landscape:text-3xl font-black tracking-widest uppercase drop-shadow"
               style={{
                 color: winningFranchise.textColor,
               }}
@@ -59,91 +111,156 @@ export function GameSoldOverlay({
           </div>
         </div>
 
-        <div className="mt-4 mb-3">
-          <CartoonPlayerArt
-            name={player.name}
-            role={player.role}
-            playerCode={player.playerCode}
-            playerTier={player.playerTier}
-            cappedStatus={player.cappedStatus}
-            avatarConfig={player.avatarConfig}
-            accentColor={player.accentColor}
-            size="md"
-            isOverseas={player.isOverseas}
-          />
-        </div>
+        <div className="w-full flex flex-col landscape:flex-row landscape:items-center landscape:gap-4 mt-3 landscape:mt-2">
+          {/* Left / Top: Avatar + Name + Rating */}
+          <div className="flex flex-col items-center landscape:w-5/12 landscape:border-r landscape:border-white/10 landscape:pr-4">
+            <div className="mb-2 landscape:mb-1.5 landscape:scale-90">
+              <CartoonPlayerArt
+                name={player.name}
+                role={player.role}
+                playerCode={player.playerCode}
+                playerTier={player.playerTier}
+                cappedStatus={player.cappedStatus}
+                avatarConfig={player.avatarConfig}
+                accentColor={player.accentColor}
+                size="md"
+                isOverseas={player.isOverseas}
+              />
+            </div>
 
-        {isUserWinner && (
-          <div className="mb-2 px-3 py-1 rounded-full bg-[#B8F34A]/20 border border-[#B8F34A] text-[#B8F34A] font-game font-black text-xs uppercase inline-flex items-center gap-1.5">
-            <Sparkles className="w-3.5 h-3.5" />
-            ADDED TO YOUR SQUAD!
-          </div>
-        )}
+            {isUserWinner && (
+              <div className="mb-1.5 px-3 py-0.5 rounded-full bg-[#B8F34A]/20 border border-[#B8F34A] text-[#B8F34A] font-game font-black text-[11px] uppercase inline-flex items-center gap-1">
+                <Sparkles className="w-3 h-3" />
+                ADDED TO YOUR SQUAD!
+              </div>
+            )}
 
-        <h3 className="font-display text-3xl sm:text-4xl text-white font-bold tracking-wide uppercase leading-tight mb-1">
-          {player.name}
-        </h3>
-        <p className="font-game text-xs text-[#35C5E8] uppercase tracking-wider mb-4">
-          {player.playerCode ? `${player.playerCode} • ` : ''}
-          {player.role} • {player.nationality}
-        </p>
+            <h3 className="font-display text-2xl sm:text-4xl landscape:text-2xl text-white font-bold tracking-wide uppercase leading-tight mb-1">
+              {player.name}
+            </h3>
 
-        <div
-          className="w-full bg-[#071B35] border-2 rounded-2xl p-4 flex items-center justify-between gap-3 mb-5"
-          style={{ borderColor: winningFranchise.secondaryColor }}
-        >
-          <div className="flex items-center gap-3 min-w-0">
-            <FranchiseBadge
-              shortName={winningFranchise.shortName}
-              primaryColor={winningFranchise.primaryColor}
-              secondaryColor={winningFranchise.secondaryColor}
-              textColor={winningFranchise.textColor}
-              size="md"
-              isActive={true}
-            />
-            <div className="text-left min-w-0">
-              <span className="text-[10px] font-game font-bold text-white/60 uppercase block">
-                WINNING FRANCHISE
+            <div className="flex flex-wrap items-center justify-center gap-1.5 mb-2.5 landscape:mb-1">
+              <span className="font-game text-xs text-[#35C5E8] uppercase tracking-wider">
+                {player.playerCode ? `${player.playerCode} • ` : ''}
+                {player.role} • {player.nationality}
               </span>
-              <span className="font-game font-black text-sm sm:text-base text-white uppercase truncate block">
-                {winningFranchise.name} ({winningFranchise.shortName})
+              <span
+                data-testid="sold-spotlight-rating"
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-[#FFC94A]/20 border border-[#FFC94A]/60 text-[#FFC94A] font-numbers font-black text-xs"
+              >
+                <Star className="w-3 h-3 fill-[#FFC94A]" />
+                OVR {player.playerRating}
               </span>
-              {winningFranchise.managerName && (
-                <span className="text-[10px] font-game text-white/65 block truncate">
-                  Manager: {winningFranchise.managerName}
-                </span>
-              )}
             </div>
           </div>
 
-          <div className="text-right shrink-0">
-            <span className="text-[10px] font-game font-bold text-white/60 uppercase block">
-              FINAL PRICE
-            </span>
-            <span className="font-numbers font-black text-lg sm:text-2xl text-[#B8F34A]">
-              {formatCrores(soldPrice)}
-            </span>
-          </div>
-        </div>
+          {/* Right / Bottom: Franchise, Final Price, Remaining Purse & Highlight */}
+          <div className="flex-1 flex flex-col gap-2.5 landscape:gap-2">
+            <div
+              className="w-full bg-[#071B35] border-2 rounded-2xl p-3.5 sm:p-4 landscape:p-3 flex items-center justify-between gap-3"
+              style={{ borderColor: winningFranchise.secondaryColor }}
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <FranchiseBadge
+                  shortName={winningFranchise.shortName}
+                  primaryColor={winningFranchise.primaryColor}
+                  secondaryColor={winningFranchise.secondaryColor}
+                  textColor={winningFranchise.textColor}
+                  size="md"
+                  isActive={true}
+                />
+                <div className="text-left min-w-0">
+                  <span className="text-[10px] font-game font-bold text-white/60 uppercase block">
+                    WINNING FRANCHISE
+                  </span>
+                  <span className="font-game font-black text-sm sm:text-base text-white uppercase truncate block">
+                    {winningFranchise.name} ({winningFranchise.shortName})
+                  </span>
+                  {winningFranchise.managerName && (
+                    <span className="text-[10px] font-game text-white/65 block truncate">
+                      Manager: {winningFranchise.managerName}
+                    </span>
+                  )}
+                </div>
+              </div>
 
-        {canControlLot ? (
-          <button
-            type="button"
-            onClick={() => {
-              playSound('button-click');
-              onNextPlayer();
-            }}
-            className="arcade-btn arcade-btn-green w-full py-3.5 px-6 text-base sm:text-lg flex items-center justify-center gap-2.5 tracking-wider"
-          >
-            <span>CONTINUE TO NEXT PLAYER</span>
-            <ArrowRight className="w-5 h-5 text-[#071B35]" />
-          </button>
-        ) : (
-          <div className="w-full space-y-2">
-            <p className="font-game text-xs text-white/75 bg-[#071B35] border border-white/15 rounded-xl py-2.5 px-4">
-              Waiting for host to bring up the next player...
-            </p>
-            {onDismiss && (
+              <div className="text-right shrink-0">
+                <span className="text-[10px] font-game font-bold text-white/60 uppercase block">
+                  FINAL PRICE
+                </span>
+                <span className="font-numbers font-black text-xl sm:text-2xl text-[#B8F34A]">
+                  {formatCrores(soldPrice)}
+                </span>
+              </div>
+            </div>
+
+            {/* Updated Remaining Purse + Player Highlights */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-left">
+              <div
+                data-testid="sold-spotlight-purse"
+                className="rounded-xl bg-[#0B1E38] border border-white/15 px-3 py-2 flex items-center justify-between gap-2"
+              >
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <Wallet className="w-4 h-4 text-[#35C5E8] shrink-0" />
+                  <span className="text-[10px] font-game font-bold uppercase text-white/65 truncate">
+                    {winningFranchise.shortName} Purse Left
+                  </span>
+                </div>
+                <span className="font-numbers font-black text-sm text-[#FFC94A] shrink-0">
+                  {formatCrores(winningFranchise.purse)}
+                </span>
+              </div>
+
+              <div
+                data-testid="sold-spotlight-highlights"
+                className="rounded-xl bg-[#0B1E38] border border-white/15 px-3 py-2 flex flex-col justify-center min-w-0"
+              >
+                <span className="text-[9px] font-game font-bold uppercase text-[#35C5E8] tracking-wider">
+                  PLAYER SPOTLIGHT
+                </span>
+                <span className="font-game text-xs text-white/90 truncate">
+                  {highlights.slice(0, 2).join(' • ') ||
+                    `${player.playerTier} • ${player.role}`}
+                </span>
+              </div>
+            </div>
+
+            {/* Exact 5-Second Spotlight Progress */}
+            <div
+              data-testid="sold-spotlight-countdown"
+              className="w-full rounded-xl bg-[#071B35] border border-[#B8F34A]/40 p-2.5 space-y-1.5"
+            >
+              <div className="flex items-center justify-between text-xs font-game">
+                <span className="inline-flex items-center gap-1.5 font-bold uppercase tracking-wider text-[#B8F34A]">
+                  <Clock className="w-3.5 h-3.5" />
+                  {secondsLeft > 0
+                    ? `Spotlight • Next player in ${secondsLeft}s`
+                    : 'Advancing to next player...'}
+                </span>
+                <span className="font-numbers font-black text-white/80">
+                  {secondsLeft}s
+                </span>
+              </div>
+              <div className="w-full h-2 rounded-full bg-white/10 overflow-hidden">
+                <div
+                  className="h-full bg-[#B8F34A] rounded-full transition-all duration-100 ease-linear"
+                  style={{ width: `${progressPct}%` }}
+                />
+              </div>
+            </div>
+
+            {canControlLot && remainingMs === 0 ? (
+              <button
+                type="button"
+                onClick={() => {
+                  playSound('button-click');
+                  onNextPlayer();
+                }}
+                className="arcade-btn arcade-btn-green w-full py-2.5 px-4 text-sm font-black tracking-wider"
+              >
+                ADVANCING TO NEXT PLAYER...
+              </button>
+            ) : !canControlLot && onDismiss ? (
               <button
                 type="button"
                 onClick={onDismiss}
@@ -151,9 +268,9 @@ export function GameSoldOverlay({
               >
                 Hide overlay to view scoreboard
               </button>
-            )}
+            ) : null}
           </div>
-        )}
+        </div>
       </div>
     </div>
   );

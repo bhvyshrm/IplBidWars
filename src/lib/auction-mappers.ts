@@ -315,7 +315,7 @@ export function mapSessionToAuctionStateSnapshot(
       ? 2
       : liveStatus === 'ACTIVE' &&
         computedRemainingSeconds <=
-          Math.max(4, Math.floor(session.auctionTimerDuration * 0.4))
+          Math.min(5, Math.max(4, Math.floor(session.auctionTimerDuration * 0.5)))
       ? 1
       : 0;
 

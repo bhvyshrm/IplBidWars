@@ -16,7 +16,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { FRANCHISE_CATALOG, getFranchiseById } from '@/lib/franchises';
-import { INITIAL_PURSE_CRORES } from '@/lib/auction-rules';
+import { DEFAULT_TIMER_SECONDS, INITIAL_PURSE_CRORES } from '@/lib/auction-rules';
 import { createRoomApi, joinRoomApi } from '@/lib/api/rooms-client';
 import { FranchiseBadge } from './FranchiseBadge';
 import { formatCrores } from '@/lib/utils';
@@ -355,7 +355,7 @@ export function SetupRoomModal({ isOpen, onClose }: SetupRoomModalProps) {
           purse: INITIAL_PURSE_CRORES,
           minSquad: 15,
           maxSquad: 25,
-          timerSeconds: 15,
+          timerSeconds: DEFAULT_TIMER_SECONDS,
           bidIncrement: 0.1,
           ...(selectedFranchiseId ? { franchiseId: selectedFranchiseId } : {}),
         });

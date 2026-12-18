@@ -8,7 +8,7 @@ import { getSavedManagerProfile } from '@/components/game/ProfileSettingsModal';
 import { FranchiseBadge } from '@/components/game/FranchiseBadge';
 import { StadiumIllustration } from '@/components/game/StadiumIllustration';
 import { FRANCHISE_CATALOG, getFranchiseById } from '@/lib/franchises';
-import { INITIAL_PURSE_CRORES } from '@/lib/auction-rules';
+import { DEFAULT_TIMER_SECONDS, INITIAL_PURSE_CRORES } from '@/lib/auction-rules';
 import { formatCrores } from '@/lib/utils';
 import { useAudio } from '@/context/AudioContext';
 import { createRoomApi, joinRoomApi } from '@/lib/api/rooms-client';
@@ -48,7 +48,7 @@ function RoomsContent() {
   const purse = INITIAL_PURSE_CRORES;
   const [minSquad, setMinSquad] = useState<number>(15);
   const [maxSquad, setMaxSquad] = useState<number>(25);
-  const [auctionTimer, setAuctionTimer] = useState<number>(15);
+  const [auctionTimer, setAuctionTimer] = useState<number>(DEFAULT_TIMER_SECONDS);
   const bidIncrement = 0.1;
   const [selectedFranchiseId, setSelectedFranchiseId] = useState<string>('');
 

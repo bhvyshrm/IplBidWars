@@ -652,14 +652,15 @@ describe('Single-Player Mode Phase 1 Foundation Integration', () => {
     );
 
     // Even if client local clock is skewed +30s ahead, serverNow keeps remainingSeconds accurate
+    const expectedTimerSec = created.session.auctionTimerDuration;
     const skewedSnapshot = mapSessionToAuctionStateSnapshot({
       ...created.session,
       serverNow: created.session.startedAt,
       timerExpiresAt: new Date(
-        Date.parse(created.session.startedAt) + 15_000
+        Date.parse(created.session.startedAt) + expectedTimerSec * 1000
       ).toISOString(),
     });
-    expect(skewedSnapshot.remainingSeconds).toBe(15);
+    expect(skewedSnapshot.remainingSeconds).toBe(expectedTimerSec);
 
     // Missing cookie -> 401 UNAUTHORIZED (never crashes or returns fake session)
     const unauthRes = await getSpSessionRoute(

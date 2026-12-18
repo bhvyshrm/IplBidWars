@@ -2148,7 +2148,7 @@ export async function placeBidInSession(
     if (
       room.gameMode === 'single_player' &&
       session.timerExpiresAt &&
-      Date.now() > session.timerExpiresAt.getTime() + 500
+      Date.now() > session.timerExpiresAt.getTime()
     ) {
       return {
         ok: false,
@@ -3223,7 +3223,7 @@ export async function enterSetInSession(
 }
 
 export const POOL_INTRO_COUNTDOWN_MS = 5000;
-const FIRST_LOT_THINK_BUFFER_MS = 2500;
+const FIRST_LOT_THINK_BUFFER_MS = 1700;
 
 /**
  * Transitions a session out of `countdown` into live `'none'` introPhase,

@@ -155,6 +155,14 @@ export function MobileAuctionArena({
   }, [auction.currentBid]);
 
   useEffect(() => {
+    setBidCooldownActive(false);
+    if (bidCooldownTimerRef.current) {
+      clearTimeout(bidCooldownTimerRef.current);
+      bidCooldownTimerRef.current = null;
+    }
+  }, [auction.currentBid, auction.nextValidBid, activePlayer.id]);
+
+  useEffect(() => {
     return () => {
       if (bidCooldownTimerRef.current) {
         clearTimeout(bidCooldownTimerRef.current);
@@ -224,13 +232,13 @@ export function MobileAuctionArena({
     }
     bidCooldownTimerRef.current = setTimeout(() => {
       setBidCooldownActive(false);
-    }, 450);
+    }, 160);
     onPlaceBid();
   };
 
   const activeIncrement =
     auction.currentBid !== null ? getNextBidIncrement(auction.currentBid) : 0;
-  const isUrgent = isLotActive && auction.remainingSeconds <= 6 && auction.remainingSeconds > 3;
+  const isUrgent = isLotActive && auction.remainingSeconds <= 5 && auction.remainingSeconds > 3;
   const isCritical = isLotActive && auction.remainingSeconds <= 3;
   const timerPct =
     auction.timerDuration > 0
@@ -677,7 +685,16 @@ export function MobileAuctionArena({
               </div>
 
               <div className="flex items-center justify-between text-[10px] pt-0.5">
-                <span className="font-game text-white/55">NEXT</span>
+                {isCritical ? (
+                  <span
+                    data-testid="mobile-timer-final-3s"
+                    className="font-game font-black uppercase text-[#FF5D68] animate-pulse"
+                  >
+                    FINAL {auction.remainingSeconds}s!
+                  </span>
+                ) : (
+                  <span className="font-game text-white/55">NEXT</span>
+                )}
                 <span className="font-numbers font-black text-[#FFC94A]">
                   {formatCrores(auction.nextValidBid)}
                   {auction.currentBid !== null && (
@@ -1198,6 +1215,14 @@ export function MobileAuctionArena({
               >
                 {auction.remainingSeconds}s
               </span>
+              {isCritical && (
+                <span
+                  data-testid="mobile-landscape-final-3s"
+                  className="block text-[9px] font-game font-black uppercase text-[#FF5D68] animate-pulse"
+                >
+                  FINAL {auction.remainingSeconds}s!
+                </span>
+              )}
               <span className="block text-[9px] font-numbers text-[#FFC94A]">
                 Next {formatCrores(auction.nextValidBid)}
               </span>

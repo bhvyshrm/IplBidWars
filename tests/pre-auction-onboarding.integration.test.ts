@@ -86,7 +86,7 @@ describe('Pre-Auction Onboarding, Ready Check & Entry Guardrails', () => {
     expect(rules.minSquadSize).toBe(15);
     expect(rules.maxSquadSize).toBe(25);
     expect(rules.maxOverseasPlayers).toBe(8);
-    expect(rules.timerSeconds).toBe(15);
+    expect(rules.timerSeconds).toBe(10);
 
     // Upcoming pool matches actual remaining players without duplicates
     const briefing = buildPoolBriefingData(initialSnapshot, catalog);

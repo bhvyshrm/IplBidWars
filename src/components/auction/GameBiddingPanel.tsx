@@ -92,6 +92,14 @@ export function GameBiddingPanel({
   const cooldownRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
+    setBidCooldownActive(false);
+    if (cooldownRef.current) {
+      clearTimeout(cooldownRef.current);
+      cooldownRef.current = null;
+    }
+  }, [currentBid, nextValidBid, player.id]);
+
+  useEffect(() => {
     return () => {
       if (cooldownRef.current) clearTimeout(cooldownRef.current);
     };
@@ -145,7 +153,7 @@ export function GameBiddingPanel({
     if (!canBid) return;
     setBidCooldownActive(true);
     if (cooldownRef.current) clearTimeout(cooldownRef.current);
-    cooldownRef.current = setTimeout(() => setBidCooldownActive(false), 400);
+    cooldownRef.current = setTimeout(() => setBidCooldownActive(false), 160);
     onPlaceBid();
   };
   const canPass =
@@ -156,7 +164,7 @@ export function GameBiddingPanel({
     (isDemo || isSinglePlayer || isConnected) &&
     !isSubmitting;
 
-  const isUrgent = isLotActive && timerSeconds <= 6 && timerSeconds > 3;
+  const isUrgent = isLotActive && timerSeconds <= 5 && timerSeconds > 3;
   const isCritical = isLotActive && timerSeconds <= 3;
   const timerPct =
     maxTimerSeconds > 0
@@ -232,14 +240,17 @@ export function GameBiddingPanel({
                 text="Every valid bid resets the countdown. At 0s, the highest bidder wins (SOLD). With no bids, the player goes UNSOLD."
               />
             </span>
-            {hammerStage === 1 && (
+            {hammerStage === 1 && !isCritical && (
               <span className="font-game font-black text-[10px] px-2 py-0.5 rounded-full bg-[#FF8138] text-white">
                 GOING ONCE
               </span>
             )}
-            {hammerStage === 2 && (
-              <span className="font-game font-black text-[10px] px-2 py-0.5 rounded-full bg-[#FF5D68] text-white animate-pulse">
-                FINAL CALL • GOING TWICE!
+            {(isCritical || hammerStage === 2) && auctionStatus === 'ACTIVE' && (
+              <span
+                data-testid="timer-final-3s-badge"
+                className="font-game font-black text-[10px] px-2 py-0.5 rounded-full bg-[#FF5D68] text-white animate-pulse shadow-[0_0_12px_rgba(255,93,104,0.75)]"
+              >
+                FINAL {timerSeconds}s • GOING TWICE!
               </span>
             )}
             {auctionStatus === 'PAUSED' && (

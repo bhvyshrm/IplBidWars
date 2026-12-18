@@ -1260,9 +1260,9 @@ export class AuctionEngineManager {
       });
     }
 
-    const goingOnceThreshold = Math.max(
-      4,
-      Math.floor(entry.state.timerDuration * 0.4)
+    const goingOnceThreshold = Math.min(
+      5,
+      Math.max(4, Math.floor(entry.state.timerDuration * 0.5))
     );
     if (nextSeconds <= 3) {
       entry.state.hammerStage = 2;

@@ -137,24 +137,24 @@ export function computeAiResponseSchedule(
       ? getFranchisePersonality(options.franchiseId).responseStyle
       : 'normal');
   const styleOffsetMs =
-    style === 'quick' ? -180 : style === 'deliberate' ? 220 : 0;
+    style === 'quick' ? -80 : style === 'deliberate' ? 140 : 0;
 
   let delayMs: number;
   if (typeof options?.overrideDelayMs === 'number') {
     delayMs = Math.max(0, options.overrideDelayMs);
   } else {
-    const minMs = Math.max(550, config.responseDelayMinMs + styleOffsetMs);
-    const maxMs = Math.max(minMs + 100, config.responseDelayMaxMs + styleOffsetMs);
+    const minMs = Math.max(220, config.responseDelayMinMs + styleOffsetMs);
+    const maxMs = Math.max(minMs + 90, config.responseDelayMaxMs + styleOffsetMs);
     const span = maxMs - minMs + 1;
     delayMs = minMs + crypto.randomInt(0, span);
   }
 
   if (options?.timerExpiresAtMs) {
     const remainingMs = Math.max(0, options.timerExpiresAtMs - nowMs);
-    if (remainingMs > 1200) {
+    if (remainingMs > 1100) {
       delayMs = Math.min(delayMs, remainingMs - 800);
     } else {
-      delayMs = Math.min(delayMs, 300);
+      delayMs = Math.min(delayMs, 250);
     }
   }
 

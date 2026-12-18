@@ -1,5 +1,6 @@
 import {
   compareSequentialPlayerOrder,
+  DEFAULT_TIMER_SECONDS,
   getNextBidIncrement,
   INITIAL_PURSE_CRORES,
   INITIAL_PURSE_INR,
@@ -106,8 +107,8 @@ export function buildInitialDemoAuction(
       leadingParticipantId: null,
       bidIncrement: getNextBidIncrement(firstPlayer.basePrice),
       nextValidBid: firstPlayer.basePrice,
-      timerDuration: 15,
-      remainingSeconds: 15,
+      timerDuration: DEFAULT_TIMER_SECONDS,
+      remainingSeconds: DEFAULT_TIMER_SECONDS,
       hammerStage: 0,
       passedFranchiseIds: [],
       franchises,
