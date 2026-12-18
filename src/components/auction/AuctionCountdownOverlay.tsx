@@ -1,11 +1,14 @@
 'use client';
 
 import React, { useEffect, useRef, useState } from 'react';
-import { Sparkles } from 'lucide-react';
+import { Crown, Globe, Sparkles } from 'lucide-react';
 import { StadiumIllustration } from '@/components/game/StadiumIllustration';
+import { CartoonPlayerArt } from '@/components/game/CartoonPlayerArt';
 import { GameLogo } from '@/components/game/GameLogo';
 import { AudioControlPill } from '@/components/audio/AudioControlPill';
 import { useAudio } from '@/context/AudioContext';
+import type { Player } from '@/lib/types';
+import { formatCrores } from '@/lib/utils';
 
 interface AuctionCountdownOverlayProps {
   poolBadge: string;
@@ -13,9 +16,11 @@ interface AuctionCountdownOverlayProps {
   playerCount: number;
   countdownEndsAt: string | null;
   serverClockOffsetMs?: number;
+  firstPlayer?: Player | null;
   onCountdownComplete: () => void;
 }
 
+const FINAL_CALLOUT_HOLD_WITH_PLAYER_MS = 1500;
 const FINAL_CALLOUT_HOLD_MS = 650;
 
 function usePrefersReducedMotion(): boolean {
@@ -39,6 +44,7 @@ export function AuctionCountdownOverlay({
   playerCount,
   countdownEndsAt,
   serverClockOffsetMs = 0,
+  firstPlayer = null,
   onCountdownComplete,
 }: AuctionCountdownOverlayProps) {
   const {
@@ -46,6 +52,7 @@ export function AuctionCountdownOverlay({
     stopCrowdAmbience,
     playBroadcastCountdownTick,
     playOpeningAnnouncement,
+    playSound,
     stopCountdown,
   } = useAudio();
   const reducedMotion = usePrefersReducedMotion();
@@ -86,6 +93,7 @@ export function AuctionCountdownOverlay({
 
   useEffect(() => {
     let finishTimer: ReturnType<typeof setTimeout> | null = null;
+    let playerIntroTimer: ReturnType<typeof setTimeout> | null = null;
     let fallbackEndMs = Date.now() + 5000;
     if (countdownEndsAt) {
       const parsed = Date.parse(countdownEndsAt);
@@ -93,6 +101,10 @@ export function AuctionCountdownOverlay({
         fallbackEndMs = parsed;
       }
     }
+
+    const holdMs = firstPlayer
+      ? FINAL_CALLOUT_HOLD_WITH_PLAYER_MS
+      : FINAL_CALLOUT_HOLD_MS;
 
     const updateTick = () => {
       const syncedNow = Date.now() + serverClockOffsetMs;
@@ -111,10 +123,15 @@ export function AuctionCountdownOverlay({
         setShowGoMessage(true);
         stopCountdown();
         playOpeningAnnouncement();
+        if (firstPlayer) {
+          playerIntroTimer = setTimeout(() => {
+            playSound('player-intro');
+          }, 260);
+        }
         finishTimer = setTimeout(() => {
           stopCrowdAmbience();
           onCompleteRef.current();
-        }, FINAL_CALLOUT_HOLD_MS);
+        }, holdMs);
       }
     };
 
@@ -124,12 +141,15 @@ export function AuctionCountdownOverlay({
     return () => {
       clearInterval(interval);
       if (finishTimer) clearTimeout(finishTimer);
+      if (playerIntroTimer) clearTimeout(playerIntroTimer);
     };
   }, [
     countdownEndsAt,
     serverClockOffsetMs,
+    firstPlayer,
     playBroadcastCountdownTick,
     playOpeningAnnouncement,
+    playSound,
     stopCountdown,
     stopCrowdAmbience,
   ]);
@@ -168,8 +188,10 @@ export function AuctionCountdownOverlay({
           aria-hidden="true"
           className="absolute inset-0 pointer-events-none overflow-hidden"
         >
+          <div className="absolute -top-12 -left-16 w-[420px] h-[520px] floodlight-cone-left animate-beam-left opacity-40" />
+          <div className="absolute -top-12 -right-16 w-[420px] h-[520px] floodlight-cone-right animate-beam-right opacity-40" />
           <div
-            className="absolute -top-16 left-1/2 -translate-x-1/2 w-[520px] h-[520px] rounded-full blur-[110px] transition-colors duration-300 opacity-30"
+            className="absolute -top-16 left-1/2 -translate-x-1/2 w-[520px] h-[520px] rounded-full blur-[110px] transition-colors duration-300 opacity-35"
             style={{ backgroundColor: accentColor }}
           />
         </div>
@@ -188,14 +210,14 @@ export function AuctionCountdownOverlay({
         <AudioControlPill compact />
       </div>
 
-      {/* Center Stage: Pool Header + 5..1 Countdown OR LET THE BIDDING BEGIN! */}
-      <div className="relative z-20 flex-1 flex flex-col items-center justify-center text-center px-4">
-        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#0D213D]/90 border border-[#35C5E8]/45 text-xs font-game font-black uppercase tracking-wider text-[#35C5E8] mb-2 sm:mb-3 landscape:mb-1.5">
-          <span>{poolBadge}</span>
-          <span className="text-white/40">•</span>
-          <span className="text-white">{poolTitle}</span>
-          <span className="text-white/40">•</span>
-          <span className="text-[#FFC94A] font-numbers">
+      {/* Center Stage: Pool Header + 5..1 Countdown OR THE AUCTION BEGINS! + First Player */}
+      <div className="relative z-20 flex-1 flex flex-col items-center justify-center text-center px-3 sm:px-4">
+        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#0D213D]/90 border border-[#35C5E8]/45 text-[11px] sm:text-xs font-game font-black uppercase tracking-wider text-[#35C5E8] mb-2 sm:mb-3 landscape:mb-1.5 max-w-full">
+          <span className="shrink-0">{poolBadge}</span>
+          <span className="text-white/40 shrink-0">•</span>
+          <span className="text-white truncate">{poolTitle}</span>
+          <span className="text-white/40 shrink-0">•</span>
+          <span className="text-[#FFC94A] font-numbers shrink-0">
             {playerCount} {playerCount === 1 ? 'Player' : 'Players'}
           </span>
         </div>
@@ -206,14 +228,67 @@ export function AuctionCountdownOverlay({
             data-testid="countdown-begin-message"
             className={`${
               reducedMotion ? '' : 'animate-bidding-begin'
-            } space-y-2`}
+            } space-y-3 sm:space-y-4 landscape:space-y-2 w-full max-w-lg mx-auto`}
           >
-            <p className="font-game font-black text-xs sm:text-sm uppercase tracking-[0.28em] text-[#FFC94A]">
-              ALL FRANCHISES LOCKED IN
-            </p>
-            <h2 className="font-display text-5xl xs:text-6xl sm:text-8xl landscape:text-5xl md:landscape:text-7xl uppercase text-[#B8F34A] leading-none drop-shadow-[0_0_32px_rgba(184,243,74,0.65)]">
-              LET THE BIDDING BEGIN!
-            </h2>
+            <div>
+              <p className="font-game font-black text-xs sm:text-sm uppercase tracking-[0.26em] text-[#FFC94A]">
+                ALL FRANCHISES LOCKED IN
+              </p>
+              <h2 className="font-display text-5xl xs:text-6xl sm:text-7xl landscape:text-4xl md:landscape:text-6xl uppercase text-[#B8F34A] leading-none drop-shadow-[0_0_32px_rgba(184,243,74,0.65)] mt-0.5">
+                THE AUCTION BEGINS!
+              </h2>
+            </div>
+
+            {firstPlayer && (
+              <div
+                data-testid="countdown-first-player-intro"
+                className="rounded-2xl p-3 sm:p-4 landscape:p-2.5 bg-[#071B35]/95 border-2 border-[#FFC94A]/70 shadow-[0_14px_40px_rgba(0,0,0,0.8)] flex items-center gap-3 sm:gap-4 text-left"
+              >
+                <div className="w-16 h-20 sm:w-20 sm:h-24 landscape:w-14 landscape:h-16 rounded-xl bg-[#0D213D] border border-[#35C5E8]/55 flex items-center justify-center shrink-0 overflow-hidden">
+                  <CartoonPlayerArt
+                    name={firstPlayer.name}
+                    role={firstPlayer.role}
+                    playerCode={firstPlayer.playerCode}
+                    playerTier={firstPlayer.playerTier}
+                    cappedStatus={firstPlayer.cappedStatus}
+                    avatarConfig={firstPlayer.avatarConfig}
+                    profileImageUrl={firstPlayer.profileImageUrl}
+                    accentColor={firstPlayer.accentColor}
+                    size="sm"
+                    isOverseas={firstPlayer.isOverseas}
+                  />
+                </div>
+                <div className="flex-1 min-w-0 space-y-1">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#B8F34A]/20 border border-[#B8F34A]/45 text-[9px] font-game font-black uppercase text-[#B8F34A]">
+                      <Crown className="w-2.5 h-2.5" />
+                      FIRST PLAYER
+                    </span>
+                    <span className="px-2 py-0.5 rounded bg-[#FFC94A]/20 border border-[#FFC94A]/50 text-[9px] font-game font-black uppercase text-[#FFC94A]">
+                      {firstPlayer.auctionTier ?? firstPlayer.playerTier ?? 'REGULAR'}
+                    </span>
+                    {firstPlayer.isOverseas && (
+                      <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-[#35C5E8]/15 text-[#35C5E8] text-[9px] font-game font-black">
+                        <Globe className="w-2.5 h-2.5" /> OS
+                      </span>
+                    )}
+                  </div>
+
+                  <p className="font-display text-2xl sm:text-3xl landscape:text-2xl text-white uppercase leading-none truncate">
+                    {firstPlayer.name}
+                  </p>
+
+                  <div className="flex items-center justify-between gap-2 text-xs font-game pt-0.5">
+                    <span className="text-[#35C5E8] font-bold uppercase">
+                      {firstPlayer.role} • {firstPlayer.nationality}
+                    </span>
+                    <span className="font-numbers font-black text-sm sm:text-base text-[#FFC94A] shrink-0">
+                      Base {formatCrores(firstPlayer.basePrice)}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         ) : (
           <div className="relative flex flex-col items-center justify-center">

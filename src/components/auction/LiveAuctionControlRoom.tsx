@@ -37,6 +37,7 @@ import { GameSoldOverlay } from '@/components/auction/GameSoldOverlay';
 import { GameUnsoldOverlay } from '@/components/auction/GameUnsoldOverlay';
 import { SetCompletionOverlay } from '@/components/auction/SetCompletionOverlay';
 import { PoolBriefingScreen } from '@/components/auction/PoolBriefingScreen';
+import { PreAuctionOnboardingScreen } from '@/components/auction/onboarding/PreAuctionOnboardingScreen';
 import { AuctionCountdownOverlay } from '@/components/auction/AuctionCountdownOverlay';
 import { PlayerProfileModal } from '@/components/auction/PlayerProfileModal';
 import { MyFranchiseDrawer } from '@/components/auction/MyFranchiseDrawer';
@@ -69,6 +70,7 @@ import {
   toSetOverviewPlayer,
 } from '@/lib/set-overview';
 import { buildPoolBriefingData } from '@/lib/pool-briefing';
+import { isInitialSessionOnboarding } from '@/lib/pre-auction-onboarding';
 import {
   mapSessionPlayerToUiPlayer,
   mapSessionToAuctionStateSnapshot,
@@ -2668,18 +2670,48 @@ export function LiveAuctionControlRoom({
 
   if (auction.introPhase === 'briefing') {
     const briefingData = buildPoolBriefingData(auction, catalogPlayers);
+    const showFullOnboarding = isInitialSessionOnboarding(auction);
+    const managerDisplayName =
+      (isDemo
+        ? demoUsername
+        : currentParticipant?.displayName ?? userFranchise?.managerName) ||
+      'Manager';
+
     return (
       <>
-        <PoolBriefingScreen
-          roomCode={normalizedCode}
-          briefing={briefingData}
-          userFranchise={userFranchise}
-          canStartAuction={isHost}
-          isStarting={isStartingPoolIntro}
-          onStartAuction={handleStartPoolIntro}
-          onInspectPlayer={(p) => setProfilePlayer(p)}
-          onRequestExit={() => setShowExitConfirm(true)}
-        />
+        {showFullOnboarding ? (
+          <PreAuctionOnboardingScreen
+            roomCode={normalizedCode}
+            auction={auction}
+            briefing={briefingData}
+            catalogPlayers={catalogPlayers}
+            userFranchise={userFranchise}
+            managerName={managerDisplayName}
+            isSinglePlayer={isSinglePlayer}
+            isDemo={isDemo}
+            aiOpponentCount={
+              room?.aiOpponentCount ??
+              Math.max(0, auction.franchises.length - 1)
+            }
+            aiDifficulty={auction.aiDifficulty ?? room?.aiDifficulty ?? null}
+            canStartAuction={isHost}
+            isStarting={isStartingPoolIntro}
+            onStartAuction={handleStartPoolIntro}
+            onInspectPlayer={(p) => setProfilePlayer(p)}
+            onRequestExit={() => setShowExitConfirm(true)}
+          />
+        ) : (
+          <PoolBriefingScreen
+            roomCode={normalizedCode}
+            briefing={briefingData}
+            userFranchise={userFranchise}
+            canStartAuction={isHost}
+            isStarting={isStartingPoolIntro}
+            onStartAuction={handleStartPoolIntro}
+            onInspectPlayer={(p) => setProfilePlayer(p)}
+            onRequestExit={() => setShowExitConfirm(true)}
+          />
+        )}
 
         <PlayerProfileModal
           player={profilePlayer}
@@ -2720,6 +2752,7 @@ export function LiveAuctionControlRoom({
         playerCount={briefingData.stats.totalPlayers}
         countdownEndsAt={auction.introCountdownEndsAt ?? null}
         serverClockOffsetMs={serverClockOffsetMsRef.current}
+        firstPlayer={activePlayer}
         onCountdownComplete={handleCompletePoolIntro}
       />
     );

@@ -866,13 +866,13 @@ export default function SinglePlayerSetupPage() {
               ) : isSubmitting ? (
                 <>
                   <Loader2 className="w-5 h-5 animate-spin text-[#071B35]" />
-                  <span>STARTING AUCTION...</span>
+                  <span>ENTERING READY ROOM...</span>
                 </>
               ) : (
                 <>
                   <Gavel className="w-5 h-5 text-[#071B35]" />
                   <span>
-                    START AUCTION ({selectedFranchise?.shortName ?? 'TEAM'} vs{' '}
+                    ENTER READY ROOM ({selectedFranchise?.shortName ?? 'TEAM'} vs{' '}
                     {aiOpponentCount} AI)
                   </span>
                   <ArrowRight className="w-5 h-5 text-[#071B35]" />
