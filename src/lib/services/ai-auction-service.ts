@@ -120,7 +120,23 @@ export async function processPendingAiTurnInSession(
         };
       }
 
-      if (session.status !== 'active') {
+      if (
+        session.status !== 'active' ||
+        session.introPhase === 'briefing' ||
+        (session.introPhase === 'countdown' &&
+          (!session.introCountdownEndsAt ||
+            Date.now() < session.introCountdownEndsAt.getTime()))
+      ) {
+        const snapshot = (await buildSessionSnapshot(tx, room))!;
+        return {
+          ok: true,
+          acted: false,
+          reason: 'NOT_ACTIVE',
+          session: snapshot,
+        };
+      }
+
+      if (session.introPhase === 'countdown') {
         const snapshot = (await buildSessionSnapshot(tx, room))!;
         return {
           ok: true,

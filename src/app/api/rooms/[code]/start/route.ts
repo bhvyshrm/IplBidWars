@@ -23,10 +23,17 @@ export async function POST(
     );
 
     let initialSetCode: string | undefined;
+    let requirePoolIntro = false;
     try {
-      const body = (await request.json()) as { setCode?: unknown };
+      const body = (await request.json()) as {
+        setCode?: unknown;
+        requirePoolIntro?: unknown;
+      };
       if (typeof body?.setCode === 'string' && body.setCode.trim().length > 0) {
         initialSetCode = body.setCode.trim().toUpperCase();
+      }
+      if (body?.requirePoolIntro === true) {
+        requirePoolIntro = true;
       }
     } catch {
       // Optional JSON body
@@ -34,6 +41,7 @@ export async function POST(
 
     const updatedRoom = await startAuction(room.id, participant.id, {
       initialSetCode,
+      requirePoolIntro,
     });
     const auctionSession = await getAuctionSessionByRoomId(room.id);
 

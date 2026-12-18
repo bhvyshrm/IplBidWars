@@ -19,7 +19,19 @@ export async function POST(
       sessionToken
     );
 
-    const result = await reauctionLotInSession(room.id, participant.id);
+    let requirePoolIntro = false;
+    try {
+      const body = (await request.json()) as { requirePoolIntro?: unknown };
+      if (body?.requirePoolIntro === true) {
+        requirePoolIntro = true;
+      }
+    } catch {
+      // Optional JSON body
+    }
+
+    const result = await reauctionLotInSession(room.id, participant.id, {
+      requirePoolIntro,
+    });
     return toAuctionMutationResponse(result);
   } catch (err) {
     return handleApiError(err);

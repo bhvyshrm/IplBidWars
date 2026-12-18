@@ -5,7 +5,8 @@ import {
   croresToLakhs,
   formatCroresShort,
   getNextBidIncrement,
-  isMainSetCode,
+  isAuctionRoundSetCode,
+  isMarqueeSetCode,
   lakhsToCrores,
   MAX_OVERSEAS_PLAYERS,
 } from '@/lib/auction-rules';
@@ -16,12 +17,14 @@ import {
 } from '@/lib/auction-mappers';
 import {
   advanceNextPlayerInSession,
+  completePoolIntroCountdownInSession,
   enterSetInSession,
   passLotInSession,
   placeBidInSession,
   reauctionLotInSession,
   resolveCurrentLotInSession,
   setPausedInSession,
+  startPoolIntroCountdownInSession,
   type PublicAuctionSessionSnapshot,
 } from '@/lib/services/auction-service';
 import type { PublicRoomSnapshot } from '@/lib/services/room-service';
@@ -393,6 +396,17 @@ export class AuctionEngineManager {
             state.status === 'PAUSED'
               ? 'Auction is currently paused by the host.'
               : 'Bidding is closed for the current player.',
+        };
+      }
+
+      if (state.introPhase && state.introPhase !== 'none') {
+        return {
+          ok: false,
+          code: 'POOL_INTRO_ACTIVE',
+          error:
+            state.introPhase === 'briefing'
+              ? 'Review the player pool briefing and click Start Auction before bidding.'
+              : 'Bidding opens once the 5-second auction countdown finishes.',
         };
       }
 
@@ -783,10 +797,11 @@ export class AuctionEngineManager {
   public async enterSet(
     roomId: string,
     participantId: string,
-    rawSetCode: string
+    rawSetCode: string,
+    options?: { requirePoolIntro?: boolean }
   ): Promise<AuctionActionResult> {
     const setCode = rawSetCode.trim().toUpperCase();
-    if (!isMainSetCode(setCode)) {
+    if (!isAuctionRoundSetCode(setCode)) {
       return {
         ok: false,
         code: 'INVALID_SET_CODE',
@@ -817,7 +832,9 @@ export class AuctionEngineManager {
       }
 
       if (entry.hasDbSession) {
-        const dbRes = await enterSetInSession(roomId, participantId, setCode);
+        const dbRes = await enterSetInSession(roomId, participantId, setCode, {
+          requirePoolIntro: options?.requirePoolIntro,
+        });
         if (!dbRes.ok) {
           return dbRes;
         }
@@ -901,6 +918,17 @@ export class AuctionEngineManager {
       state.hammerStage = 0;
       state.passedFranchiseIds = [];
       state.lastOutcome = null;
+      if (options?.requirePoolIntro) {
+        state.introPhase = 'briefing';
+        state.introPoolType = isMarqueeSetCode(setCode) ? 'marquee' : 'set';
+        state.introPoolCode = setCode;
+        state.introCountdownEndsAt = null;
+      } else {
+        state.introPhase = 'none';
+        state.introPoolType = null;
+        state.introPoolCode = null;
+        state.introCountdownEndsAt = null;
+      }
 
       this.pushActivity(state, {
         id: `evt-set-${Date.now()}`,
@@ -919,7 +947,8 @@ export class AuctionEngineManager {
 
   public async reauctionLot(
     roomId: string,
-    participantId: string
+    participantId: string,
+    options?: { requirePoolIntro?: boolean }
   ): Promise<AuctionActionResult> {
     return this.withRoomLock(roomId, async () => {
       const entry = this.rooms.get(roomId);
@@ -951,7 +980,9 @@ export class AuctionEngineManager {
       const catalogPlayer = entry.catalogById.get(state.currentPlayerId)!;
 
       if (entry.hasDbSession) {
-        const dbRes = await reauctionLotInSession(roomId, participantId);
+        const dbRes = await reauctionLotInSession(roomId, participantId, {
+          requirePoolIntro: options?.requirePoolIntro,
+        });
         if (!dbRes.ok) {
           return dbRes;
         }
@@ -984,6 +1015,17 @@ export class AuctionEngineManager {
       state.hammerStage = 0;
       state.passedFranchiseIds = [];
       state.lastOutcome = null;
+      if (options?.requirePoolIntro) {
+        state.introPhase = 'briefing';
+        state.introPoolType = 'reauction';
+        state.introPoolCode = 'REAUCTION';
+        state.introCountdownEndsAt = null;
+      } else {
+        state.introPhase = 'none';
+        state.introPoolType = null;
+        state.introPoolCode = null;
+        state.introCountdownEndsAt = null;
+      }
       state.setOUnSoldLog = state.setOUnSoldLog.filter(
         (item) => item.playerId !== catalogPlayer.id
       );
@@ -1078,6 +1120,85 @@ export class AuctionEngineManager {
     });
   }
 
+  public async startPoolIntro(
+    roomId: string,
+    participantId: string
+  ): Promise<AuctionActionResult> {
+    return this.withRoomLock(roomId, async () => {
+      const entry = this.rooms.get(roomId);
+      if (!entry) {
+        return {
+          ok: false,
+          code: 'AUCTION_NOT_INITIALIZED',
+          error: 'Auction state is not initialized for this room.',
+        };
+      }
+      const { room, state } = entry;
+      if (room.hostParticipantId !== participantId) {
+        return {
+          ok: false,
+          code: 'FORBIDDEN',
+          error: 'Only the room host can start the auction countdown.',
+        };
+      }
+
+      if (entry.hasDbSession) {
+        const dbRes = await startPoolIntroCountdownInSession(
+          roomId,
+          participantId
+        );
+        if (!dbRes.ok) return dbRes;
+        this.mergeDbSnapshot(entry, dbRes.session, {
+          resetTimer: true,
+          preserveActivity: true,
+        });
+        return { ok: true, auction: this.cloneState(entry.state) };
+      }
+
+      if (state.introPhase === 'briefing') {
+        state.introPhase = 'countdown';
+        state.introCountdownEndsAt = new Date(Date.now() + 5000).toISOString();
+        state.updatedAt = new Date().toISOString();
+      }
+      return { ok: true, auction: this.cloneState(state) };
+    });
+  }
+
+  public async completePoolIntro(roomId: string): Promise<AuctionActionResult> {
+    return this.withRoomLock(roomId, async () => {
+      const entry = this.rooms.get(roomId);
+      if (!entry) {
+        return {
+          ok: false,
+          code: 'AUCTION_NOT_INITIALIZED',
+          error: 'Auction state is not initialized for this room.',
+        };
+      }
+
+      if (entry.hasDbSession) {
+        const dbRes = await completePoolIntroCountdownInSession(roomId);
+        if (!dbRes.ok) return dbRes;
+        this.mergeDbSnapshot(entry, dbRes.session, {
+          resetTimer: true,
+          preserveActivity: true,
+        });
+        return { ok: true, auction: this.cloneState(entry.state) };
+      }
+
+      const { state } = entry;
+      if (state.introPhase === 'countdown') {
+        state.introPhase = 'none';
+        state.introPoolType = null;
+        state.introPoolCode = null;
+        state.introCountdownEndsAt = null;
+        state.remainingSeconds = state.timerDuration;
+        state.hammerStage = 0;
+        state.updatedAt = new Date().toISOString();
+      }
+      return { ok: true, auction: this.cloneState(state) };
+    });
+  }
+
   public async tickRoom(roomId: string): Promise<{
     ticked: boolean;
     resolved: boolean;
@@ -1087,6 +1208,23 @@ export class AuctionEngineManager {
     if (!entry) return null;
 
     if (entry.state.status !== 'ACTIVE') {
+      return { ticked: false, resolved: false, state: entry.state };
+    }
+
+    if (entry.state.introPhase === 'briefing') {
+      return { ticked: false, resolved: false, state: entry.state };
+    }
+
+    if (entry.state.introPhase === 'countdown') {
+      const endsAtMs = entry.state.introCountdownEndsAt
+        ? Date.parse(entry.state.introCountdownEndsAt)
+        : NaN;
+      if (!Number.isNaN(endsAtMs) && Date.now() >= endsAtMs) {
+        const res = await this.completePoolIntro(roomId);
+        if (res.ok && res.auction.introPhase === 'none') {
+          return { ticked: true, resolved: true, state: res.auction };
+        }
+      }
       return { ticked: false, resolved: false, state: entry.state };
     }
 

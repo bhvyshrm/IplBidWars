@@ -360,7 +360,9 @@ export function toAuctionMutationResponse(result: DbAuctionResult): NextResponse
           result.code === 'ALREADY_LEADING' ||
           result.code === 'ALREADY_PASSED' ||
           result.code === 'LOT_STILL_OPEN' ||
-          result.code === 'INVALID_STATE'
+          result.code === 'INVALID_STATE' ||
+          result.code === 'COUNTDOWN_IN_PROGRESS' ||
+          result.code === 'POOL_INTRO_ACTIVE'
         ? 409
         : 400;
     return NextResponse.json(

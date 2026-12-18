@@ -21,8 +21,13 @@ export async function POST(
       sessionToken
     );
 
-    const { setCode } = await parseJsonBody(request, singlePlayerEnterSetSchema);
-    const result = await enterSetInSession(room.id, participant.id, setCode);
+    const { setCode, requirePoolIntro } = await parseJsonBody(
+      request,
+      singlePlayerEnterSetSchema
+    );
+    const result = await enterSetInSession(room.id, participant.id, setCode, {
+      requirePoolIntro,
+    });
     return toAuctionMutationResponse(result);
   } catch (err) {
     return handleApiError(err);

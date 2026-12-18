@@ -36,6 +36,8 @@ import { GameBottomQueue } from '@/components/auction/GameBottomQueue';
 import { GameSoldOverlay } from '@/components/auction/GameSoldOverlay';
 import { GameUnsoldOverlay } from '@/components/auction/GameUnsoldOverlay';
 import { SetCompletionOverlay } from '@/components/auction/SetCompletionOverlay';
+import { PoolBriefingScreen } from '@/components/auction/PoolBriefingScreen';
+import { AuctionCountdownOverlay } from '@/components/auction/AuctionCountdownOverlay';
 import { PlayerProfileModal } from '@/components/auction/PlayerProfileModal';
 import { MyFranchiseDrawer } from '@/components/auction/MyFranchiseDrawer';
 import { MyFranchisePanel } from '@/components/auction/MyFranchisePanel';
@@ -66,27 +68,32 @@ import {
   buildSetOverviewsFromPlayers,
   toSetOverviewPlayer,
 } from '@/lib/set-overview';
+import { buildPoolBriefingData } from '@/lib/pool-briefing';
 import {
   mapSessionPlayerToUiPlayer,
   mapSessionToAuctionStateSnapshot,
 } from '@/lib/auction-mappers';
 import {
+  completeRoomPoolIntroApi,
   enterSetApi,
   fetchAuctionSessionApi,
   fetchRoomApi,
   fetchSocketTokenApi,
   isTransientApiError,
+  startRoomPoolIntroApi,
 } from '@/lib/api/rooms-client';
 import {
   fetchSinglePlayerSessionApi,
   singlePlayerAiTickApi,
   singlePlayerBidApi,
+  singlePlayerCompletePoolIntroApi,
   singlePlayerEnterSetApi,
   singlePlayerNextPlayerApi,
   singlePlayerPassApi,
   singlePlayerPauseApi,
   singlePlayerReauctionApi,
   singlePlayerResolveLotApi,
+  singlePlayerStartPoolIntroApi,
 } from '@/lib/api/single-player-client';
 import { useRoomSocket } from '@/lib/realtime/use-room-socket';
 import type { PublicRoomSnapshot } from '@/lib/services/room-service';
@@ -173,6 +180,7 @@ export function LiveAuctionControlRoom({
   // Feedback, Copy & Toasts
   const [copiedCode, setCopiedCode] = useState<boolean>(false);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
+  const [isStartingPoolIntro, setIsStartingPoolIntro] = useState<boolean>(false);
   const [feedbackBanner, setFeedbackBanner] = useState<{
     type: 'success' | 'error' | 'info';
     message: string;
@@ -186,7 +194,8 @@ export function LiveAuctionControlRoom({
     leadingId: string | null;
     status: string | null;
   }>({ playerId: null, bid: null, leadingId: null, status: null });
-  const hasStartedAudioRef = useRef(false);
+  const introStartInFlightRef = useRef(false);
+  const introCompleteInFlightRef = useRef(false);
   const serverClockOffsetMsRef = useRef<number>(0);
   const singlePlayerResolvingRef = useRef<string | null>(null);
   const bidInFlightRef = useRef<boolean>(false);
@@ -680,6 +689,8 @@ export function LiveAuctionControlRoom({
     emitNextPlayer,
     emitEnterSet,
     emitReauction,
+    emitStartPoolIntro,
+    emitCompletePoolIntro,
     emitPauseAuction,
     emitResumeAuction,
   } = useRoomSocket({
@@ -720,17 +731,26 @@ export function LiveAuctionControlRoom({
     emitAuctionSync,
   ]);
 
-  // Initial audio intro
+  // Cleanup countdown audio on unmount (never auto-play audio before user interaction)
   useEffect(() => {
-    const allowed = isDemo ? demoGateCompleted : hasValidParticipantAccess;
-    if (allowed && !hasStartedAudioRef.current) {
-      hasStartedAudioRef.current = true;
-      playSound('auction-start');
-    }
     return () => {
       stopCountdown();
     };
-  }, [isDemo, demoGateCompleted, hasValidParticipantAccess, playSound, stopCountdown]);
+  }, [stopCountdown]);
+
+  useEffect(() => {
+    if (auction?.introPhase !== 'briefing') {
+      introStartInFlightRef.current = false;
+      setIsStartingPoolIntro(false);
+    }
+    if (auction?.introPhase !== 'countdown') {
+      introCompleteInFlightRef.current = false;
+    }
+  }, [auction?.introPhase]);
+
+  const isPoolIntroActive = Boolean(
+    auction?.introPhase && auction.introPhase !== 'none'
+  );
 
   // =====================================================
   // SINGLE-PLAYER PERSISTENT TIMER LOOP
@@ -739,6 +759,7 @@ export function LiveAuctionControlRoom({
     isSinglePlayer &&
     hasValidParticipantAccess &&
     sessionInitialized &&
+    !isPoolIntroActive &&
     auction?.status === 'ACTIVE';
 
   useEffect(() => {
@@ -864,6 +885,7 @@ export function LiveAuctionControlRoom({
     isSinglePlayer &&
     hasValidParticipantAccess &&
     sessionInitialized &&
+    !isPoolIntroActive &&
     auction?.status === 'ACTIVE' &&
     auction.remainingSeconds > 0 &&
     Boolean(auction?.nextAiActionAt) &&
@@ -976,7 +998,10 @@ export function LiveAuctionControlRoom({
   // DEMO MODE LOCAL TIMER LOOP
   // =====================================================
   const isDemoTimerActive =
-    isDemo && demoGateCompleted && auction?.status === 'ACTIVE';
+    isDemo &&
+    demoGateCompleted &&
+    !isPoolIntroActive &&
+    auction?.status === 'ACTIVE';
   useEffect(() => {
     if (!isDemoTimerActive) return;
 
@@ -1542,7 +1567,7 @@ export function LiveAuctionControlRoom({
       try {
         singlePlayerResolvingRef.current = null;
         setOverlayDismissedLotId(null);
-        const res = await singlePlayerReauctionApi(normalizedCode);
+        const res = await singlePlayerReauctionApi(normalizedCode, true);
         setSessionPlayers(res.session.players.map(mapSessionPlayerToUiPlayer));
         handleServerAuctionState(res.auction);
       } catch (err) {
@@ -1557,7 +1582,7 @@ export function LiveAuctionControlRoom({
       return;
     }
     if (!isDemo) {
-      const res = await emitReauction();
+      const res = await emitReauction(true);
       if (res && !res.ok) {
         playSound('error');
         showBanner('error', res.error);
@@ -1583,6 +1608,10 @@ export function LiveAuctionControlRoom({
             hammerStage: 0,
             passedFranchiseIds: [],
             lastOutcome: null,
+            introPhase: 'briefing',
+            introPoolType: 'reauction',
+            introPoolCode: 'REAUCTION',
+            introCountdownEndsAt: null,
           }
         : prev
     );
@@ -1639,13 +1668,13 @@ export function LiveAuctionControlRoom({
       setIsEnteringSet(true);
       try {
         singlePlayerResolvingRef.current = null;
-        const res = await singlePlayerEnterSetApi(normalizedCode, normalizedSet);
+        const res = await singlePlayerEnterSetApi(normalizedCode, normalizedSet, true);
         setSessionPlayers(res.session.players.map(mapSessionPlayerToUiPlayer));
         handleServerAuctionState(res.auction);
         playSound('selection');
         setOverlayDismissedLotId(null);
         setShowSetsModal(false);
-        showBanner('success', `Entered Set ${normalizedSet}`);
+        showBanner('success', `Reviewing Set ${normalizedSet} briefing`);
       } catch (err) {
         playSound('error');
         showBanner(
@@ -1660,10 +1689,10 @@ export function LiveAuctionControlRoom({
 
     if (!isDemo) {
       setIsEnteringSet(true);
-      const res = await emitEnterSet(normalizedSet);
+      const res = await emitEnterSet(normalizedSet, true);
       if (!res) {
         try {
-          const restRes = await enterSetApi(normalizedCode, normalizedSet);
+          const restRes = await enterSetApi(normalizedCode, normalizedSet, true);
           setSessionPlayers(
             restRes.session.players.map(mapSessionPlayerToUiPlayer)
           );
@@ -1673,7 +1702,7 @@ export function LiveAuctionControlRoom({
           playSound('selection');
           setOverlayDismissedLotId(null);
           setShowSetsModal(false);
-          showBanner('success', `Entered Set ${normalizedSet}`);
+          showBanner('success', `Reviewing Set ${normalizedSet} briefing`);
         } catch (err) {
           playSound('error');
           showBanner(
@@ -1695,7 +1724,7 @@ export function LiveAuctionControlRoom({
         playSound('selection');
         setOverlayDismissedLotId(null);
         setShowSetsModal(false);
-        showBanner('success', `Entered Set ${normalizedSet}`);
+        showBanner('success', `Reviewing Set ${normalizedSet} briefing`);
       }
       return;
     }
@@ -1807,10 +1836,155 @@ export function LiveAuctionControlRoom({
         nextSetSummary: null,
         lastOutcome: null,
         players: nextStates,
+        introPhase: 'briefing',
+        introPoolType: isMarqueeSetCode(normalizedSet) ? 'marquee' : 'set',
+        introPoolCode: normalizedSet,
+        introCountdownEndsAt: null,
       };
     });
     setShowSetsModal(false);
-    showBanner('success', `Entered Set ${normalizedSet}`);
+    showBanner('success', `Reviewing Set ${normalizedSet} briefing`);
+  };
+
+  const handleStartPoolIntro = async () => {
+    if (
+      !auction ||
+      auction.introPhase !== 'briefing' ||
+      introStartInFlightRef.current
+    ) {
+      return;
+    }
+    introStartInFlightRef.current = true;
+    setIsStartingPoolIntro(true);
+
+    if (isDemo) {
+      setAuction((prev) =>
+        prev
+          ? {
+              ...prev,
+              introPhase: 'countdown',
+              introCountdownEndsAt: new Date(Date.now() + 5000).toISOString(),
+            }
+          : prev
+      );
+      setIsStartingPoolIntro(false);
+      return;
+    }
+
+    if (isSinglePlayer) {
+      try {
+        const res = await singlePlayerStartPoolIntroApi(normalizedCode);
+        setSessionPlayers(res.session.players.map(mapSessionPlayerToUiPlayer));
+        handleServerAuctionState(res.auction);
+      } catch (err) {
+        introStartInFlightRef.current = false;
+        setIsStartingPoolIntro(false);
+        playSound('error');
+        showBanner(
+          'error',
+          err instanceof Error
+            ? err.message
+            : 'Unable to start auction countdown.'
+        );
+      }
+      return;
+    }
+
+    const socketRes = await emitStartPoolIntro();
+    if (!socketRes) {
+      try {
+        const restRes = await startRoomPoolIntroApi(normalizedCode);
+        setSessionPlayers(
+          restRes.session.players.map(mapSessionPlayerToUiPlayer)
+        );
+        handleServerAuctionState(restRes.auction);
+      } catch (err) {
+        introStartInFlightRef.current = false;
+        setIsStartingPoolIntro(false);
+        playSound('error');
+        showBanner(
+          'error',
+          err instanceof Error
+            ? err.message
+            : 'Unable to start auction countdown.'
+        );
+      }
+    } else if (!socketRes.ok) {
+      introStartInFlightRef.current = false;
+      setIsStartingPoolIntro(false);
+      playSound('error');
+      showBanner('error', socketRes.error);
+    }
+  };
+
+  const handleCompletePoolIntro = async () => {
+    if (
+      !auction ||
+      auction.introPhase !== 'countdown' ||
+      introCompleteInFlightRef.current
+    ) {
+      return;
+    }
+    introCompleteInFlightRef.current = true;
+
+    if (isDemo) {
+      setAuction((prev) =>
+        prev
+          ? {
+              ...prev,
+              introPhase: 'none',
+              introPoolType: null,
+              introPoolCode: null,
+              introCountdownEndsAt: null,
+              remainingSeconds: prev.timerDuration,
+              hammerStage: 0,
+            }
+          : prev
+      );
+      return;
+    }
+
+    if (isSinglePlayer) {
+      const attemptComplete = async (attempt = 0): Promise<void> => {
+        try {
+          const res = await singlePlayerCompletePoolIntroApi(normalizedCode);
+          setSessionPlayers(
+            res.session.players.map(mapSessionPlayerToUiPlayer)
+          );
+          handleServerAuctionState(res.auction);
+        } catch (err) {
+          const errCode = (err as { code?: string } | null)?.code;
+          if (
+            (errCode === 'COUNTDOWN_IN_PROGRESS' || isTransientApiError(err)) &&
+            attempt < 3
+          ) {
+            setTimeout(() => void attemptComplete(attempt + 1), 350);
+            return;
+          }
+          introCompleteInFlightRef.current = false;
+          void recoverSessionFromServer();
+        }
+      };
+      await attemptComplete(0);
+      return;
+    }
+
+    const socketRes = await emitCompletePoolIntro();
+    if (!socketRes) {
+      try {
+        const restRes = await completeRoomPoolIntroApi(normalizedCode);
+        setSessionPlayers(
+          restRes.session.players.map(mapSessionPlayerToUiPlayer)
+        );
+        handleServerAuctionState(restRes.auction);
+      } catch {
+        introCompleteInFlightRef.current = false;
+        void recoverSessionFromServer();
+      }
+    } else if (!socketRes.ok) {
+      introCompleteInFlightRef.current = false;
+      void recoverSessionFromServer();
+    }
   };
 
   // Demo-only Rival Counter-Bid & End Lot helpers
@@ -1994,11 +2168,17 @@ export function LiveAuctionControlRoom({
 
     const handleEnterDemoArena = () => {
       if (!demoReady) return;
-      playSound('auction-start');
+      playSound('button-click');
       setAuction((prev) =>
         prev
           ? {
               ...prev,
+              introPhase: 'briefing',
+              introPoolType: isMarqueeSetCode(prev.currentSetCode ?? '')
+                ? 'marquee'
+                : 'set',
+              introPoolCode: prev.currentSetCode ?? 'A',
+              introCountdownEndsAt: null,
               franchises: prev.franchises.map((f) => ({
                 ...f,
                 participantId: f.id === demoUserFranchiseId ? 'demo-user' : null,
@@ -2485,6 +2665,65 @@ export function LiveAuctionControlRoom({
     setShowExitConfirm(false);
     router.push(exitDestination);
   };
+
+  if (auction.introPhase === 'briefing') {
+    const briefingData = buildPoolBriefingData(auction, catalogPlayers);
+    return (
+      <>
+        <PoolBriefingScreen
+          roomCode={normalizedCode}
+          briefing={briefingData}
+          userFranchise={userFranchise}
+          canStartAuction={isHost}
+          isStarting={isStartingPoolIntro}
+          onStartAuction={handleStartPoolIntro}
+          onInspectPlayer={(p) => setProfilePlayer(p)}
+          onRequestExit={() => setShowExitConfirm(true)}
+        />
+
+        <PlayerProfileModal
+          player={profilePlayer}
+          lotStatus={profileLotState?.status}
+          soldPrice={profileLotState?.soldPrice}
+          soldToFranchise={profileSoldFranchise}
+          currentBid={null}
+          isOpen={Boolean(profilePlayer)}
+          onClose={() => setProfilePlayer(null)}
+        />
+
+        <ConfirmModal
+          isOpen={showExitConfirm}
+          title="EXIT AUCTION?"
+          message={
+            isSinglePlayer
+              ? 'Your solo auction progress is saved on the server. You can resume later from the Solo Setup screen.'
+              : isDemo
+              ? 'Leaving Demo Mode will reset your local practice session.'
+              : 'Are you sure you want to leave the live auction arena? You can rejoin from the room lobby.'
+          }
+          confirmLabel="EXIT AUCTION"
+          cancelLabel="KEEP BROWSING"
+          tone="danger"
+          onConfirm={handleConfirmExit}
+          onCancel={() => setShowExitConfirm(false)}
+        />
+      </>
+    );
+  }
+
+  if (auction.introPhase === 'countdown') {
+    const briefingData = buildPoolBriefingData(auction, catalogPlayers);
+    return (
+      <AuctionCountdownOverlay
+        poolBadge={briefingData.badgeLabel}
+        poolTitle={briefingData.title}
+        playerCount={briefingData.stats.totalPlayers}
+        countdownEndsAt={auction.introCountdownEndsAt ?? null}
+        serverClockOffsetMs={serverClockOffsetMsRef.current}
+        onCountdownComplete={handleCompletePoolIntro}
+      />
+    );
+  }
 
   return (
     <div className="relative min-h-[100dvh] flex flex-col justify-between bg-[#081529] text-white select-none overflow-x-hidden">

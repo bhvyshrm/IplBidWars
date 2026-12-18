@@ -296,6 +296,8 @@ export function mapSessionToAuctionStateSnapshot(
     liveStatus === 'SET_COMPLETED' ||
     liveStatus === 'COMPLETED'
       ? 0
+      : session.introPhase && session.introPhase !== 'none'
+      ? session.auctionTimerDuration
       : session.gameMode === 'single_player' && session.timerExpiresAt
       ? Math.max(
           0,
@@ -333,6 +335,10 @@ export function mapSessionToAuctionStateSnapshot(
     nextAiActionAt: session.nextAiActionAt,
     aiPendingFranchiseId: session.aiPendingFranchiseId,
     timerExpiresAt: session.timerExpiresAt,
+    introPhase: session.introPhase ?? 'none',
+    introPoolType: session.introPoolType ?? null,
+    introPoolCode: session.introPoolCode ?? null,
+    introCountdownEndsAt: session.introCountdownEndsAt ?? null,
     createdAt: session.createdAt,
     status: liveStatus,
     currentSetCode: session.currentSetCode ?? currentPlayer?.setCode ?? null,

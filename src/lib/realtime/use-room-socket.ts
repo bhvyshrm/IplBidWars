@@ -343,11 +343,21 @@ export function useRoomSocket({
   );
 
   const emitStartAuction = useCallback(
-    (setCode?: string) =>
+    (setCode?: string, requirePoolIntro?: boolean) =>
       emitWithAck(
-        (s, cb, sc?: string) =>
-          sc ? s.emit('room:start_auction', { setCode: sc }, cb) : s.emit('room:start_auction', cb),
-        setCode
+        (s, cb, sc?: string, rpi?: boolean) =>
+          sc || rpi
+            ? s.emit(
+                'room:start_auction',
+                {
+                  ...(sc ? { setCode: sc } : {}),
+                  ...(rpi ? { requirePoolIntro: true } : {}),
+                },
+                cb
+              )
+            : s.emit('room:start_auction', cb),
+        setCode,
+        requirePoolIntro
       ),
     [emitWithAck]
   );
@@ -421,16 +431,39 @@ export function useRoomSocket({
   );
 
   const emitEnterSet = useCallback(
-    (setCode: string) =>
+    (setCode: string, requirePoolIntro?: boolean) =>
       emitAuctionWithAck(
-        (s, cb, sc: string) => s.emit('auction:enter_set', { setCode: sc }, cb),
-        setCode
+        (s, cb, sc: string, rpi?: boolean) =>
+          s.emit(
+            'auction:enter_set',
+            { setCode: sc, ...(rpi ? { requirePoolIntro: true } : {}) },
+            cb
+          ),
+        setCode,
+        requirePoolIntro
       ),
     [emitAuctionWithAck]
   );
 
   const emitReauction = useCallback(
-    () => emitAuctionWithAck((s, cb) => s.emit('auction:reauction', cb)),
+    (requirePoolIntro?: boolean) =>
+      emitAuctionWithAck(
+        (s, cb, rpi?: boolean) =>
+          rpi
+            ? s.emit('auction:reauction', { requirePoolIntro: true }, cb)
+            : s.emit('auction:reauction', cb),
+        requirePoolIntro
+      ),
+    [emitAuctionWithAck]
+  );
+
+  const emitStartPoolIntro = useCallback(
+    () => emitAuctionWithAck((s, cb) => s.emit('auction:start_pool_intro', cb)),
+    [emitAuctionWithAck]
+  );
+
+  const emitCompletePoolIntro = useCallback(
+    () => emitAuctionWithAck((s, cb) => s.emit('auction:complete_pool_intro', cb)),
     [emitAuctionWithAck]
   );
 
@@ -459,6 +492,8 @@ export function useRoomSocket({
     emitNextPlayer,
     emitEnterSet,
     emitReauction,
+    emitStartPoolIntro,
+    emitCompletePoolIntro,
     emitPauseAuction,
     emitResumeAuction,
   };

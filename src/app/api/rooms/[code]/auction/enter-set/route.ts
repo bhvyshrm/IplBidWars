@@ -15,6 +15,7 @@ import {
 
 const enterSetSchema = z.object({
   setCode: z.string().trim().min(1, 'Set code is required.').max(4),
+  requirePoolIntro: z.boolean().optional(),
 });
 
 export async function POST(
@@ -37,8 +38,13 @@ export async function POST(
       );
     }
 
-    const { setCode } = await parseJsonBody(request, enterSetSchema);
-    const result = await enterSetInSession(room.id, participant.id, setCode);
+    const { setCode, requirePoolIntro } = await parseJsonBody(
+      request,
+      enterSetSchema
+    );
+    const result = await enterSetInSession(room.id, participant.id, setCode, {
+      requirePoolIntro,
+    });
 
     if (!result.ok) {
       const status =

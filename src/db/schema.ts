@@ -384,6 +384,13 @@ export const auctionSessions = pgTable(
     nextAiActionAt: timestamp('next_ai_action_at', { withTimezone: true }),
     aiPendingFranchiseId: varchar('ai_pending_franchise_id', { length: 32 }),
     timerExpiresAt: timestamp('timer_expires_at', { withTimezone: true }),
+    introPhase: varchar('intro_phase', { length: 24 })
+      .$type<PoolIntroPhase>()
+      .default('none')
+      .notNull(),
+    introPoolType: varchar('intro_pool_type', { length: 24 }).$type<PoolIntroType | null>(),
+    introPoolCode: varchar('intro_pool_code', { length: 16 }),
+    introCountdownEndsAt: timestamp('intro_countdown_ends_at', { withTimezone: true }),
     aiStrategyState: jsonb('ai_strategy_state').$type<SessionAiStrategyState | null>(),
     startedAt: timestamp('started_at', { withTimezone: true })
       .defaultNow()
@@ -851,6 +858,8 @@ export type AuctionSessionStatus =
   | 'set_completed'
   | 'completed';
 export type AuctionPlayerStatus = 'upcoming' | 'active' | 'sold' | 'unsold';
+export type PoolIntroPhase = 'none' | 'briefing' | 'countdown';
+export type PoolIntroType = 'marquee' | 'set' | 'reauction';
 export type GameMode = 'multiplayer' | 'single_player';
 export type AiDifficulty = 'easy' | 'medium' | 'hard';
 export type ParticipantStatus = 'active' | 'idle' | 'paused' | 'completed';

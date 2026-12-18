@@ -33,6 +33,7 @@ export const createSinglePlayerSessionSchema = z.object({
     .min(1)
     .max(2)
     .optional(),
+  requirePoolIntro: z.boolean().optional(),
 });
 
 export const singlePlayerBidSchema = z.object({
@@ -46,6 +47,7 @@ export const singlePlayerPauseSchema = z.object({
 
 export const singlePlayerEnterSetSchema = z.object({
   setCode: z.string().trim().min(1).max(4),
+  requirePoolIntro: z.boolean().optional(),
 });
 
 export const singlePlayerAiTickSchema = z.object({

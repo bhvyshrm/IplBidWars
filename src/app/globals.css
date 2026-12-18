@@ -516,6 +516,65 @@ select:focus-visible {
   animation: sheetSlideUp 0.22s cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
 
+@keyframes broadcastCountdownPop {
+  0% {
+    opacity: 0;
+    transform: scale(1.45);
+    filter: brightness(1.6) drop-shadow(0 0 36px rgba(184, 243, 74, 0.85));
+  }
+  35% {
+    opacity: 1;
+    transform: scale(0.96);
+    filter: brightness(1.15) drop-shadow(0 0 24px rgba(53, 197, 232, 0.75));
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+    filter: brightness(1) drop-shadow(0 0 18px rgba(184, 243, 74, 0.45));
+  }
+}
+
+.animate-countdown-pop {
+  animation: broadcastCountdownPop 0.55s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes countdownHaloRing {
+  0% {
+    opacity: 0.75;
+    transform: scale(0.75);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.65);
+  }
+}
+
+.animate-countdown-ring {
+  animation: countdownHaloRing 0.95s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes biddingBeginSlam {
+  0% {
+    opacity: 0;
+    transform: scale(0.72);
+    letter-spacing: 0.22em;
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.05);
+    letter-spacing: 0.08em;
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+    letter-spacing: 0.06em;
+  }
+}
+
+.animate-bidding-begin {
+  animation: biddingBeginSlam 0.5s cubic-bezier(0.18, 0.89, 0.32, 1.28) forwards;
+}
+
 /* Respect reduced motion preferences */
 @media (prefers-reduced-motion: reduce) {
   *,

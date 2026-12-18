@@ -487,9 +487,13 @@ export function createRoomSocketServer(
         typeof payloadOrAck === 'object' && payloadOrAck?.setCode
           ? payloadOrAck.setCode
           : undefined;
+      const requirePoolIntro =
+        typeof payloadOrAck === 'object' &&
+        payloadOrAck?.requirePoolIntro === true;
       await runAction(socket, ack, async () => {
         const room = await startAuction(roomId, participantId, {
           initialSetCode,
+          requirePoolIntro,
         });
         const redirectUrl = `/auction/${room.code}`;
         const session = await getAuctionSessionByRoomId(room.id);
@@ -573,7 +577,10 @@ export function createRoomSocketServer(
       await runAuctionAction(socket, ack, async () => {
         await verifyParticipantMembershipById(roomId, participantId);
         const setCode = typeof payload?.setCode === 'string' ? payload.setCode : '';
-        const result = await auctionEngine.enterSet(roomId, participantId, setCode);
+        const requirePoolIntro = payload?.requirePoolIntro === true;
+        const result = await auctionEngine.enterSet(roomId, participantId, setCode, {
+          requirePoolIntro,
+        });
         if (!result.ok) {
           socket.emit('room:error', { code: result.code, error: result.error });
           return result;
@@ -583,10 +590,43 @@ export function createRoomSocketServer(
       });
     });
 
-    socket.on('auction:reauction', async (ack) => {
+    socket.on('auction:reauction', async (payloadOrAck, maybeAck) => {
+      const ack =
+        typeof payloadOrAck === 'function' ? payloadOrAck : maybeAck;
+      const requirePoolIntro =
+        typeof payloadOrAck === 'object' &&
+        payloadOrAck?.requirePoolIntro === true;
       await runAuctionAction(socket, ack, async () => {
         await verifyParticipantMembershipById(roomId, participantId);
-        const result = await auctionEngine.reauctionLot(roomId, participantId);
+        const result = await auctionEngine.reauctionLot(roomId, participantId, {
+          requirePoolIntro,
+        });
+        if (!result.ok) {
+          socket.emit('room:error', { code: result.code, error: result.error });
+          return result;
+        }
+        io.to(channel).emit('auction:state', { auction: result.auction });
+        return result;
+      });
+    });
+
+    socket.on('auction:start_pool_intro', async (ack) => {
+      await runAuctionAction(socket, ack, async () => {
+        await verifyParticipantMembershipById(roomId, participantId);
+        const result = await auctionEngine.startPoolIntro(roomId, participantId);
+        if (!result.ok) {
+          socket.emit('room:error', { code: result.code, error: result.error });
+          return result;
+        }
+        io.to(channel).emit('auction:state', { auction: result.auction });
+        return result;
+      });
+    });
+
+    socket.on('auction:complete_pool_intro', async (ack) => {
+      await runAuctionAction(socket, ack, async () => {
+        await verifyParticipantMembershipById(roomId, participantId);
+        const result = await auctionEngine.completePoolIntro(roomId);
         if (!result.ok) {
           socket.emit('room:error', { code: result.code, error: result.error });
           return result;

@@ -247,11 +247,10 @@ function WaitingLobbyContent() {
         setIsStartingAuction(false);
         return;
       }
-      playSound('auction-start');
       saveAuctionLaunchContext(updatedRoom, currentParticipantId);
       router.push(redirectUrl);
     },
-    [currentParticipantId, playSound, router]
+    [currentParticipantId, router]
   );
 
   const {
@@ -775,7 +774,7 @@ function WaitingLobbyContent() {
     setIsStartingAuction(true);
 
     try {
-      const ack = await emitStartAuction(initialSetCode);
+      const ack = await emitStartAuction(initialSetCode, true);
       if (ack) {
         if (!ack.ok) {
           if (ack.code === 'ROOM_ALREADY_STARTED') {
@@ -792,7 +791,7 @@ function WaitingLobbyContent() {
         }
         handleRoomStarting(ack.redirectUrl || `/auction/${room.code}`, ack.room);
       } else {
-        const res = await startAuctionApi(room.code, initialSetCode);
+        const res = await startAuctionApi(room.code, initialSetCode, true);
         handleRoomStarting(res.redirectUrl, res.room);
       }
     } catch (err) {

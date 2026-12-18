@@ -360,6 +360,7 @@ export default function SinglePlayerSetupPage() {
         aiOpponentCount,
         difficulty,
         rulesAcknowledged: true,
+        requirePoolIntro: true,
       });
 
       if (!res?.room?.code || !res?.session?.id || !res?.auction) {
@@ -385,7 +386,7 @@ export default function SinglePlayerSetupPage() {
         // ignore storage errors
       }
 
-      playSound('auction-start');
+      playSound('button-click');
       router.push(`/single-player/${res.room.code}`);
     } catch (err) {
       submittingRef.current = false;

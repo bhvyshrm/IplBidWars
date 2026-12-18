@@ -24,6 +24,8 @@ import {
   type PlayerAuctionTier,
   type PlayerCategoryRole,
   type PlayerRow,
+  type PoolIntroPhase,
+  type PoolIntroType,
   type RoomRow,
   type SessionAiStrategyState,
   type VerifiedPlayerStats,
@@ -341,6 +343,10 @@ export interface PublicAuctionSessionSnapshot {
   nextAiActionAt: string | null;
   aiPendingFranchiseId: string | null;
   timerExpiresAt: string | null;
+  introPhase: PoolIntroPhase;
+  introPoolType: PoolIntroType | null;
+  introPoolCode: string | null;
+  introCountdownEndsAt: string | null;
   createdAt: string;
   startedAt: string;
   serverNow?: string;
@@ -358,8 +364,10 @@ export interface PublicAuctionSessionSnapshot {
 }
 
 export interface InitializeAuctionOptions {
-  /** Optional starting set code (A-N, P) chosen by the host when entering a set. */
+  /** Optional starting set code (A-N, P, MQ) chosen by the host when entering a set. */
   initialSetCode?: string;
+  /** When true, holds the opening pool in server-authoritative `briefing` state until host starts the 5s countdown. */
+  requirePoolIntro?: boolean;
   /** Test-only hook invoked mid-transaction before final status updates to verify rollback. */
   beforeFinalizeForTest?: () => void | Promise<void>;
 }
@@ -527,9 +535,18 @@ export async function initializeAuctionSessionInTx(
   }
 
   const now = nextActivityTimestamp();
-  const initialTimerExpiresAt = isSinglePlayer
-    ? new Date(now.getTime() + room.auctionTimerDuration * 1000)
+  const requirePoolIntro = Boolean(options?.requirePoolIntro);
+  const introPhase: PoolIntroPhase = requirePoolIntro ? 'briefing' : 'none';
+  const introPoolType: PoolIntroType | null = requirePoolIntro
+    ? isMarqueeSetCode(startSetCode)
+      ? 'marquee'
+      : 'set'
     : null;
+  const introPoolCode: string | null = requirePoolIntro ? startSetCode : null;
+  const initialTimerExpiresAt =
+    isSinglePlayer && !requirePoolIntro
+      ? new Date(now.getTime() + room.auctionTimerDuration * 1000)
+      : null;
 
   const [activeSession] = await tx
     .update(auctionSessions)
@@ -537,6 +554,10 @@ export async function initializeAuctionSessionInTx(
       status: 'active',
       stateVersion: 1,
       timerExpiresAt: initialTimerExpiresAt,
+      introPhase,
+      introPoolType,
+      introPoolCode,
+      introCountdownEndsAt: null,
       updatedAt: now,
     })
     .where(eq(auctionSessions.id, createdSession.id))
@@ -554,7 +575,7 @@ export async function initializeAuctionSessionInTx(
     });
   }
 
-  if (isSinglePlayer && activeSession) {
+  if (isSinglePlayer && activeSession && !requirePoolIntro) {
     await syncSinglePlayerAiScheduleInTx(tx, activeSession, {
       playerName: firstPlayer?.fullName,
       playerId: firstPlayer?.id,
@@ -1095,6 +1116,12 @@ export async function buildSessionSnapshot(
     timerExpiresAt: session.timerExpiresAt
       ? session.timerExpiresAt.toISOString()
       : null,
+    introPhase: session.introPhase ?? 'none',
+    introPoolType: session.introPoolType ?? null,
+    introPoolCode: session.introPoolCode ?? null,
+    introCountdownEndsAt: session.introCountdownEndsAt
+      ? session.introCountdownEndsAt.toISOString()
+      : null,
     createdAt: session.createdAt.toISOString(),
     startedAt: session.startedAt.toISOString(),
     serverNow: new Date().toISOString(),
@@ -1313,7 +1340,7 @@ export async function syncSinglePlayerAiScheduleInTx(
     return { nextAiActionAt: null, aiPendingFranchiseId: null };
   }
 
-  if (session.status !== 'active') {
+  if (session.status !== 'active' || (session.introPhase && session.introPhase !== 'none')) {
     await tx
       .update(auctionSessions)
       .set({
@@ -1440,6 +1467,16 @@ export async function resolveCurrentLotInTx(
   session: AuctionSessionRow
 ): Promise<DbMutationResult['resolvedOutcome']> {
   if (session.status !== 'active') {
+    return undefined;
+  }
+  if (session.introPhase === 'briefing') {
+    return undefined;
+  }
+  if (
+    session.introPhase === 'countdown' &&
+    (!session.introCountdownEndsAt ||
+      Date.now() < session.introCountdownEndsAt.getTime())
+  ) {
     return undefined;
   }
 
@@ -1695,6 +1732,17 @@ export async function executeBidInTx(
     allFranchises?: AuctionFranchiseStateRow[];
   }
 ): Promise<DbAuctionResult> {
+  if (session.introPhase && session.introPhase !== 'none') {
+    return {
+      ok: false,
+      code: 'POOL_INTRO_ACTIVE',
+      error:
+        session.introPhase === 'briefing'
+          ? 'Review the player pool briefing and click Start Auction before bidding.'
+          : 'Bidding opens once the 5-second auction countdown finishes.',
+    };
+  }
+
   const passed = session.passedFranchiseIds ?? [];
   if (passed.includes(franchiseState.franchiseId)) {
     return {
@@ -1936,6 +1984,17 @@ export async function executePassInTx(
     activityMetadata?: AuctionActivityMetadata | null;
   }
 ): Promise<DbAuctionResult> {
+  if (session.introPhase && session.introPhase !== 'none') {
+    return {
+      ok: false,
+      code: 'POOL_INTRO_ACTIVE',
+      error:
+        session.introPhase === 'briefing'
+          ? 'Review the player pool briefing and click Start Auction before passing.'
+          : 'Bidding opens once the 5-second auction countdown finishes.',
+    };
+  }
+
   if (session.leadingFranchiseId === caller.franchiseId) {
     return {
       ok: false,
@@ -2058,19 +2117,23 @@ export async function placeBidInSession(
       return { ok: false, code: 'ROOM_NOT_FOUND', error: 'Auction room not found.' };
     }
 
-    const [session] = await tx
+    const [rawSession] = await tx
       .select()
       .from(auctionSessions)
       .where(eq(auctionSessions.roomId, roomId))
       .for('update');
 
-    if (!session) {
+    if (!rawSession) {
       return {
         ok: false,
         code: 'AUCTION_NOT_INITIALIZED',
         error: 'Auction session has not been initialized.',
       };
     }
+
+    let session = rawSession;
+    const reconciled = await reconcilePoolIntroInTx(tx, room, session);
+    session = reconciled;
 
     if (idempotencyKey) {
       const nowMs = Date.now();
@@ -2210,13 +2273,22 @@ export async function passLotInSession(
       return { ok: false, code: 'ROOM_NOT_FOUND', error: 'Room not found.' };
     }
 
-    const [session] = await tx
+    const [rawPassSession] = await tx
       .select()
       .from(auctionSessions)
       .where(eq(auctionSessions.roomId, roomId))
       .for('update');
 
-    if (!session || session.status !== 'active') {
+    if (!rawPassSession) {
+      return {
+        ok: false,
+        code: 'LOT_NOT_ACTIVE',
+        error: 'You can only pass while bidding is active.',
+      };
+    }
+
+    const session = await reconcilePoolIntroInTx(tx, room, rawPassSession);
+    if (session.status !== 'active') {
       return {
         ok: false,
         code: 'LOT_NOT_ACTIVE',
@@ -2664,7 +2736,8 @@ export async function advanceNextPlayerInSession(
 
 export async function reauctionLotInSession(
   roomId: string,
-  participantId: string
+  participantId: string,
+  options?: { requirePoolIntro?: boolean }
 ): Promise<DbAuctionResult> {
   return runDbOperation(
     (db) =>
@@ -2730,8 +2803,12 @@ export async function reauctionLotInSession(
       );
 
     const now = nextActivityTimestamp();
+    const requirePoolIntro = Boolean(options?.requirePoolIntro);
+    const introPhase: PoolIntroPhase = requirePoolIntro ? 'briefing' : 'none';
+    const introPoolType: PoolIntroType | null = requirePoolIntro ? 'reauction' : null;
+    const introPoolCode: string | null = requirePoolIntro ? 'REAUCTION' : null;
     const nextTimerExpiresAt =
-      room.gameMode === 'single_player'
+      room.gameMode === 'single_player' && !requirePoolIntro
         ? new Date(now.getTime() + session.auctionTimerDuration * 1000)
         : null;
 
@@ -2750,6 +2827,10 @@ export async function reauctionLotInSession(
         nextAiActionAt: null,
         aiPendingFranchiseId: null,
         timerExpiresAt: nextTimerExpiresAt,
+        introPhase,
+        introPoolType,
+        introPoolCode,
+        introCountdownEndsAt: null,
         updatedAt: now,
       })
       .where(eq(auctionSessions.id, session.id))
@@ -2771,7 +2852,7 @@ export async function reauctionLotInSession(
       });
     }
 
-    if (room.gameMode === 'single_player' && updatedSession) {
+    if (room.gameMode === 'single_player' && updatedSession && !requirePoolIntro) {
       await syncSinglePlayerAiScheduleInTx(tx, updatedSession, {
         isOverseasPlayer: Boolean(reauctionedPlayer?.isOverseas),
         playerId: reauctionedPlayer?.id,
@@ -2911,7 +2992,8 @@ export async function setPausedInSession(
 export async function enterSetInSession(
   roomId: string,
   participantId: string,
-  rawSetCode: string
+  rawSetCode: string,
+  options?: { requirePoolIntro?: boolean }
 ): Promise<DbAuctionResult> {
   const setCode = rawSetCode.trim().toUpperCase();
   if (!isAuctionRoundSetCode(setCode)) {
@@ -3089,8 +3171,16 @@ export async function enterSetInSession(
     }
 
     const now = nextActivityTimestamp();
+    const requirePoolIntro = Boolean(options?.requirePoolIntro);
+    const introPhase: PoolIntroPhase = requirePoolIntro ? 'briefing' : 'none';
+    const introPoolType: PoolIntroType | null = requirePoolIntro
+      ? isMarqueeSetCode(setCode)
+        ? 'marquee'
+        : 'set'
+      : null;
+    const introPoolCode: string | null = requirePoolIntro ? setCode : null;
     const nextTimerExpiresAt =
-      room.gameMode === 'single_player'
+      room.gameMode === 'single_player' && !requirePoolIntro
         ? new Date(now.getTime() + session.auctionTimerDuration * 1000)
         : null;
 
@@ -3111,6 +3201,10 @@ export async function enterSetInSession(
         nextAiActionAt: null,
         aiPendingFranchiseId: null,
         timerExpiresAt: nextTimerExpiresAt,
+        introPhase,
+        introPoolType,
+        introPoolCode,
+        introCountdownEndsAt: null,
         updatedAt: now,
       })
       .where(eq(auctionSessions.id, session.id))
@@ -3125,7 +3219,7 @@ export async function enterSetInSession(
       message: `Entered Set ${setCode} — ${chosenLot.player.fullName} opened at ${formatCroresShort(Number(chosenLot.auctionPlayer.basePrice))}.`,
     });
 
-    if (room.gameMode === 'single_player' && updatedSession) {
+    if (room.gameMode === 'single_player' && updatedSession && !requirePoolIntro) {
       await syncSinglePlayerAiScheduleInTx(tx, updatedSession, {
         isOverseasPlayer: chosenLot.player.isOverseas,
         playerId: chosenLot.player.id,
@@ -3138,5 +3232,256 @@ export async function enterSetInSession(
     return { ok: true, session: snapshot };
   }),
     { operationName: 'enter-set' }
+  );
+}
+
+export const POOL_INTRO_COUNTDOWN_MS = 5000;
+const FIRST_LOT_THINK_BUFFER_MS = 2500;
+
+/**
+ * Transitions a session out of `countdown` into live `'none'` introPhase,
+ * starting the authoritative lot timer and scheduling the first AI turn with a brief think buffer.
+ */
+export async function completePoolIntroInTx(
+  tx: DbExecutor,
+  room: RoomRow,
+  session: AuctionSessionRow
+): Promise<AuctionSessionRow> {
+  if (session.introPhase === 'none') {
+    return session;
+  }
+
+  const now = new Date();
+  const nextTimerExpiresAt =
+    room.gameMode === 'single_player'
+      ? new Date(now.getTime() + session.auctionTimerDuration * 1000)
+      : null;
+
+  const [updatedSession] = await tx
+    .update(auctionSessions)
+    .set({
+      introPhase: 'none',
+      introPoolType: null,
+      introPoolCode: null,
+      introCountdownEndsAt: null,
+      timerExpiresAt: nextTimerExpiresAt,
+      stateVersion: session.stateVersion + 1,
+      updatedAt: now,
+    })
+    .where(eq(auctionSessions.id, session.id))
+    .returning();
+
+  const effectiveSession = updatedSession ?? {
+    ...session,
+    introPhase: 'none' as PoolIntroPhase,
+    introPoolType: null,
+    introPoolCode: null,
+    introCountdownEndsAt: null,
+    timerExpiresAt: nextTimerExpiresAt,
+  };
+
+  if (room.gameMode === 'single_player') {
+    const [activeLot] = await tx
+      .select({
+        playerId: players.id,
+        fullName: players.fullName,
+        isOverseas: players.isOverseas,
+      })
+      .from(auctionPlayers)
+      .innerJoin(players, eq(auctionPlayers.playerId, players.id))
+      .where(
+        and(
+          eq(auctionPlayers.auctionSessionId, effectiveSession.id),
+          eq(auctionPlayers.sequenceNumber, effectiveSession.currentLotSequence)
+        )
+      );
+
+    await syncSinglePlayerAiScheduleInTx(tx, effectiveSession, {
+      isOverseasPlayer: Boolean(activeLot?.isOverseas),
+      playerId: activeLot?.playerId,
+      playerName: activeLot?.fullName,
+      overrideDelayMs: FIRST_LOT_THINK_BUFFER_MS,
+      logConsidering: true,
+    });
+  }
+
+  return effectiveSession;
+}
+
+/**
+ * Automatically completes an expired 5-second server countdown so refreshes/reconnects
+ * after countdown completion resume directly into live bidding without restarting.
+ */
+export async function reconcilePoolIntroInTx(
+  tx: DbExecutor,
+  room: RoomRow,
+  session: AuctionSessionRow
+): Promise<AuctionSessionRow> {
+  if (
+    session.introPhase === 'countdown' &&
+    session.introCountdownEndsAt &&
+    Date.now() >= session.introCountdownEndsAt.getTime()
+  ) {
+    return completePoolIntroInTx(tx, room, session);
+  }
+  return session;
+}
+
+/**
+ * Starts the server-authoritative 5-second countdown for the active pool briefing.
+ * Idempotent if already in `countdown` (double-click protection).
+ */
+export async function startPoolIntroCountdownInSession(
+  roomId: string,
+  participantId: string
+): Promise<DbAuctionResult> {
+  return runDbOperation(
+    (db) =>
+      db.transaction(async (tx) => {
+        const [room] = await tx.select().from(rooms).where(eq(rooms.id, roomId));
+        if (!room) {
+          return { ok: false, code: 'ROOM_NOT_FOUND', error: 'Room not found.' };
+        }
+
+        if (room.hostParticipantId !== participantId) {
+          return {
+            ok: false,
+            code: 'FORBIDDEN',
+            error: 'Only the host can start the auction countdown.',
+          };
+        }
+
+        const [session] = await tx
+          .select()
+          .from(auctionSessions)
+          .where(eq(auctionSessions.roomId, roomId))
+          .for('update');
+
+        if (!session) {
+          return {
+            ok: false,
+            code: 'AUCTION_NOT_INITIALIZED',
+            error: 'Auction session has not been initialized.',
+          };
+        }
+
+        const reconciled = await reconcilePoolIntroInTx(tx, room, session);
+
+        if (reconciled.introPhase === 'none') {
+          const snapshot = (await buildSessionSnapshot(tx, room))!;
+          return { ok: true, session: snapshot, deduplicated: true };
+        }
+
+        if (reconciled.introPhase === 'countdown') {
+          // Double-click protection: return existing countdown without resetting endsAt
+          const snapshot = (await buildSessionSnapshot(tx, room))!;
+          return { ok: true, session: snapshot, deduplicated: true };
+        }
+
+        const now = new Date();
+        const countdownEndsAt = new Date(now.getTime() + POOL_INTRO_COUNTDOWN_MS);
+
+        await tx
+          .update(auctionSessions)
+          .set({
+            introPhase: 'countdown',
+            introCountdownEndsAt: countdownEndsAt,
+            timerExpiresAt: null,
+            nextAiActionAt: null,
+            aiPendingFranchiseId: null,
+            stateVersion: reconciled.stateVersion + 1,
+            updatedAt: now,
+          })
+          .where(eq(auctionSessions.id, reconciled.id));
+
+        const snapshot = (await buildSessionSnapshot(tx, room))!;
+        return { ok: true, session: snapshot };
+      }),
+    { operationName: 'start-pool-intro-countdown' }
+  );
+}
+
+/**
+ * Completes the 5-second countdown once elapsed and transitions into live auction bidding.
+ * Idempotent if already completed. Rejects premature completion before countdown expires.
+ */
+export async function completePoolIntroCountdownInSession(
+  roomId: string,
+  options?: { forceComplete?: boolean }
+): Promise<DbAuctionResult> {
+  return runDbOperation(
+    (db) =>
+      db.transaction(async (tx) => {
+        const [room] = await tx.select().from(rooms).where(eq(rooms.id, roomId));
+        if (!room) {
+          return { ok: false, code: 'ROOM_NOT_FOUND', error: 'Room not found.' };
+        }
+
+        const [session] = await tx
+          .select()
+          .from(auctionSessions)
+          .where(eq(auctionSessions.roomId, roomId))
+          .for('update');
+
+        if (!session) {
+          return {
+            ok: false,
+            code: 'AUCTION_NOT_INITIALIZED',
+            error: 'Auction session has not been initialized.',
+          };
+        }
+
+        if (session.introPhase === 'none') {
+          const snapshot = (await buildSessionSnapshot(tx, room))!;
+          return { ok: true, session: snapshot, deduplicated: true };
+        }
+
+        if (session.introPhase === 'briefing') {
+          return {
+            ok: false,
+            code: 'COUNTDOWN_NOT_STARTED',
+            error: 'Click Start Auction to begin the 5-second countdown first.',
+          };
+        }
+
+        const nowMs = Date.now();
+        if (
+          !options?.forceComplete &&
+          session.introCountdownEndsAt &&
+          nowMs < session.introCountdownEndsAt.getTime() - 250
+        ) {
+          return {
+            ok: false,
+            code: 'COUNTDOWN_IN_PROGRESS',
+            error: 'Auction countdown is still in progress.',
+          };
+        }
+
+        await completePoolIntroInTx(tx, room, session);
+        const snapshot = (await buildSessionSnapshot(tx, room))!;
+        return { ok: true, session: snapshot };
+      }),
+    { operationName: 'complete-pool-intro-countdown' }
+  );
+}
+
+export async function reconcilePoolIntroByRoomId(
+  roomId: string
+): Promise<PublicAuctionSessionSnapshot | null> {
+  return runDbOperation(
+    (db) =>
+      db.transaction(async (tx) => {
+        const [room] = await tx.select().from(rooms).where(eq(rooms.id, roomId));
+        if (!room) return null;
+        const [session] = await tx
+          .select()
+          .from(auctionSessions)
+          .where(eq(auctionSessions.roomId, roomId))
+          .for('update');
+        if (!session) return null;
+        await reconcilePoolIntroInTx(tx, room, session);
+        return buildSessionSnapshot(tx, room);
+      }),
+    { operationName: 'reconcile-pool-intro' }
   );
 }

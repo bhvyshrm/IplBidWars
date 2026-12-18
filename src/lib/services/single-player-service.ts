@@ -32,6 +32,7 @@ import {
   buildSessionSnapshot,
   getAuctionSessionByRoomCode,
   initializeAuctionSessionInTx,
+  reconcilePoolIntroByRoomId,
   resolveCurrentLotInSession,
   type PublicAuctionSessionSnapshot,
 } from '@/lib/services/auction-service';
@@ -274,7 +275,10 @@ export async function createSinglePlayerSession(
           updatedRoom,
           allParticipants,
           humanParticipant.id,
-          { initialSetCode: input.initialSetCode }
+          {
+            initialSetCode: input.initialSetCode,
+            requirePoolIntro: input.requirePoolIntro,
+          }
         );
 
         const [startedRoom] = await tx
@@ -387,6 +391,19 @@ export async function getSinglePlayerSessionState(
       'Single-player auction session was not found.',
       404
     );
+  }
+
+  // Reconcile expired 5-second pool intro countdowns server-side on refresh/reconnect
+  if (
+    session.status === 'active' &&
+    session.introPhase === 'countdown' &&
+    session.introCountdownEndsAt &&
+    Date.now() >= Date.parse(session.introCountdownEndsAt)
+  ) {
+    const reconciled = await reconcilePoolIntroByRoomId(room.id);
+    if (reconciled) {
+      session = reconciled;
+    }
   }
 
   // Reconcile expired lot timers server-side on refresh/reconnect so stale countdowns resolve atomically

@@ -84,7 +84,9 @@ export interface ClientToServerEvents {
     ack?: (res: SocketAck) => void
   ) => void;
   'room:start_auction': (
-    payloadOrAck?: { setCode?: string } | ((res: SocketAck) => void),
+    payloadOrAck?:
+      | { setCode?: string; requirePoolIntro?: boolean }
+      | ((res: SocketAck) => void),
     ack?: (res: SocketAck) => void
   ) => void;
   'auction:sync': (ack?: (res: AuctionSocketAck) => void) => void;
@@ -95,10 +97,15 @@ export interface ClientToServerEvents {
   'auction:pass': (ack?: (res: AuctionSocketAck) => void) => void;
   'auction:next_player': (ack?: (res: AuctionSocketAck) => void) => void;
   'auction:enter_set': (
-    payload: { setCode: string },
+    payload: { setCode: string; requirePoolIntro?: boolean },
     ack?: (res: AuctionSocketAck) => void
   ) => void;
-  'auction:reauction': (ack?: (res: AuctionSocketAck) => void) => void;
+  'auction:reauction': (
+    payloadOrAck?: { requirePoolIntro?: boolean } | ((res: AuctionSocketAck) => void),
+    ack?: (res: AuctionSocketAck) => void
+  ) => void;
+  'auction:start_pool_intro': (ack?: (res: AuctionSocketAck) => void) => void;
+  'auction:complete_pool_intro': (ack?: (res: AuctionSocketAck) => void) => void;
   'auction:pause': (ack?: (res: AuctionSocketAck) => void) => void;
   'auction:resume': (ack?: (res: AuctionSocketAck) => void) => void;
 }

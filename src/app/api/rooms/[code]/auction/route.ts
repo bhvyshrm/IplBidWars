@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getAuctionSessionByRoomCode } from '@/lib/services/auction-service';
+import {
+  getAuctionSessionByRoomCode,
+  reconcilePoolIntroByRoomId,
+} from '@/lib/services/auction-service';
 import { getRoomByCode, RoomServiceError } from '@/lib/services/room-service';
 import { getSessionTokenFromRequest, handleApiError } from '@/lib/api/route-helpers';
 
@@ -20,7 +23,19 @@ export async function GET(
       );
     }
 
-    const result = await getAuctionSessionByRoomCode(code);
+    let result = await getAuctionSessionByRoomCode(code);
+    if (
+      result.session &&
+      result.session.status === 'active' &&
+      result.session.introPhase === 'countdown' &&
+      result.session.introCountdownEndsAt &&
+      Date.now() >= Date.parse(result.session.introCountdownEndsAt)
+    ) {
+      const reconciled = await reconcilePoolIntroByRoomId(room.id);
+      if (reconciled) {
+        result = { ...result, session: reconciled };
+      }
+    }
 
     return NextResponse.json({
       initialized: Boolean(result.session),

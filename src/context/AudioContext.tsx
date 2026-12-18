@@ -23,6 +23,10 @@ interface AudioContextValue {
   playMusic: (track: MusicTrackKey) => void;
   stopMusic: (fadeDurationMs?: number) => void;
   stopCountdown: () => void;
+  startCrowdAmbience: () => void;
+  stopCrowdAmbience: () => void;
+  playBroadcastCountdownTick: (remaining: number) => void;
+  playOpeningAnnouncement: () => void;
   toggleMute: () => void;
   unlockAudio: () => void;
   isSettingsOpen: boolean;
@@ -83,6 +87,22 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
     audioManager.stopCountdown();
   }, []);
 
+  const startCrowdAmbience = useCallback(() => {
+    audioManager.startCrowdAmbience();
+  }, []);
+
+  const stopCrowdAmbience = useCallback(() => {
+    audioManager.stopCrowdAmbience();
+  }, []);
+
+  const playBroadcastCountdownTick = useCallback((remaining: number) => {
+    audioManager.playBroadcastCountdownTick(remaining);
+  }, []);
+
+  const playOpeningAnnouncement = useCallback(() => {
+    audioManager.playOpeningAnnouncement();
+  }, []);
+
   // Unlock Audio
   const unlockAudio = useCallback(() => {
     audioManager.unlockAudio();
@@ -131,6 +151,10 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
         playMusic,
         stopMusic,
         stopCountdown,
+        startCrowdAmbience,
+        stopCrowdAmbience,
+        playBroadcastCountdownTick,
+        playOpeningAnnouncement,
         toggleMute,
         unlockAudio,
         isSettingsOpen,

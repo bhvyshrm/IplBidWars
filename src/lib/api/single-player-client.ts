@@ -91,19 +91,39 @@ export function singlePlayerNextPlayerApi(
 
 export function singlePlayerEnterSetApi(
   code: string,
-  setCode: string
+  setCode: string,
+  requirePoolIntro = false
 ): Promise<SinglePlayerMutationResponse> {
   return requestJson<SinglePlayerMutationResponse>(
     `/api/single-player/${encodeURIComponent(code.toUpperCase())}/enter-set`,
-    { method: 'POST', body: JSON.stringify({ setCode }) }
+    { method: 'POST', body: JSON.stringify({ setCode, requirePoolIntro }) }
   );
 }
 
 export function singlePlayerReauctionApi(
-  code: string
+  code: string,
+  requirePoolIntro = false
 ): Promise<SinglePlayerMutationResponse> {
   return requestJson<SinglePlayerMutationResponse>(
     `/api/single-player/${encodeURIComponent(code.toUpperCase())}/reauction`,
+    { method: 'POST', body: JSON.stringify({ requirePoolIntro }) }
+  );
+}
+
+export function singlePlayerStartPoolIntroApi(
+  code: string
+): Promise<SinglePlayerMutationResponse> {
+  return requestJson<SinglePlayerMutationResponse>(
+    `/api/single-player/${encodeURIComponent(code.toUpperCase())}/pool-intro/start`,
+    { method: 'POST', body: '{}' }
+  );
+}
+
+export function singlePlayerCompletePoolIntroApi(
+  code: string
+): Promise<SinglePlayerMutationResponse> {
+  return requestJson<SinglePlayerMutationResponse>(
+    `/api/single-player/${encodeURIComponent(code.toUpperCase())}/pool-intro/complete`,
     { method: 'POST', body: '{}' }
   );
 }

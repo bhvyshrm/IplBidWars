@@ -1,5 +1,6 @@
 import type { PublicRoomSnapshot } from '@/lib/services/room-service';
 import type { PublicAuctionSessionSnapshot } from '@/lib/services/auction-service';
+import type { AuctionStateSnapshot } from '@/lib/realtime/auction-types';
 import type {
   CreateRoomInput,
   JoinRoomInput,
@@ -240,27 +241,61 @@ export function leaveRoomApi(code: string): Promise<{
 
 export function startAuctionApi(
   code: string,
-  setCode?: string
+  setCode?: string,
+  requirePoolIntro = false
 ): Promise<{
   room: PublicRoomSnapshot;
   redirectUrl: string;
 }> {
   return requestJson(
     `/api/rooms/${encodeURIComponent(code.toUpperCase())}/start`,
-    { method: 'POST', body: JSON.stringify(setCode ? { setCode } : {}) }
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        ...(setCode ? { setCode } : {}),
+        ...(requirePoolIntro ? { requirePoolIntro: true } : {}),
+      }),
+    }
   );
 }
 
 export function enterSetApi(
   code: string,
-  setCode: string
+  setCode: string,
+  requirePoolIntro = false
 ): Promise<{
   ok: true;
   session: PublicAuctionSessionSnapshot;
 }> {
   return requestJson(
     `/api/rooms/${encodeURIComponent(code.toUpperCase())}/auction/enter-set`,
-    { method: 'POST', body: JSON.stringify({ setCode }) }
+    { method: 'POST', body: JSON.stringify({ setCode, requirePoolIntro }) }
+  );
+}
+
+export function startRoomPoolIntroApi(
+  code: string
+): Promise<{
+  ok: true;
+  session: PublicAuctionSessionSnapshot;
+  auction: AuctionStateSnapshot;
+}> {
+  return requestJson(
+    `/api/rooms/${encodeURIComponent(code.toUpperCase())}/auction/pool-intro/start`,
+    { method: 'POST', body: '{}' }
+  );
+}
+
+export function completeRoomPoolIntroApi(
+  code: string
+): Promise<{
+  ok: true;
+  session: PublicAuctionSessionSnapshot;
+  auction: AuctionStateSnapshot;
+}> {
+  return requestJson(
+    `/api/rooms/${encodeURIComponent(code.toUpperCase())}/auction/pool-intro/complete`,
+    { method: 'POST', body: '{}' }
   );
 }
 

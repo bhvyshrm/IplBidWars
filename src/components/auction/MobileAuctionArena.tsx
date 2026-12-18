@@ -25,11 +25,13 @@ import {
   Play,
   SkipForward,
   Sliders,
+  Smartphone,
   Swords,
   Users,
   Wallet,
   Wifi,
   WifiOff,
+  X,
 } from 'lucide-react';
 import type { Player } from '@/lib/types';
 import type {
@@ -141,6 +143,7 @@ export function MobileAuctionArena({
   const [showScoutSheet, setShowScoutSheet] = useState(false);
   const [showMenuSheet, setShowMenuSheet] = useState(false);
   const [landscapeFeedTab, setLandscapeFeedTab] = useState<'feed' | 'upcoming'>('feed');
+  const [showRotateTip, setShowRotateTip] = useState(true);
   const [flashKey, setFlashKey] = useState(0);
   const [bidCooldownActive, setBidCooldownActive] = useState(false);
   const bidCooldownTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -291,7 +294,7 @@ export function MobileAuctionArena({
       {/* ================================================= */}
       {/* A. COMPACT MOBILE TOP HEADER                      */}
       {/* ================================================= */}
-      <header className="sticky top-0 z-30 bg-[#06152A]/95 border-b border-white/15 backdrop-blur-md pt-[max(0.35rem,env(safe-area-inset-top))]">
+      <header className="sticky top-0 z-30 bg-[#06152A]/95 border-b border-white/15 backdrop-blur-md pt-[max(0.35rem,env(safe-area-inset-top))] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
         <div className="px-2.5 py-2 flex items-center justify-between gap-2">
           {/* Left: Back / Exit with Confirmation */}
           <button
@@ -418,6 +421,24 @@ export function MobileAuctionArena({
           isDemo || isSinglePlayer ? 'pb-[168px]' : 'pb-[132px]'
         }`}
       >
+        {showRotateTip && (
+          <div className="sm:hidden flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-[#0D2544]/95 border border-[#35C5E8]/40 text-[11px] font-game text-[#9CE7FA]">
+            <div className="flex items-center gap-2 min-w-0">
+              <Smartphone className="w-3.5 h-3.5 text-[#FFC94A] shrink-0 rotate-90" />
+              <span className="truncate">
+                Rotate to landscape for the best live arena view.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowRotateTip(false)}
+              className="p-0.5 text-white/60 hover:text-white shrink-0 cursor-pointer"
+              aria-label="Dismiss rotate suggestion"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
         {/* C. CURRENT PLAYER SECTION (Hero Central Focus) */}
         <section
           aria-label="Current Player on the Block"
@@ -493,6 +514,7 @@ export function MobileAuctionArena({
                 playerTier={activePlayer.playerTier}
                 cappedStatus={activePlayer.cappedStatus}
                 avatarConfig={activePlayer.avatarConfig}
+                profileImageUrl={activePlayer.profileImageUrl}
                 accentColor={activePlayer.accentColor}
                 size="md"
                 isOverseas={activePlayer.isOverseas}
@@ -1007,7 +1029,7 @@ export function MobileAuctionArena({
       {/* ================================================= */}
       {/* LANDSCAPE MOBILE ARENA (Visible in Landscape)     */}
       {/* ================================================= */}
-      <main className="hidden landscape:grid lg:hidden grid-cols-12 gap-2.5 px-3 py-2 flex-1 min-h-0 overflow-y-auto pb-[max(0.5rem,env(safe-area-inset-bottom))]">
+      <main className="hidden landscape:grid lg:hidden grid-cols-12 gap-2.5 py-2 flex-1 min-h-0 overflow-y-auto pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] pb-[max(0.5rem,env(safe-area-inset-bottom))]">
         {/* Left Column (7 cols): Player Stage + Compact Feed/Queue */}
         <div className="col-span-7 flex flex-col gap-2 min-w-0">
           <div
@@ -1022,6 +1044,7 @@ export function MobileAuctionArena({
                 playerTier={activePlayer.playerTier}
                 cappedStatus={activePlayer.cappedStatus}
                 avatarConfig={activePlayer.avatarConfig}
+                profileImageUrl={activePlayer.profileImageUrl}
                 accentColor={activePlayer.accentColor}
                 size="md"
                 isOverseas={activePlayer.isOverseas}

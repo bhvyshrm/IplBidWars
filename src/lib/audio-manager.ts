@@ -86,6 +86,12 @@ class AudioManager {
   private activeHighlightAudio: HTMLAudioElement | null = null;
   private lastHighlightKey: SoundEffectKey | null = null;
   private lastHighlightTime = 0;
+  private webAudioCtx: AudioContext | null = null;
+  private crowdNodes: {
+    source: AudioBufferSourceNode;
+    gain: GainNode;
+    lfo: OscillatorNode;
+  } | null = null;
   private listeners: Set<(settings: AudioSettings) => void> = new Set();
 
   private constructor() {
@@ -147,6 +153,18 @@ class AudioManager {
       } else if (this.isUnlocked && this.currentMusicAudio.paused) {
         this.currentMusicAudio.play().catch(() => {});
       }
+    }
+
+    if (this.settings.masterMuted || !this.settings.sfxEnabled) {
+      this.stopCountdown();
+      this.stopCrowdAmbience();
+    } else if (this.crowdNodes && this.webAudioCtx) {
+      const target = this.getEffectiveSfxVolume() * 0.14;
+      this.crowdNodes.gain.gain.setTargetAtTime(
+        target,
+        this.webAudioCtx.currentTime,
+        0.08
+      );
     }
   }
 
@@ -318,6 +336,7 @@ class AudioManager {
   // --- Sound Effects System ---
   public playSound(key: SoundEffectKey, options?: { volumeMultiplier?: number }): void {
     if (typeof window === 'undefined') return;
+    if (!this.isUnlocked) return;
 
     const baseEffectiveVolume = this.getEffectiveSfxVolume();
     if (baseEffectiveVolume <= 0) return;
@@ -436,6 +455,144 @@ class AudioManager {
         // ignore
       }
       this.activeCountdownAudio = null;
+    }
+  }
+
+  private getOrCreateWebAudioContext(): AudioContext | null {
+    if (typeof window === 'undefined' || !this.isUnlocked) return null;
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext })
+        .webkitAudioContext;
+    if (!AudioCtx) return null;
+    if (!this.webAudioCtx || this.webAudioCtx.state === 'closed') {
+      this.webAudioCtx = new AudioCtx();
+    }
+    if (this.webAudioCtx.state === 'suspended') {
+      this.webAudioCtx.resume().catch(() => {});
+    }
+    return this.webAudioCtx;
+  }
+
+  /**
+   * Starts subtle Web Audio stadium crowd atmosphere during the pre-auction countdown.
+   * Safe when muted or before user interaction; always cleans up via stopCrowdAmbience().
+   */
+  public startCrowdAmbience(): void {
+    if (typeof window === 'undefined' || !this.isUnlocked) return;
+    const vol = this.getEffectiveSfxVolume();
+    if (vol <= 0 || this.crowdNodes) return;
+
+    try {
+      const ctx = this.getOrCreateWebAudioContext();
+      if (!ctx) return;
+
+      const sampleRate = ctx.sampleRate;
+      const bufferLength = sampleRate * 2;
+      const buffer = ctx.createBuffer(1, bufferLength, sampleRate);
+      const data = buffer.getChannelData(0);
+      let b0 = 0;
+      let b1 = 0;
+      let b2 = 0;
+      for (let i = 0; i < bufferLength; i++) {
+        const white = Math.random() * 2 - 1;
+        b0 = 0.997 * b0 + white * 0.029;
+        b1 = 0.985 * b1 + white * 0.032;
+        b2 = 0.95 * b2 + white * 0.048;
+        data[i] = (b0 + b1 + b2) * 0.32;
+      }
+
+      const source = ctx.createBufferSource();
+      source.buffer = buffer;
+      source.loop = true;
+
+      const bandpass = ctx.createBiquadFilter();
+      bandpass.type = 'bandpass';
+      bandpass.frequency.value = 520;
+      bandpass.Q.value = 0.7;
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(
+        Math.max(0.01, vol * 0.14),
+        ctx.currentTime + 0.6
+      );
+
+      const lfo = ctx.createOscillator();
+      const lfoGain = ctx.createGain();
+      lfo.frequency.value = 0.45;
+      lfoGain.gain.value = 0.03 * vol;
+      lfo.connect(lfoGain);
+      lfoGain.connect(gain.gain);
+
+      source.connect(bandpass);
+      bandpass.connect(gain);
+      gain.connect(ctx.destination);
+
+      source.start();
+      lfo.start();
+      this.crowdNodes = { source, gain, lfo };
+    } catch {
+      // Ignore Web Audio errors on restricted devices
+    }
+  }
+
+  public stopCrowdAmbience(): void {
+    if (!this.crowdNodes) return;
+    const { source, gain, lfo } = this.crowdNodes;
+    this.crowdNodes = null;
+    try {
+      if (this.webAudioCtx && this.webAudioCtx.state === 'running') {
+        gain.gain.setTargetAtTime(0.0001, this.webAudioCtx.currentTime, 0.08);
+      }
+      setTimeout(() => {
+        try {
+          source.stop();
+          lfo.stop();
+          source.disconnect();
+          lfo.disconnect();
+          gain.disconnect();
+        } catch {
+          // ignore cleanup errors
+        }
+      }, 150);
+    } catch {
+      // ignore
+    }
+  }
+
+  public playBroadcastCountdownTick(remaining: number): void {
+    if (typeof window === 'undefined' || !this.isUnlocked) return;
+    if (this.getEffectiveSfxVolume() <= 0) return;
+    this.playSound(remaining <= 2 ? 'countdown-urgent' : 'countdown-tick', {
+      volumeMultiplier: 0.85,
+    });
+  }
+
+  public playOpeningAnnouncement(): void {
+    if (typeof window === 'undefined' || !this.isUnlocked) return;
+    const vol = this.getEffectiveSfxVolume();
+    if (vol <= 0) return;
+    this.playSound('auction-start', { volumeMultiplier: 0.9 });
+    try {
+      const ctx = this.getOrCreateWebAudioContext();
+      if (!ctx) return;
+      const now = ctx.currentTime;
+      [523.25, 659.25, 783.99].forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(freq, now + idx * 0.06);
+        g.gain.setValueAtTime(0.0001, now + idx * 0.06);
+        g.gain.linearRampToValueAtTime(vol * 0.08, now + idx * 0.06 + 0.03);
+        g.gain.exponentialRampToValueAtTime(0.0001, now + idx * 0.06 + 0.42);
+        osc.connect(g);
+        g.connect(ctx.destination);
+        osc.start(now + idx * 0.06);
+        osc.stop(now + idx * 0.06 + 0.45);
+      });
+    } catch {
+      // ignore
     }
   }
 

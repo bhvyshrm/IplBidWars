@@ -2,6 +2,8 @@ import type {
   AiDifficulty,
   AuctionActivityMetadata,
   GameMode,
+  PoolIntroPhase,
+  PoolIntroType,
 } from '@/db/schema';
 import type { Player } from '@/lib/types';
 
@@ -210,6 +212,10 @@ export interface AuctionStateSnapshot {
   nextAiActionAt?: string | null;
   aiPendingFranchiseId?: string | null;
   timerExpiresAt?: string | null;
+  introPhase?: PoolIntroPhase;
+  introPoolType?: PoolIntroType | null;
+  introPoolCode?: string | null;
+  introCountdownEndsAt?: string | null;
   createdAt?: string;
   status: LiveAuctionStatus;
   currentSetCode: string | null;
