@@ -531,7 +531,7 @@ export async function initializeAuctionSessionInTx(
     : null;
   const introPoolCode: string | null = requirePoolIntro ? startSetCode : null;
   const initialTimerExpiresAt =
-    isSinglePlayer && !requirePoolIntro
+    !requirePoolIntro
       ? new Date(now.getTime() + room.auctionTimerDuration * 1000)
       : null;
 
@@ -2985,10 +2985,9 @@ export async function advanceNextPlayerInSession(
       }
 
       const now = nextActivityTimestamp();
-      const nextTimerExpiresAt =
-        room.gameMode === 'single_player'
-          ? new Date(now.getTime() + session.auctionTimerDuration * 1000)
-          : null;
+      const nextTimerExpiresAt = new Date(
+        now.getTime() + session.auctionTimerDuration * 1000
+      );
 
       const [updatedSession] = await tx
         .update(auctionSessions)
@@ -3195,7 +3194,7 @@ export async function reauctionLotInSession(
     const introPoolType: PoolIntroType | null = requirePoolIntro ? 'reauction' : null;
     const introPoolCode: string | null = requirePoolIntro ? 'REAUCTION' : null;
     const nextTimerExpiresAt =
-      room.gameMode === 'single_player' && !requirePoolIntro
+      !requirePoolIntro
         ? new Date(now.getTime() + session.auctionTimerDuration * 1000)
         : null;
 
@@ -3310,10 +3309,9 @@ export async function setPausedInSession(
       });
     } else if (!paused && session.status === 'paused') {
       const now = nextActivityTimestamp();
-      const nextTimerExpiresAt =
-        room.gameMode === 'single_player'
-          ? new Date(now.getTime() + session.auctionTimerDuration * 1000)
-          : null;
+      const nextTimerExpiresAt = new Date(
+        now.getTime() + session.auctionTimerDuration * 1000
+      );
 
       const [resumedSession] = await tx
         .update(auctionSessions)

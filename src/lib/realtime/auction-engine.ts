@@ -355,7 +355,7 @@ export class AuctionEngineManager {
         mapped.status === 'SET_COMPLETED' ||
         mapped.status === 'COMPLETED'
         ? 0
-        : mapped.timerDuration
+        : mapped.remainingSeconds
       : entry.state.remainingSeconds;
     const hammerStage = options?.resetTimer
       ? mapped.status === 'SOLD'
