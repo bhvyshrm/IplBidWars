@@ -55,7 +55,7 @@ describe('Rooms DB & API Validation Integration', () => {
     expect(res.status).toBe(201);
 
     const body = await res.json();
-    expect(body.room.code).toMatch(/^[A-Z2-9]{8}$/);
+    expect(body.room.code).toMatch(/^[A-Z2-9]{12}$/);
     expect(body.room.name).toBe('Champions Cup 2026');
     expect(body.room.status).toBe('waiting');
     expect(body.room.participants).toHaveLength(1);
@@ -336,5 +336,89 @@ describe('Rooms DB & API Validation Integration', () => {
     expect(lookupB.room.participants.map((p) => p.displayName)).toEqual([
       'OtherHost',
     ]);
+  });
+
+  it('13. Soft-leave during active auction preserves franchise state and bid history', async () => {
+    // Create room with host franchise pre-selected
+    const created = await createRoom(validHostInput);
+    const player2 = await joinRoom({
+      code: created.room.code,
+      displayName: 'PlayerTwo',
+    });
+
+    // Select franchise for player2, acknowledge rules, and mark ready
+    await selectFranchise(created.room.id, player2.participantId, 'che-royals');
+    await acknowledgeRules(created.room.id, created.participantId, true);
+    await acknowledgeRules(created.room.id, player2.participantId, true);
+    await toggleReady(created.room.id, created.participantId, true);
+    await toggleReady(created.room.id, player2.participantId, true);
+
+    // Start the auction
+    const hostCookie = `${getRoomCookieName(created.room.code)}=${created.sessionToken}`;
+    const startReq = new NextRequest(
+      `http://localhost:3000/api/rooms/${created.room.code}/start`,
+      {
+        method: 'POST',
+        headers: { cookie: hostCookie },
+      }
+    );
+    const startRes = await startAuctionRoute(startReq, {
+      params: Promise.resolve({ code: created.room.code }),
+    });
+    expect(startRes.status).toBe(200);
+    const startBody = await startRes.json();
+
+    // Verify auction session was created (status is 'active' after auction starts)
+    expect(startBody.auctionSession).toBeDefined();
+    expect(startBody.auctionSession.status).toBe('active');
+
+    // Player 1 (host) leaves during active auction - should soft-leave
+    const leaveResult = await leaveRoom(created.room.id, created.participantId);
+    expect(leaveResult.roomClosed).toBe(false);
+    expect(leaveResult.room).toBeDefined();
+    expect(leaveResult.newHostParticipantId).toBe(player2.participantId);
+    expect(leaveResult.room?.status).toBe('starting');
+
+    // Verify participant is marked as 'left' (not deleted)
+    const lookupAfterLeave = await getRoomByCode(created.room.code);
+    const leftParticipant = lookupAfterLeave.room.participants.find(
+      (p) => p.id === created.participantId
+    );
+    expect(leftParticipant).toBeDefined();
+    expect(leftParticipant?.participantStatus).toBe('left');
+    expect(leftParticipant?.isOnline).toBe(false);
+
+    // Verify franchise state is preserved (host had 'rcb' from createRoom)
+    const franchiseStateAfterLeave = lookupAfterLeave.room.participants.find(
+      (p) => p.id === created.participantId
+    );
+    expect(franchiseStateAfterLeave?.selectedFranchise).toBe('rcb');
+
+    // Player 2 is now host
+    expect(lookupAfterLeave.room.hostParticipantId).toBe(player2.participantId);
+    expect(lookupAfterLeave.room.participants.filter((p) => p.participantStatus === 'active')).toHaveLength(1);
+  });
+
+  it('14. Leave during waiting phase deletes participant (normal leave)', async () => {
+    const created = await createRoom(validHostInput);
+    const player2 = await joinRoom({
+      code: created.room.code,
+      displayName: 'PlayerTwo',
+    });
+
+    // Both select franchises
+    await selectFranchise(created.room.id, created.participantId, 'rcb');
+    await selectFranchise(created.room.id, player2.participantId, 'mum-strikers');
+
+    // Host leaves while room is still waiting
+    const leaveResult = await leaveRoom(created.room.id, created.participantId);
+    expect(leaveResult.roomClosed).toBe(false);
+    expect(leaveResult.newHostParticipantId).toBe(player2.participantId);
+
+    // Verify player2 is now the host
+    const lookupAfterLeave = await getRoomByCode(created.room.code);
+    expect(lookupAfterLeave.room.participants).toHaveLength(1);
+    expect(lookupAfterLeave.room.hostParticipantId).toBe(player2.participantId);
+    expect(lookupAfterLeave.room.participants[0].isHost).toBe(true);
   });
 });

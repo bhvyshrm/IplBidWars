@@ -39,7 +39,7 @@ import { normalizeFranchiseId } from '@/lib/franchises';
 
 // Unambiguous uppercase alphanumeric characters (excludes 0/O/1/I)
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-const ROOM_CODE_LENGTH = 8;
+const ROOM_CODE_LENGTH = 12;
 
 export class RoomServiceError extends Error {
   public readonly status: number;
@@ -1042,42 +1042,82 @@ export async function leaveRoom(
       };
     }
 
-    await tx.delete(participants).where(eq(participants.id, actor.id));
-
     const remaining = roomParticipants.filter((p) => p.id !== actor.id);
-    if (remaining.length === 0) {
-      await tx.delete(rooms).where(eq(rooms.id, room.id));
-      return {
-        roomClosed: true,
-        room: null,
-        newHostParticipantId: null,
-      };
-    }
 
-    let nextHostId = room.hostParticipantId;
-    if (actor.isHost || room.hostParticipantId === actor.id) {
-      const promoted = remaining[0];
-      nextHostId = promoted.id;
+    // Soft-leave during active auction to preserve bid history and franchise state
+    // (cascade delete triggers would otherwise delete auction_franchise_states and auction_bids)
+    if (room.status === 'waiting') {
+      await tx.delete(participants).where(eq(participants.id, actor.id));
+
+      if (remaining.length === 0) {
+        await tx.delete(rooms).where(eq(rooms.id, room.id));
+        return {
+          roomClosed: true,
+          room: null,
+          newHostParticipantId: null,
+        };
+      }
+
+      let nextHostId = room.hostParticipantId;
+      if (actor.isHost || room.hostParticipantId === actor.id) {
+        const promoted = remaining[0];
+        nextHostId = promoted.id;
+        await tx
+          .update(participants)
+          .set({ isHost: true })
+          .where(eq(participants.id, promoted.id));
+      }
+
+      await tx
+        .update(rooms)
+        .set({
+          hostParticipantId: nextHostId,
+          updatedAt: new Date(),
+        })
+        .where(eq(rooms.id, room.id));
+
+      const snapshot = await fetchRoomAndParticipants(tx, room.id);
+      return {
+        roomClosed: false,
+        room: snapshot,
+        newHostParticipantId: nextHostId,
+      };
+    } else {
+      // Soft-leave: mark participant as left to preserve auction data
       await tx
         .update(participants)
-        .set({ isHost: true })
-        .where(eq(participants.id, promoted.id));
+        .set({
+          participantStatus: 'left',
+          isOnline: false,
+          lastSeenAt: new Date(),
+        })
+        .where(eq(participants.id, actor.id));
+
+      let nextHostId = room.hostParticipantId;
+      if (room.hostParticipantId === actor.id) {
+        const promoted = remaining[0];
+        nextHostId = promoted.id;
+        await tx
+          .update(participants)
+          .set({ isHost: true })
+          .where(eq(participants.id, promoted.id));
+      }
+
+      await tx
+        .update(rooms)
+        .set({
+          hostParticipantId: nextHostId,
+          updatedAt: new Date(),
+        })
+        .where(eq(rooms.id, room.id));
+
+      const snapshot = await fetchRoomAndParticipants(tx, room.id);
+      return {
+        roomClosed: false,
+        room: snapshot,
+        newHostParticipantId: nextHostId,
+      };
     }
-
-    await tx
-      .update(rooms)
-      .set({
-        hostParticipantId: nextHostId,
-        updatedAt: new Date(),
-      })
-      .where(eq(rooms.id, room.id));
-
-    const snapshot = await fetchRoomAndParticipants(tx, room.id);
-    return {
-      roomClosed: false,
-      room: snapshot,
-      newHostParticipantId: nextHostId,
-    };
   }),
     { operationName: 'leave-room' }
   );
