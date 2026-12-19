@@ -862,4 +862,4 @@ export type PoolIntroPhase = 'none' | 'briefing' | 'countdown';
 export type PoolIntroType = 'marquee' | 'set' | 'reauction';
 export type GameMode = 'multiplayer' | 'single_player';
 export type AiDifficulty = 'easy' | 'medium' | 'hard';
-export type ParticipantStatus = 'active' | 'idle' | 'paused' | 'completed';
+export type ParticipantStatus = 'active' | 'idle' | 'paused' | 'left' | 'completed';
