@@ -162,6 +162,7 @@ export function LiveAuctionControlRoom({
     isDemo && initialDemoBundle ? initialDemoBundle.catalog : []
   );
   const [sessionInitialized, setSessionInitialized] = useState<boolean>(isDemo);
+  const [sessionId, setSessionId] = useState<string>('');
   const [auction, setAuction] = useState<AuctionStateSnapshot | null>(() =>
     isDemo && initialDemoBundle ? initialDemoBundle.auction : null
   );
@@ -321,6 +322,7 @@ export function LiveAuctionControlRoom({
           setCurrentParticipantId(spData.currentParticipantId);
           setSocketToken(null);
           setSessionInitialized(true);
+          setSessionId(spData.session.id);
           setSessionPlayers(
             spData.session.players.map(mapSessionPlayerToUiPlayer)
           );
@@ -356,6 +358,7 @@ export function LiveAuctionControlRoom({
             return;
           }
           setSessionInitialized(true);
+          setSessionId(spData.session.id);
           setSessionPlayers(
             spData.session.players.map(mapSessionPlayerToUiPlayer)
           );
@@ -411,6 +414,7 @@ export function LiveAuctionControlRoom({
         if (cancelled) return;
         if (auctionRes.initialized && auctionRes.session) {
           setSessionInitialized(true);
+          setSessionId(auctionRes.session.id);
           setSessionPlayers(
             auctionRes.session.players.map(mapSessionPlayerToUiPlayer)
           );
@@ -788,6 +792,7 @@ export function LiveAuctionControlRoom({
     roomCode: normalizedCode,
     currentParticipantId: isDemo || isSinglePlayer ? null : currentParticipantId,
     socketToken: isDemo || isSinglePlayer ? null : socketToken,
+    sessionId,
     onRoomSnapshot: useCallback((snapshot: PublicRoomSnapshot) => {
       setRoom(snapshot);
     }, []),
