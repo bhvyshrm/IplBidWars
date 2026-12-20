@@ -4,6 +4,7 @@ import { runDbOperation, type AppDatabase } from '@/db';
 import {
   auctionActivityLog,
   auctionBids,
+  auctionEvents,
   auctionFranchiseStates,
   auctionPlayers,
   auctionSessions,
@@ -14,6 +15,7 @@ import {
   unsoldPlayersLog,
   type AiDifficulty,
   type AuctionActivityMetadata,
+  type AuctionEventType,
   type AuctionFranchiseStateRow,
   type AuctionPlayerStatus,
   type AuctionSessionRow,
@@ -71,6 +73,7 @@ import { SquadAnalysisService } from '@/lib/ai/squad-analysis-service';
 import type {
   AuctionActivityItem,
   AuctionActivityType,
+  AuctionEventItem,
   CompletedSetSummary,
   NextSetSummary,
   SetOrderProgress,
@@ -1230,12 +1233,29 @@ export interface CompactBidDelta {
   serverNow: string;
   updatedAt: string;
   activityItem: AuctionActivityItem;
+  eventItem?: AuctionEventItem;
+  lastEventSequenceNumber?: number;
 }
 
 export interface DbCompactBidResult {
   ok: true;
   compact: true;
   delta: CompactBidDelta;
+  deduplicated?: boolean;
+}
+
+export interface CompactPassDelta {
+  serverNow: string;
+  updatedAt: string;
+  activityItem: AuctionActivityItem;
+  eventItem?: AuctionEventItem;
+  lastEventSequenceNumber?: number;
+}
+
+export interface DbCompactPassResult {
+  ok: true;
+  compact: true;
+  delta: CompactPassDelta;
   deduplicated?: boolean;
 }
 
@@ -1317,6 +1337,67 @@ export async function recordActivityInTx(
       createdAt: auctionActivityLog.createdAt,
     });
   return inserted ?? { id: crypto.randomUUID(), createdAt };
+}
+
+export interface RecordEventParams {
+  auctionSessionId: string;
+  eventType: AuctionEventType;
+  playerId?: string | null;
+  playerName?: string | null;
+  franchiseId?: string | null;
+  participantId?: string | null;
+  actorName?: string | null;
+  isAi?: boolean;
+  previousAmount?: number | null;
+  amount?: number | null;
+  sequenceInLot?: number | null;
+  message: string;
+  metadata?: AuctionActivityMetadata | null;
+}
+
+export async function recordEventInTx(
+  tx: DbExecutor,
+  sessionId: string,
+  currentSeqNumber: number,
+  params: RecordEventParams
+): Promise<{ id: string; sequenceNumber: number; createdAt: Date }> {
+  const createdAt = nextActivityTimestamp();
+  const [inserted] = await tx
+    .insert(auctionEvents)
+    .values({
+      auctionSessionId: params.auctionSessionId,
+      eventType: params.eventType,
+      sequenceNumber: currentSeqNumber,
+      playerId: params.playerId ?? null,
+      playerName: params.playerName ?? null,
+      franchiseId: params.franchiseId ?? null,
+      participantId: params.participantId ?? null,
+      actorName: params.actorName ?? null,
+      isAi: params.isAi ?? false,
+      previousAmount:
+        params.previousAmount !== null && params.previousAmount !== undefined
+          ? params.previousAmount.toFixed(2)
+          : null,
+      amount:
+        params.amount !== null && params.amount !== undefined
+          ? params.amount.toFixed(2)
+          : null,
+      sequenceInLot: params.sequenceInLot ?? null,
+      message: params.message,
+      metadata: params.metadata ?? null,
+      createdAt,
+    })
+    .returning({
+      id: auctionEvents.id,
+      sequenceNumber: auctionEvents.sequenceNumber,
+      createdAt: auctionEvents.createdAt,
+    });
+
+  if (!inserted) {
+    throw new Error('Failed to insert auction event');
+  }
+
+  return { id: inserted.id, sequenceNumber: currentSeqNumber, createdAt: inserted.createdAt };
 }
 
 export async function getOverseasCountByFranchiseInTx(
@@ -2014,51 +2095,69 @@ export async function executeBidInTx(
           : 'bid_raise',
   };
 
-  const [, updatedSessions, insertedActivity] = await Promise.all([
-    tx.insert(auctionBids).values({
-      auctionSessionId: session.id,
-      auctionPlayerId: lotRow.auctionPlayer.id,
-      playerId: lotRow.player.id,
-      franchiseId: franchiseState.franchiseId,
-      participantId: participant.id,
-      bidAmount: requiredBid.toFixed(2),
-      bidAmountInr: requiredBidInr,
-      previousBidAmount: session.currentBid,
-      sequenceInLot: nextSeqInLot,
-    }),
-    tx
-      .update(auctionSessions)
-      .set({
-        previousBid: session.currentBid,
-        previousBidInr: session.currentBidInr,
-        currentBid: requiredBid.toFixed(2),
-        currentBidInr: requiredBidInr,
-        leadingFranchiseId: franchiseState.franchiseId,
-        leadingParticipantId: participant.id,
-        stateVersion: nextVersion,
-        timerExpiresAt: nextTimerExpiresAt,
-        nextAiActionAt: scheduledNextAiActionAt,
-        aiPendingFranchiseId: scheduledAiPendingFranchiseId,
-        updatedAt: now,
-      })
-      .where(eq(auctionSessions.id, session.id))
-      .returning(),
-    recordActivityInTx(tx, {
-      auctionSessionId: session.id,
-      eventType: 'BID',
-      playerId: lotRow.player.id,
-      playerName: lotRow.player.fullName,
-      franchiseId: franchiseState.franchiseId,
-      participantId: participant.id,
-      actorName: participant.displayName,
-      isAi: participant.isAi,
-      previousAmount: currentBidNum,
-      amount: requiredBid,
-      sequenceInLot: nextSeqInLot,
-      message: bidMessage,
-      metadata: activityMetadata,
-    }),
-  ]);
+  const nextEventSeq = session.nextEventSequence + 1;
+  const [, updatedSessions, insertedActivity, insertedEvent] =
+    await Promise.all([
+      tx.insert(auctionBids).values({
+        auctionSessionId: session.id,
+        auctionPlayerId: lotRow.auctionPlayer.id,
+        playerId: lotRow.player.id,
+        franchiseId: franchiseState.franchiseId,
+        participantId: participant.id,
+        bidAmount: requiredBid.toFixed(2),
+        bidAmountInr: requiredBidInr,
+        previousBidAmount: session.currentBid,
+        sequenceInLot: nextSeqInLot,
+      }),
+      tx
+        .update(auctionSessions)
+        .set({
+          previousBid: session.currentBid,
+          previousBidInr: session.currentBidInr,
+          currentBid: requiredBid.toFixed(2),
+          currentBidInr: requiredBidInr,
+          leadingFranchiseId: franchiseState.franchiseId,
+          leadingParticipantId: participant.id,
+          stateVersion: nextVersion,
+          timerExpiresAt: nextTimerExpiresAt,
+          nextAiActionAt: scheduledNextAiActionAt,
+          aiPendingFranchiseId: scheduledAiPendingFranchiseId,
+          nextEventSequence: nextEventSeq,
+          updatedAt: now,
+        })
+        .where(eq(auctionSessions.id, session.id))
+        .returning(),
+      recordActivityInTx(tx, {
+        auctionSessionId: session.id,
+        eventType: 'BID',
+        playerId: lotRow.player.id,
+        playerName: lotRow.player.fullName,
+        franchiseId: franchiseState.franchiseId,
+        participantId: participant.id,
+        actorName: participant.displayName,
+        isAi: participant.isAi,
+        previousAmount: currentBidNum,
+        amount: requiredBid,
+        sequenceInLot: nextSeqInLot,
+        message: bidMessage,
+        metadata: activityMetadata,
+      }),
+      recordEventInTx(tx, session.id, nextEventSeq, {
+        auctionSessionId: session.id,
+        eventType: 'BID_PLACED',
+        playerId: lotRow.player.id,
+        playerName: lotRow.player.fullName,
+        franchiseId: franchiseState.franchiseId,
+        participantId: participant.id,
+        actorName: participant.displayName,
+        isAi: participant.isAi,
+        previousAmount: currentBidNum,
+        amount: requiredBid,
+        sequenceInLot: nextSeqInLot,
+        message: bidMessage,
+        metadata: activityMetadata,
+      }),
+    ]);
 
   const updatedSession = updatedSessions[0];
   let resolvedOutcome: DbMutationResult['resolvedOutcome'];
@@ -2120,6 +2219,26 @@ export async function executeBidInTx(
           message: bidMessage,
           metadata: activityMetadata,
         },
+        eventItem: insertedEvent
+          ? {
+              id: insertedEvent.id,
+              timestamp: insertedEvent.createdAt.toTimeString().slice(0, 8),
+              sequenceNumber: insertedEvent.sequenceNumber,
+              type: 'BID_PLACED',
+              playerId: lotRow.player.id,
+              playerName: lotRow.player.fullName,
+              franchiseId: franchiseState.franchiseId,
+              participantId: participant.id,
+              actorName: participant.displayName,
+              isAi: participant.isAi,
+              previousAmount: currentBidNum,
+              amount: requiredBid,
+              sequenceInLot: nextSeqInLot,
+              message: bidMessage,
+              metadata: activityMetadata,
+            }
+          : undefined,
+        lastEventSequenceNumber: nextEventSeq,
       },
     };
   }
@@ -2135,13 +2254,44 @@ export async function executePassInTx(
   caller: AuctionFranchiseStateRow,
   lotRow: { auctionPlayer: typeof auctionPlayers.$inferSelect; player: PlayerRow },
   allFranchises: AuctionFranchiseStateRow[],
+  options: {
+    actorName?: string;
+    isAi?: boolean;
+    overrideAiDelayMs?: number;
+    activityMetadata?: AuctionActivityMetadata | null;
+    compact: true;
+  }
+): Promise<DbAuctionResult | DbCompactPassResult>;
+export async function executePassInTx(
+  tx: DbExecutor,
+  room: RoomRow,
+  session: AuctionSessionRow,
+  caller: AuctionFranchiseStateRow,
+  lotRow: { auctionPlayer: typeof auctionPlayers.$inferSelect; player: PlayerRow },
+  allFranchises: AuctionFranchiseStateRow[],
   options?: {
     actorName?: string;
     isAi?: boolean;
     overrideAiDelayMs?: number;
     activityMetadata?: AuctionActivityMetadata | null;
+    compact?: false;
   }
-): Promise<DbAuctionResult> {
+): Promise<DbAuctionResult>;
+export async function executePassInTx(
+  tx: DbExecutor,
+  room: RoomRow,
+  session: AuctionSessionRow,
+  caller: AuctionFranchiseStateRow,
+  lotRow: { auctionPlayer: typeof auctionPlayers.$inferSelect; player: PlayerRow },
+  allFranchises: AuctionFranchiseStateRow[],
+  options?: {
+    actorName?: string;
+    isAi?: boolean;
+    overrideAiDelayMs?: number;
+    activityMetadata?: AuctionActivityMetadata | null;
+    compact?: boolean;
+  }
+): Promise<DbAuctionResult | DbCompactPassResult> {
   if (session.introPhase && session.introPhase !== 'none') {
     return {
       ok: false,
@@ -2172,11 +2322,14 @@ export async function executePassInTx(
 
   const nextPassed = [...passed, caller.franchiseId];
   const nextVersion = session.stateVersion + 1;
+  const nextEventSeq = session.nextEventSequence ?? 1;
+
   const [updatedSession] = await tx
     .update(auctionSessions)
     .set({
       passedFranchiseIds: nextPassed,
       stateVersion: nextVersion,
+      nextEventSequence: nextEventSeq + 1,
       updatedAt: new Date(),
     })
     .where(eq(auctionSessions.id, session.id))
@@ -2185,18 +2338,33 @@ export async function executePassInTx(
   const meta = getFranchiseById(caller.franchiseId);
   const shortName = meta?.shortName ?? caller.franchiseId.toUpperCase();
   const isAi = options?.isAi ?? caller.isAi;
-  await recordActivityInTx(tx, {
-    auctionSessionId: session.id,
-    eventType: 'PASS',
-    playerId: lotRow.player.id,
-    playerName: lotRow.player.fullName,
-    franchiseId: caller.franchiseId,
-    participantId: caller.participantId,
-    actorName: options?.actorName ?? (isAi ? `${shortName} AI` : shortName),
-    isAi,
-    message: `${shortName} has passed on ${lotRow.player.fullName}.`,
-    metadata: options?.activityMetadata ?? null,
-  });
+  const [insertedActivity, insertedEvent] = await Promise.all([
+    recordActivityInTx(tx, {
+      auctionSessionId: session.id,
+      eventType: 'PASS',
+      playerId: lotRow.player.id,
+      playerName: lotRow.player.fullName,
+      franchiseId: caller.franchiseId,
+      participantId: caller.participantId,
+      actorName: options?.actorName ?? (isAi ? `${shortName} AI` : shortName),
+      isAi,
+      message: `${shortName} has passed on ${lotRow.player.fullName}.`,
+      metadata: options?.activityMetadata ?? null,
+    }),
+    recordEventInTx(tx, session.id, nextEventSeq, {
+      auctionSessionId: session.id,
+      eventType: 'PARTICIPANT_PASSED',
+      playerId: lotRow.player.id,
+      playerName: lotRow.player.fullName,
+      franchiseId: caller.franchiseId,
+      participantId: caller.participantId,
+      actorName: options?.actorName ?? (isAi ? `${shortName} AI` : shortName),
+      isAi,
+      sequenceInLot: 0,
+      message: `${shortName} has passed on ${lotRow.player.fullName}.`,
+      metadata: options?.activityMetadata ?? null,
+    }),
+  ]);
 
   const overseasCountByFranchise = lotRow.player.isOverseas
     ? await getOverseasCountByFranchiseInTx(tx, session.id)
@@ -2233,6 +2401,48 @@ export async function executePassInTx(
   }
 
   const snapshot = (await buildSessionSnapshot(tx, room))!;
+
+  if (options?.compact) {
+    return {
+      ok: true,
+      compact: true,
+      delta: {
+        serverNow: new Date().toISOString(),
+        updatedAt: updatedSession?.updatedAt.toISOString() ?? new Date().toISOString(),
+        activityItem: {
+          id: insertedActivity.id,
+          timestamp: insertedActivity.createdAt.toTimeString().slice(0, 8),
+          type: 'PASS',
+          playerId: lotRow.player.id,
+          playerName: lotRow.player.fullName,
+          franchiseId: caller.franchiseId,
+          actorName: options?.actorName ?? (isAi ? `${shortName} AI` : shortName),
+          isAi,
+          message: `${shortName} has passed on ${lotRow.player.fullName}.`,
+          metadata: options?.activityMetadata ?? null,
+        },
+        eventItem: insertedEvent
+          ? {
+              id: insertedEvent.id,
+              timestamp: insertedEvent.createdAt.toTimeString().slice(0, 8),
+              sequenceNumber: insertedEvent.sequenceNumber,
+              type: 'PARTICIPANT_PASSED',
+              playerId: lotRow.player.id,
+              playerName: lotRow.player.fullName,
+              franchiseId: caller.franchiseId,
+              participantId: caller.participantId,
+              actorName: options?.actorName ?? (isAi ? `${shortName} AI` : shortName),
+              isAi,
+              sequenceInLot: 0,
+              message: `${shortName} has passed on ${lotRow.player.fullName}.`,
+              metadata: options?.activityMetadata ?? null,
+            }
+          : undefined,
+        lastEventSequenceNumber: nextEventSeq,
+      },
+    };
+  }
+
   return { ok: true, session: snapshot, resolvedOutcome };
 }
 

@@ -381,6 +381,7 @@ export const auctionSessions = pgTable(
     ),
     humanFranchiseId: varchar('human_franchise_id', { length: 32 }),
     stateVersion: integer('state_version').default(1).notNull(),
+    nextEventSequence: integer('next_event_sequence').default(1).notNull(),
     nextAiActionAt: timestamp('next_ai_action_at', { withTimezone: true }),
     aiPendingFranchiseId: varchar('ai_pending_franchise_id', { length: 32 }),
     timerExpiresAt: timestamp('timer_expires_at', { withTimezone: true }),
@@ -669,6 +670,50 @@ export const auctionActivityLog = pgTable(
   ]
 );
 
+export const auctionEvents = pgTable(
+  'auction_events',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    auctionSessionId: uuid('auction_session_id')
+      .notNull()
+      .references(() => auctionSessions.id, { onDelete: 'cascade' }),
+    eventType: varchar('event_type', { length: 32 }).notNull(),
+    sequenceNumber: integer('sequence_number').notNull(),
+    playerId: uuid('player_id').references(() => players.id, {
+      onDelete: 'set null',
+    }),
+    playerName: varchar('player_name', { length: 120 }),
+    franchiseId: varchar('franchise_id', { length: 32 }),
+    participantId: uuid('participant_id').references(() => participants.id, {
+      onDelete: 'set null',
+    }),
+    actorName: varchar('actor_name', { length: 80 }),
+    isAi: boolean('is_ai').default(false).notNull(),
+    previousAmount: numeric('previous_amount', { precision: 6, scale: 2 }),
+    amount: numeric('amount', { precision: 6, scale: 2 }),
+    sequenceInLot: integer('sequence_in_lot'),
+    message: varchar('message', { length: 400 }).notNull(),
+    metadata: jsonb('metadata').$type<AuctionActivityMetadata | null>(),
+    isDelivered: boolean('is_delivered').default(false).notNull(),
+    deliveredAt: timestamp('delivered_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .defaultNow()
+      .notNull(),
+  },
+  (table) => [
+    index('auction_events_session_seq_idx').on(
+      table.auctionSessionId,
+      table.sequenceNumber
+    ),
+    index('auction_events_delivered_idx').on(table.isDelivered),
+    index('auction_events_created_idx').on(table.createdAt),
+    uniqueIndex('auction_events_session_seq_unique_idx').on(
+      table.auctionSessionId,
+      table.sequenceNumber
+    ),
+  ]
+);
+
 export const roomsRelations = relations(rooms, ({ many, one }) => ({
   participants: many(participants),
   auctionSession: one(auctionSessions, {
@@ -718,6 +763,41 @@ export const auctionActivityLogRelations = relations(
     }),
   })
 );
+
+export const auctionEventsRelations = relations(
+  auctionEvents,
+  ({ one }) => ({
+    auctionSession: one(auctionSessions, {
+      fields: [auctionEvents.auctionSessionId],
+      references: [auctionSessions.id],
+    }),
+    player: one(players, {
+      fields: [auctionEvents.playerId],
+      references: [players.id],
+    }),
+    participant: one(participants, {
+      fields: [auctionEvents.participantId],
+      references: [participants.id],
+    }),
+  })
+);
+
+export type AuctionEventRow = typeof auctionEvents.$inferSelect;
+export type NewAuctionEventRow = typeof auctionEvents.$inferInsert;
+export type AuctionEventType =
+  | 'AUCTION_STARTED'
+  | 'PLAYER_PRESENTED'
+  | 'BID_PLACED'
+  | 'PARTICIPANT_PASSED'
+  | 'TIMER_UPDATED'
+  | 'PLAYER_SOLD'
+  | 'PLAYER_UNSOLD'
+  | 'AUCTION_PAUSED'
+  | 'AUCTION_RESUMED'
+  | 'NEXT_PLAYER'
+  | 'SET_COMPLETED'
+  | 'AUCTION_COMPLETED'
+  | 'HOST_TRANSFERRED';
 
 export const auctionSetOrdersRelations = relations(
   auctionSetOrders,

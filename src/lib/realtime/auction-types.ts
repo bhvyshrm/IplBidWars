@@ -1,6 +1,7 @@
 import type {
   AiDifficulty,
   AuctionActivityMetadata,
+  AuctionEventType,
   GameMode,
   PoolIntroPhase,
   PoolIntroType,
@@ -97,6 +98,24 @@ export interface AuctionActivityItem {
   playerId?: string;
   playerName?: string;
   franchiseId?: string;
+  actorName?: string;
+  isAi?: boolean;
+  previousAmount?: number | null;
+  amount?: number | null;
+  sequenceInLot?: number;
+  message: string;
+  metadata?: AuctionActivityMetadata | null;
+}
+
+export interface AuctionEventItem {
+  id: string;
+  timestamp: string;
+  sequenceNumber: number;
+  type: AuctionEventType;
+  playerId?: string;
+  playerName?: string;
+  franchiseId?: string;
+  participantId?: string;
   actorName?: string;
   isAi?: boolean;
   previousAmount?: number | null;
