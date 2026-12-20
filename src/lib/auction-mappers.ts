@@ -298,7 +298,7 @@ export function mapSessionToAuctionStateSnapshot(
       ? 0
       : session.introPhase && session.introPhase !== 'none'
       ? session.auctionTimerDuration
-      : session.gameMode === 'single_player' && session.timerExpiresAt
+      : session.timerExpiresAt
       ? Math.max(
           0,
           Math.min(
