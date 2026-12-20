@@ -22,6 +22,7 @@ import type {
 } from '@/lib/set-overview';
 import {
   acknowledgeRulesApi,
+  fetchAuctionSessionApi,
   fetchRoomApi,
   fetchSocketTokenApi,
   joinRoomApi,
@@ -74,6 +75,7 @@ function WaitingLobbyContent() {
   const [currentParticipantId, setCurrentParticipantId] = useState<string | null>(null);
   const [socketToken, setSocketToken] = useState<string | null>(null);
   const [eligiblePlayerCount, setEligiblePlayerCount] = useState<number | null>(null);
+  const [sessionId, setSessionId] = useState<string | null>(null);
 
   const [isLoading, setIsLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -153,6 +155,11 @@ function WaitingLobbyContent() {
       setSocketToken(data.socketToken);
       if (typeof data.eligiblePlayerCount === 'number') {
         setEligiblePlayerCount(data.eligiblePlayerCount);
+      }
+
+      const sessionData = await fetchAuctionSessionApi(roomCode);
+      if (sessionData.initialized && sessionData.session) {
+        setSessionId(sessionData.session.id);
       }
 
       const me = data.currentParticipantId
@@ -263,6 +270,7 @@ function WaitingLobbyContent() {
     emitStartAuction,
   } = useRoomSocket({
     roomCode,
+    sessionId: sessionId ?? '',
     currentParticipantId,
     socketToken,
     onRoomSnapshot: useCallback((snapshot: PublicRoomSnapshot) => {
