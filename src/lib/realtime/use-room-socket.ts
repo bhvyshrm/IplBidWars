@@ -16,11 +16,38 @@ import type {
   AuctionTimerPayload,
 } from '@/lib/realtime/auction-types';
 
+export interface AuctionEventRecoveryResponse {
+  events: Array<{
+    eventId: string;
+    sequenceNumber: number;
+    type: string;
+    playerId: string | null;
+    playerName: string | null;
+    franchiseId: string;
+    participantId: string | null;
+    actorName: string | null;
+    isAi: boolean | null;
+    previousAmount: number | null;
+    amount: number | null;
+    sequenceInLot: number;
+    message: string | null;
+    metadata: Record<string, unknown> | null;
+  }>;
+  nextSequence: number;
+  roomCode: string;
+}
+
 export type SocketConnectionStatus =
   | 'connecting'
   | 'connected'
   | 'reconnecting'
   | 'disconnected';
+
+export type EventSequenceStatus =
+  | 'idle'
+  | 'recovering'
+  | 'buffering'
+  | 'error';
 
 type TypedClientSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
 
@@ -40,6 +67,7 @@ interface UseRoomSocketOptions {
     payload: RoomEventPayload
   ) => void;
   refreshSocketToken?: () => Promise<string | null>;
+  sessionId: string;
 }
 
 const SOCKET_URL =
@@ -47,6 +75,7 @@ const SOCKET_URL =
 
 export function useRoomSocket({
   roomCode,
+  sessionId,
   currentParticipantId,
   socketToken,
   onRoomSnapshot,
@@ -64,6 +93,54 @@ export function useRoomSocket({
   const lastAuctionUpdatedAtRef = useRef<number>(0);
   const [connectionStatus, setConnectionStatus] =
     useState<SocketConnectionStatus>('disconnected');
+
+  const [eventSequence, setEventSequence] = useState({
+    lastProcessed: 0,
+    status: 'idle' as EventSequenceStatus,
+  });
+
+  // Event sequence recovery effect
+  useEffect(() => {
+    let cancelled = false;
+
+    if (eventSequence.status === 'recovering' || eventSequence.status === 'error') {
+      setEventSequence({
+        lastProcessed: eventSequence.lastProcessed,
+        status: 'recovering',
+      });
+
+      const fromSequence = eventSequence.lastProcessed + 1;
+      const url =
+        `/api/auction-events?sessionId=${encodeURIComponent(sessionId)}&roomCode=${encodeURIComponent(roomCode)}&fromSequence=${fromSequence}`;
+
+      fetch(url, { credentials: 'include' })
+        .then((res) => {
+          if (!res.ok) throw new Error('Failed to fetch recovery events');
+          return res.json();
+        })
+        .then((data: AuctionEventRecoveryResponse) => {
+          if (!cancelled) {
+            setEventSequence({
+              lastProcessed: data.nextSequence || eventSequence.lastProcessed,
+              status: 'idle',
+            });
+          }
+        })
+        .catch((err) => {
+          if (!cancelled) {
+            console.error('Event recovery failed:', err);
+            setEventSequence({
+              lastProcessed: eventSequence.lastProcessed,
+              status: 'error',
+            });
+          }
+        });
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [eventSequence, sessionId, roomCode]);
 
   // Keep latest callbacks in refs to avoid tearing down socket on render
   const callbacksRef = useRef({
