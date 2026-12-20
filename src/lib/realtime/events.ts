@@ -59,6 +59,22 @@ export interface ServerToClientEvents {
   'room:error': (payload: { code: string; error: string }) => void;
   'auction:state': (payload: { auction: AuctionStateSnapshot }) => void;
   'auction:timer': (payload: AuctionTimerPayload) => void;
+  'auction:activity': (payload: {
+    eventId: string;
+    sequenceNumber: number;
+    type: string;
+    playerId?: string | null;
+    playerName?: string | null;
+    franchiseId?: string | null;
+    participantId?: string | null;
+    actorName?: string | null;
+    isAi: boolean;
+    previousAmount?: number | null;
+    amount?: number | null;
+    sequenceInLot?: number | null;
+    message: string;
+    metadata?: Record<string, unknown> | null;
+  }) => void;
 }
 
 export interface ClientToServerEvents {

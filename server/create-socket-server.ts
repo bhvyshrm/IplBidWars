@@ -56,6 +56,38 @@ const removeParticipantSchema = z.object({
   targetParticipantId: z.string().uuid('Invalid participant ID.'),
 });
 
+const auctionEventPayloadSchema = z.object({
+  auction_event_id: z.string().uuid(),
+  auction_session_id: z.string().uuid(),
+  event_type: z.enum([
+    'AUCTION_STARTED',
+    'PLAYER_PRESENTED',
+    'BID_PLACED',
+    'PARTICIPANT_PASSED',
+    'TIMER_UPDATED',
+    'PLAYER_SOLD',
+    'PLAYER_UNSOLD',
+    'AUCTION_PAUSED',
+    'AUCTION_RESUMED',
+    'NEXT_PLAYER',
+    'SET_COMPLETED',
+    'AUCTION_COMPLETED',
+    'HOST_TRANSFERRED',
+  ]),
+  sequence_number: z.number().int(),
+  player_id: z.string().uuid().optional().nullable(),
+  player_name: z.string().optional().nullable(),
+  franchise_id: z.string().optional().nullable(),
+  participant_id: z.string().uuid().optional().nullable(),
+  actor_name: z.string().optional().nullable(),
+  is_ai: z.boolean(),
+  previous_amount: z.number().optional().nullable(),
+  amount: z.number().optional().nullable(),
+  sequence_in_lot: z.number().int().optional().nullable(),
+  message: z.string(),
+  metadata: z.any().optional().nullable(),
+});
+
 const internalEmitSchema = z.object({
   roomId: z.string().uuid(),
   event: z.enum([
@@ -70,6 +102,7 @@ const internalEmitSchema = z.object({
     'room:settings_updated',
     'room:starting',
     'auction:state',
+    'auction_event',
   ]),
   payload: z.record(z.string(), z.unknown()),
 });
@@ -220,7 +253,6 @@ export function createRoomSocketServer(
 
         const { roomId, event, payload } = parsed.data;
         const channel = getRoomChannel(roomId);
-        io.to(channel).emit(event, payload as never);
 
         if (event === 'room:starting' && payload.room) {
           const session = await getAuctionSessionByRoomId(roomId);
@@ -253,9 +285,7 @@ export function createRoomSocketServer(
           if (updatedAuction) {
             io.to(channel).emit('auction:state', { auction: updatedAuction });
           }
-        }
-
-        if (
+        } else if (
           event === 'participant:removed' &&
           typeof payload.removedParticipantId === 'string'
         ) {
@@ -263,6 +293,29 @@ export function createRoomSocketServer(
             roomId,
             payload.removedParticipantId
           );
+        } else if (event === 'auction_event') {
+          const parsedEvent = auctionEventPayloadSchema.safeParse(payload);
+          if (parsedEvent.success) {
+            const eventData = parsedEvent.data;
+            io.to(channel).emit('auction:activity', {
+              eventId: eventData.auction_event_id,
+              sequenceNumber: eventData.sequence_number,
+              type: eventData.event_type,
+              playerId: eventData.player_id,
+              playerName: eventData.player_name,
+              franchiseId: eventData.franchise_id,
+              participantId: eventData.participant_id,
+              actorName: eventData.actor_name,
+              isAi: eventData.is_ai,
+              previousAmount: eventData.previous_amount,
+              amount: eventData.amount,
+              sequenceInLot: eventData.sequence_in_lot,
+              message: eventData.message,
+              metadata: eventData.metadata,
+            });
+          }
+        } else {
+          io.to(channel).emit(event, payload as never);
         }
 
         sendJson(res, 200, { ok: true });
