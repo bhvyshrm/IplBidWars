@@ -26,6 +26,7 @@ import {
   getRoomChannel,
   type AuctionSocketAck,
   type ClientToServerEvents,
+  type RoomEventPayload,
   type ServerToClientEvents,
   type SocketAck,
 } from '@/lib/realtime/events';
@@ -242,7 +243,7 @@ export function createRoomSocketServer(
           const actor = actorId
             ? roomSnap.participants.find((p) => p.id === actorId)
             : null;
-          const updatedAuction = auctionEngine.recordParticipantEvent(
+          auctionEngine.recordParticipantEvent(
             roomId,
             event === 'participant:joined'
               ? 'PARTICIPANT_JOINED'
@@ -250,9 +251,12 @@ export function createRoomSocketServer(
             actor?.displayName ?? 'A manager',
             actor?.selectedFranchise
           );
-          if (updatedAuction) {
-            io.to(channel).emit('auction:state', { auction: updatedAuction });
-          }
+          io.to(channel).emit(event, {
+            participantId: typeof payload.participantId === 'string'
+              ? payload.participantId
+              : undefined,
+            room: roomSnap,
+          } as RoomEventPayload);
         }
 
         if (
