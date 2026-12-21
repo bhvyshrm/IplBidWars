@@ -2322,14 +2322,14 @@ export async function executePassInTx(
 
   const nextPassed = [...passed, caller.franchiseId];
   const nextVersion = session.stateVersion + 1;
-  const nextEventSeq = session.nextEventSequence ?? 1;
+  const nextEventSeq = (session.nextEventSequence ?? 0) + 1;
 
   const [updatedSession] = await tx
     .update(auctionSessions)
     .set({
       passedFranchiseIds: nextPassed,
       stateVersion: nextVersion,
-      nextEventSequence: nextEventSeq + 1,
+      nextEventSequence: nextEventSeq,
       updatedAt: new Date(),
     })
     .where(eq(auctionSessions.id, session.id))
