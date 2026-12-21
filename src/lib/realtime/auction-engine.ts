@@ -506,6 +506,7 @@ export class AuctionEngineManager {
               ? `${bidderName} (${franchise.shortName}) opened bidding at ${formatCroresShort(requiredBid)}`
               : `${bidderName} (${franchise.shortName}) bid ${formatCroresShort(requiredBid)} (from ${formatCroresShort(prevBid)})`,
         });
+        this.onStateBroadcast?.(roomId, entry.state);
         return { ok: true, auction: this.cloneState(entry.state) };
       }
 
@@ -561,6 +562,7 @@ export class AuctionEngineManager {
       });
 
       state.updatedAt = new Date().toISOString();
+      this.onStateBroadcast?.(roomId, state);
       return { ok: true, auction: this.cloneState(state) };
     });
   }
@@ -624,6 +626,7 @@ export class AuctionEngineManager {
         if (dbRes.resolvedOutcome) {
           this.pushOutcomeActivity(entry.state, dbRes.resolvedOutcome, player);
         }
+        this.onStateBroadcast?.(roomId, entry.state);
         return { ok: true, auction: this.cloneState(entry.state) };
       }
 
@@ -668,6 +671,7 @@ export class AuctionEngineManager {
       }
 
       state.updatedAt = new Date().toISOString();
+      this.onStateBroadcast?.(roomId, state);
       return { ok: true, auction: this.cloneState(state) };
     });
   }
@@ -743,8 +747,9 @@ export class AuctionEngineManager {
               message: `Auction opened for ${nextP.name} (${nextP.playerCode ?? `Set ${nextP.setCode}`}) at base price ${formatCroresShort(nextP.basePrice)}.`,
             });
           }
+          this.onStateBroadcast?.(roomId, entry.state);
+          return { ok: true, auction: this.cloneState(entry.state) };
         }
-        return { ok: true, auction: this.cloneState(entry.state) };
       }
 
       const nextIdx = state.players.findIndex((p) => p.status === 'UPCOMING');
@@ -758,6 +763,7 @@ export class AuctionEngineManager {
           message: 'All players in the auction pool have been processed!',
         });
         state.updatedAt = new Date().toISOString();
+        this.onStateBroadcast?.(roomId, state);
         return { ok: true, auction: this.cloneState(state) };
       }
 
@@ -790,6 +796,7 @@ export class AuctionEngineManager {
       });
 
       state.updatedAt = new Date().toISOString();
+      this.onStateBroadcast?.(roomId, state);
       return { ok: true, auction: this.cloneState(state) };
     });
   }
@@ -854,6 +861,7 @@ export class AuctionEngineManager {
             message: `Entered Set ${setCode} — Auction opened for ${nextP.name} (${nextP.playerCode ?? `Set ${setCode}`}) at ${formatCroresShort(nextP.basePrice)}.`,
           });
         }
+        this.onStateBroadcast?.(roomId, entry.state);
         return { ok: true, auction: this.cloneState(entry.state) };
       }
 
@@ -941,6 +949,7 @@ export class AuctionEngineManager {
       });
 
       state.updatedAt = new Date().toISOString();
+      this.onStateBroadcast?.(roomId, state);
       return { ok: true, auction: this.cloneState(state) };
     });
   }
@@ -999,6 +1008,7 @@ export class AuctionEngineManager {
           amount: catalogPlayer.basePrice,
           message: `${catalogPlayer.name} brought back to the block at ${formatCroresShort(catalogPlayer.basePrice)}.`,
         });
+        this.onStateBroadcast?.(roomId, entry.state);
         return { ok: true, auction: this.cloneState(entry.state) };
       }
 
@@ -1041,6 +1051,7 @@ export class AuctionEngineManager {
       });
 
       state.updatedAt = new Date().toISOString();
+      this.onStateBroadcast?.(roomId, state);
       return { ok: true, auction: this.cloneState(state) };
     });
   }
@@ -1086,6 +1097,7 @@ export class AuctionEngineManager {
             ? 'Host paused the auction timer.'
             : 'Host resumed the auction.',
         });
+        this.onStateBroadcast?.(roomId, entry.state);
         return { ok: true, auction: this.cloneState(entry.state) };
       }
 
@@ -1097,6 +1109,7 @@ export class AuctionEngineManager {
           type: 'PAUSED',
           message: 'Host paused the auction timer.',
         });
+        this.onStateBroadcast?.(roomId, state);
       } else if (!paused && state.status === 'PAUSED') {
         state.status = 'ACTIVE';
         this.pushActivity(state, {
@@ -1105,6 +1118,7 @@ export class AuctionEngineManager {
           type: 'RESUMED',
           message: 'Host resumed the auction.',
         });
+        this.onStateBroadcast?.(roomId, state);
       } else {
         return {
           ok: false,
@@ -1116,6 +1130,7 @@ export class AuctionEngineManager {
       }
 
       state.updatedAt = new Date().toISOString();
+      this.onStateBroadcast?.(roomId, state);
       return { ok: true, auction: this.cloneState(state) };
     });
   }
@@ -1152,6 +1167,7 @@ export class AuctionEngineManager {
           resetTimer: true,
           preserveActivity: true,
         });
+        this.onStateBroadcast?.(roomId, entry.state);
         return { ok: true, auction: this.cloneState(entry.state) };
       }
 
@@ -1159,6 +1175,7 @@ export class AuctionEngineManager {
         state.introPhase = 'countdown';
         state.introCountdownEndsAt = new Date(Date.now() + 5000).toISOString();
         state.updatedAt = new Date().toISOString();
+        this.onStateBroadcast?.(roomId, state);
       }
       return { ok: true, auction: this.cloneState(state) };
     });
@@ -1182,6 +1199,7 @@ export class AuctionEngineManager {
           resetTimer: true,
           preserveActivity: true,
         });
+        this.onStateBroadcast?.(roomId, entry.state);
         return { ok: true, auction: this.cloneState(entry.state) };
       }
 
@@ -1194,6 +1212,7 @@ export class AuctionEngineManager {
         state.remainingSeconds = state.timerDuration;
         state.hammerStage = 0;
         state.updatedAt = new Date().toISOString();
+        this.onStateBroadcast?.(roomId, state);
       }
       return { ok: true, auction: this.cloneState(state) };
     });
@@ -1247,9 +1266,11 @@ export class AuctionEngineManager {
             if (dbRes.resolvedOutcome) {
               this.pushOutcomeActivity(entry.state, dbRes.resolvedOutcome, player);
             }
+            this.onStateBroadcast?.(roomId, entry.state);
           }
         } else {
           this.resolveCurrentLotInMemory(entry);
+          this.onStateBroadcast?.(roomId, entry.state);
         }
         entry.state.updatedAt = new Date().toISOString();
         return {

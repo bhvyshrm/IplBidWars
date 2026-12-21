@@ -18,6 +18,7 @@ import { decideAiAction } from '@/lib/ai/decision-engine';
 import { pickNextEligibleAiFranchise } from '@/lib/ai/ai-scheduler';
 import { PlayerScarcityService } from '@/lib/ai/player-scarcity-service';
 import { recordGameplayEventSafe } from '@/lib/services/operations-service';
+import { emitInternalRoomEvent } from '@/lib/realtime/internal-emit';
 import type {
   AiBidDecision,
   AiDecisionConfig,
@@ -187,6 +188,8 @@ export async function processPendingAiTurnInSession(
       ) {
         const resolvedOutcome = await resolveCurrentLotInTx(tx, session);
         const snapshot = (await buildSessionSnapshot(tx, room))!;
+        // Broadcast state change after timer resolution
+        await emitInternalRoomEvent(roomId, 'auction:state', { auction: snapshot });
         return {
           ok: true,
           acted: Boolean(resolvedOutcome),
@@ -523,6 +526,8 @@ export async function processPendingAiTurnInSession(
         );
 
         if (bidRes.ok) {
+          // Broadcast state change to connected sockets in multiplayer mode
+          await emitInternalRoomEvent(roomId, 'auction:state', { auction: bidRes.session });
           return {
             ok: true,
             acted: true,
@@ -555,6 +560,8 @@ export async function processPendingAiTurnInSession(
 
       if (!passRes.ok) {
         const snapshot = (await buildSessionSnapshot(tx, room))!;
+        // Broadcast state change when AI has no pending action
+        await emitInternalRoomEvent(roomId, 'auction:state', { auction: snapshot });
         return {
           ok: true,
           acted: false,
@@ -564,6 +571,8 @@ export async function processPendingAiTurnInSession(
         };
       }
 
+      // Broadcast state change after AI passes
+      await emitInternalRoomEvent(roomId, 'auction:state', { auction: passRes.session });
       return {
         ok: true,
         acted: true,
