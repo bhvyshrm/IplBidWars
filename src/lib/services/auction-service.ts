@@ -535,7 +535,7 @@ export async function initializeAuctionSessionInTx(
       ? new Date(now.getTime() + room.auctionTimerDuration * 1000)
       : null;
 
-  const [activeSession] = await tx
+  await tx
     .update(auctionSessions)
     .set({
       status: 'active',
@@ -547,8 +547,7 @@ export async function initializeAuctionSessionInTx(
       introCountdownEndsAt: null,
       updatedAt: now,
     })
-    .where(eq(auctionSessions.id, createdSession.id))
-    .returning();
+    .where(eq(auctionSessions.id, createdSession.id));
 
   const firstPlayer = orderedPlayers[0];
   if (firstPlayer) {
@@ -562,8 +561,8 @@ export async function initializeAuctionSessionInTx(
     });
   }
 
-  if (isSinglePlayer && activeSession && !requirePoolIntro) {
-    await syncSinglePlayerAiScheduleInTx(tx, activeSession, {
+  if (!requirePoolIntro) {
+    await syncAiScheduleInTx(tx, createdSession, {
       playerName: firstPlayer?.fullName,
       playerId: firstPlayer?.id,
       isOverseasPlayer: Boolean(firstPlayer?.isOverseas),
@@ -1346,7 +1345,7 @@ export async function getOverseasCountByFranchiseInTx(
   return map;
 }
 
-export async function syncSinglePlayerAiScheduleInTx(
+export async function syncAiScheduleInTx(
   tx: DbExecutor,
   session: AuctionSessionRow,
   options?: {
@@ -1363,11 +1362,11 @@ export async function syncSinglePlayerAiScheduleInTx(
   nextAiActionAt: Date | null;
   aiPendingFranchiseId: string | null;
 }> {
-  if (session.gameMode !== 'single_player') {
-    return { nextAiActionAt: null, aiPendingFranchiseId: null };
-  }
-
-  if (session.status !== 'active' || (session.introPhase && session.introPhase !== 'none')) {
+  const [latestSession] = await tx
+    .select()
+    .from(auctionSessions)
+    .where(eq(auctionSessions.id, session.id));
+  if (latestSession.status !== 'active' || (latestSession.introPhase && latestSession.introPhase !== 'none')) {
     await tx
       .update(auctionSessions)
       .set({
@@ -1383,7 +1382,7 @@ export async function syncSinglePlayerAiScheduleInTx(
     (await tx
       .select()
       .from(auctionFranchiseStates)
-      .where(eq(auctionFranchiseStates.auctionSessionId, session.id)));
+      .where(eq(auctionFranchiseStates.auctionSessionId, latestSession.id)));
 
   let isOverseasPlayer = options?.isOverseasPlayer;
   let playerId = options?.playerId;
@@ -1393,7 +1392,7 @@ export async function syncSinglePlayerAiScheduleInTx(
   if (
     isOverseasPlayer === undefined ||
     !playerName ||
-    session.currentBid !== null
+    latestSession.currentBid !== null
   ) {
     const [activeLot] = await tx
       .select({ player: players })
@@ -1401,8 +1400,8 @@ export async function syncSinglePlayerAiScheduleInTx(
       .innerJoin(players, eq(auctionPlayers.playerId, players.id))
       .where(
         and(
-          eq(auctionPlayers.auctionSessionId, session.id),
-          eq(auctionPlayers.sequenceNumber, session.currentLotSequence)
+          eq(auctionPlayers.auctionSessionId, latestSession.id),
+          eq(auctionPlayers.sequenceNumber, latestSession.currentLotSequence)
         )
       );
     isOverseasPlayer = Boolean(activeLot?.player.isOverseas);
@@ -1416,7 +1415,7 @@ export async function syncSinglePlayerAiScheduleInTx(
   const overseasCounts =
     options?.overseasCountByFranchise ??
     (isOverseasPlayer
-      ? await getOverseasCountByFranchiseInTx(tx, session.id)
+      ? await getOverseasCountByFranchiseInTx(tx, latestSession.id)
       : new Map<string, number>());
 
   const nextAi = pickNextEligibleAiFranchise(
@@ -1428,14 +1427,14 @@ export async function syncSinglePlayerAiScheduleInTx(
       overseasCount: overseasCounts.get(f.franchiseId) ?? 0,
     })),
     {
-      leadingFranchiseId: session.leadingFranchiseId,
-      passedFranchiseIds: session.passedFranchiseIds ?? [],
+      leadingFranchiseId: latestSession.leadingFranchiseId,
+      passedFranchiseIds: latestSession.passedFranchiseIds ?? [],
       afterFranchiseId: options?.afterFranchiseId,
       isOverseasPlayer,
       currentBidCrores:
-        session.currentBid !== null ? Number(session.currentBid) : null,
+        latestSession.currentBid !== null ? Number(latestSession.currentBid) : null,
       expectedValueCrores,
-      lotSeed: `${session.id}:${session.currentLotSequence}`,
+      lotSeed: `${latestSession.id}:${latestSession.currentLotSequence}`,
     }
   );
 
@@ -1446,12 +1445,12 @@ export async function syncSinglePlayerAiScheduleInTx(
         nextAiActionAt: null,
         aiPendingFranchiseId: null,
       })
-      .where(eq(auctionSessions.id, session.id));
+      .where(eq(auctionSessions.id, latestSession.id));
     return { nextAiActionAt: null, aiPendingFranchiseId: null };
   }
 
-  const schedule = computeAiResponseSchedule(session.aiDifficulty, {
-    timerExpiresAtMs: session.timerExpiresAt?.getTime() ?? null,
+  const schedule = computeAiResponseSchedule(latestSession.aiDifficulty, {
+    timerExpiresAtMs: latestSession.timerExpiresAt?.getTime() ?? null,
     overrideDelayMs: options?.overrideDelayMs,
     franchiseId: nextAi.franchiseId,
   });
@@ -1462,17 +1461,17 @@ export async function syncSinglePlayerAiScheduleInTx(
       nextAiActionAt: schedule.scheduledAt,
       aiPendingFranchiseId: nextAi.franchiseId,
     })
-    .where(eq(auctionSessions.id, session.id));
+    .where(eq(auctionSessions.id, latestSession.id));
 
   if (
     options?.logConsidering &&
-    nextAi.franchiseId !== session.aiPendingFranchiseId
+    nextAi.franchiseId !== latestSession.aiPendingFranchiseId
   ) {
     const meta = getFranchiseById(nextAi.franchiseId);
     const shortName = meta?.shortName ?? nextAi.franchiseId.toUpperCase();
     const targetLabel = playerName ?? 'the current player';
     await recordActivityInTx(tx, {
-      auctionSessionId: session.id,
+      auctionSessionId: latestSession.id,
       eventType: 'AI_CONSIDERING',
       playerId,
       playerName,
@@ -1905,10 +1904,7 @@ export async function executeBidInTx(
   ).length;
   const isBiddingWar = activeCompetitorCount >= 2;
   const now = nextActivityTimestamp();
-  const nextTimerExpiresAt =
-    room.gameMode === 'single_player'
-      ? new Date(now.getTime() + session.auctionTimerDuration * 1000)
-      : session.timerExpiresAt;
+  const nextTimerExpiresAt = new Date(now.getTime() + session.auctionTimerDuration * 1000);
 
   let allFranchises: AuctionFranchiseStateRow[] | undefined =
     options?.allFranchises;
@@ -2172,12 +2168,15 @@ export async function executePassInTx(
 
   const nextPassed = [...passed, caller.franchiseId];
   const nextVersion = session.stateVersion + 1;
+  const now = nextActivityTimestamp();
+  const nextTimerExpiresAt = new Date(now.getTime() + room.auctionTimerDuration * 1000);
   const [updatedSession] = await tx
     .update(auctionSessions)
     .set({
       passedFranchiseIds: nextPassed,
       stateVersion: nextVersion,
-      updatedAt: new Date(),
+      timerExpiresAt: nextTimerExpiresAt,
+      updatedAt: now,
     })
     .where(eq(auctionSessions.id, session.id))
     .returning();
@@ -2219,8 +2218,8 @@ export async function executePassInTx(
         stateVersion: nextVersion,
       }
     );
-  } else if (room.gameMode === 'single_player' && updatedSession) {
-    await syncSinglePlayerAiScheduleInTx(tx, updatedSession, {
+  } else if (updatedSession) {
+    await syncAiScheduleInTx(tx, updatedSession, {
       franchiseStates: allFranchises,
       overseasCountByFranchise,
       isOverseasPlayer: lotRow.player.isOverseas,
@@ -3020,8 +3019,8 @@ export async function advanceNextPlayerInSession(
         message: `Lot #${nextInSet.auctionPlayer.sequenceNumber}: ${nextInSet.player.fullName} (${nextInSet.player.playerCode ?? `Set ${activeSetCode}`}) opened at base price ${formatCroresShort(Number(nextInSet.auctionPlayer.basePrice))}.`,
       });
 
-      if (room.gameMode === 'single_player' && updatedSession) {
-        await syncSinglePlayerAiScheduleInTx(tx, updatedSession, {
+      if (updatedSession) {
+        await syncAiScheduleInTx(tx, updatedSession, {
           isOverseasPlayer: nextInSet.player.isOverseas,
           playerId: nextInSet.player.id,
           playerName: nextInSet.player.fullName,
@@ -3238,8 +3237,8 @@ export async function reauctionLotInSession(
       });
     }
 
-    if (room.gameMode === 'single_player' && updatedSession && !requirePoolIntro) {
-      await syncSinglePlayerAiScheduleInTx(tx, updatedSession, {
+    if (updatedSession && !requirePoolIntro) {
+      await syncAiScheduleInTx(tx, updatedSession, {
         isOverseasPlayer: Boolean(reauctionedPlayer?.isOverseas),
         playerId: reauctionedPlayer?.id,
         playerName: reauctionedPlayer?.fullName,
@@ -3330,7 +3329,7 @@ export async function setPausedInSession(
         message: 'Host resumed the auction.',
       });
 
-      if (room.gameMode === 'single_player' && resumedSession) {
+      if (resumedSession) {
         const [activeLot] = await tx
           .select({
             playerId: players.id,
@@ -3346,7 +3345,7 @@ export async function setPausedInSession(
             )
           );
 
-        await syncSinglePlayerAiScheduleInTx(tx, resumedSession, {
+        await syncAiScheduleInTx(tx, resumedSession, {
           isOverseasPlayer: Boolean(activeLot?.isOverseas),
           playerId: activeLot?.playerId,
           playerName: activeLot?.fullName,
@@ -3604,8 +3603,8 @@ export async function enterSetInSession(
       message: `Entered Set ${setCode} — ${chosenLot.player.fullName} opened at ${formatCroresShort(Number(chosenLot.auctionPlayer.basePrice))}.`,
     });
 
-    if (room.gameMode === 'single_player' && updatedSession && !requirePoolIntro) {
-      await syncSinglePlayerAiScheduleInTx(tx, updatedSession, {
+    if (updatedSession && !requirePoolIntro) {
+      await syncAiScheduleInTx(tx, updatedSession, {
         isOverseasPlayer: chosenLot.player.isOverseas,
         playerId: chosenLot.player.id,
         playerName: chosenLot.player.fullName,
@@ -3665,30 +3664,28 @@ export async function completePoolIntroInTx(
     timerExpiresAt: nextTimerExpiresAt,
   };
 
-  if (room.gameMode === 'single_player') {
-    const [activeLot] = await tx
-      .select({
-        playerId: players.id,
-        fullName: players.fullName,
-        isOverseas: players.isOverseas,
-      })
-      .from(auctionPlayers)
-      .innerJoin(players, eq(auctionPlayers.playerId, players.id))
-      .where(
-        and(
-          eq(auctionPlayers.auctionSessionId, effectiveSession.id),
-          eq(auctionPlayers.sequenceNumber, effectiveSession.currentLotSequence)
-        )
-      );
+  const [activeLot] = await tx
+    .select({
+      playerId: players.id,
+      fullName: players.fullName,
+      isOverseas: players.isOverseas,
+    })
+    .from(auctionPlayers)
+    .innerJoin(players, eq(auctionPlayers.playerId, players.id))
+    .where(
+      and(
+        eq(auctionPlayers.auctionSessionId, effectiveSession.id),
+        eq(auctionPlayers.sequenceNumber, effectiveSession.currentLotSequence)
+      )
+    );
 
-    await syncSinglePlayerAiScheduleInTx(tx, effectiveSession, {
-      isOverseasPlayer: Boolean(activeLot?.isOverseas),
-      playerId: activeLot?.playerId,
-      playerName: activeLot?.fullName,
-      overrideDelayMs: FIRST_LOT_THINK_BUFFER_MS,
-      logConsidering: true,
-    });
-  }
+  await syncAiScheduleInTx(tx, effectiveSession, {
+    isOverseasPlayer: Boolean(activeLot?.isOverseas),
+    playerId: activeLot?.playerId,
+    playerName: activeLot?.fullName,
+    overrideDelayMs: FIRST_LOT_THINK_BUFFER_MS,
+    logConsidering: true,
+  });
 
   return effectiveSession;
 }

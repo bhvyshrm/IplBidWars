@@ -594,13 +594,13 @@ describe('Phase 2 Basic AI Auction Engine & Simulations', () => {
       expect(mpBid.session.aiPendingFranchiseId).toBeNull();
     }
 
-    // AI engine refuses to run on a multiplayer room
+    // AI engine processes multiplayer but returns NO_PENDING_AI when no AI opponents
     const aiOnMp = await processPendingAiTurnInSession(host.room.id, {
       forceImmediate: true,
     });
-    expect(aiOnMp.ok).toBe(false);
-    if (!aiOnMp.ok) {
-      expect(aiOnMp.code).toBe('NOT_SINGLE_PLAYER_SESSION');
-    }
+    expect(aiOnMp.ok).toBe(true);
+    expect(aiOnMp.acted).toBe(false);
+    expect(aiOnMp.reason).toBe('NO_PENDING_AI');
+    expect(aiOnMp.session.nextAiActionAt).toBeNull();
   });
 });

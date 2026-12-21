@@ -29,7 +29,7 @@ import {
   executePassInTx,
   getOverseasCountByFranchiseInTx,
   resolveCurrentLotInTx,
-  syncSinglePlayerAiScheduleInTx,
+  syncAiScheduleInTx,
   type DbMutationResult,
   type PublicAuctionSessionSnapshot,
 } from '@/lib/services/auction-service';
@@ -98,11 +98,11 @@ export async function processPendingAiTurnInSession(
         return { ok: false, code: 'ROOM_NOT_FOUND', error: 'Room not found.' };
       }
 
-      if (room.gameMode !== 'single_player') {
+      if (!['single_player', 'multiplayer'].includes(room.gameMode)) {
         return {
           ok: false,
-          code: 'NOT_SINGLE_PLAYER_SESSION',
-          error: 'AI turns only run in single-player sessions.',
+          code: 'INVALID_GAME_MODE',
+          error: 'AI turns only run in single-player or multiplayer sessions.',
         };
       }
 
@@ -118,6 +118,26 @@ export async function processPendingAiTurnInSession(
           code: 'AUCTION_NOT_INITIALIZED',
           error: 'Auction session has not been initialized.',
         };
+      }
+
+      // For multiplayer, check if there are AI participants that need to be scheduled
+      if (room.gameMode === 'multiplayer') {
+        const activeFranchises = await tx
+          .select()
+          .from(auctionFranchiseStates)
+          .where(eq(auctionFranchiseStates.auctionSessionId, session.id));
+        const aiParticipants = activeFranchises.filter(f => f.isAi && f.participantStatus === 'active');
+
+        // If there are no AI participants in multiplayer mode, nothing to do
+        if (aiParticipants.length === 0) {
+          const snapshot = (await buildSessionSnapshot(tx, room))!;
+          return {
+            ok: true,
+            acted: false,
+            reason: 'NO_PENDING_AI',
+            session: snapshot,
+          };
+        }
       }
 
       if (
@@ -288,7 +308,7 @@ export async function processPendingAiTurnInSession(
         .where(eq(participants.id, targetState.participantId));
 
       if (!aiParticipant || !aiParticipant.isAi) {
-        await syncSinglePlayerAiScheduleInTx(tx, session, {
+        await syncAiScheduleInTx(tx, session, {
           franchiseStates: allFranchises,
           overseasCountByFranchise: overseasCounts,
           isOverseasPlayer: lotRow.player.isOverseas,
@@ -571,13 +591,28 @@ export async function processPendingAiTurnInSession(
       `[ai-auction] AI turn failed safely for room=${roomId} franchise=${attemptedFranchiseId}:`,
       err
     );
-    await recordGameplayEventSafe({
-      eventType: 'ai_decision_error',
-      severity: 'error',
-      gameMode: 'single_player',
-      roomId,
-      message: `AI turn fallback triggered for ${attemptedFranchiseId ?? 'unknown'}: ${err instanceof Error ? err.message : 'unknown error'}`,
-    });
+    // Safely record error with room's actual game mode
+    try {
+      const [errorRoom] = await runDbOperation((db) =>
+        db.select().from(rooms).where(eq(rooms.id, roomId))
+      );
+      await recordGameplayEventSafe({
+        eventType: 'ai_decision_error',
+        severity: 'error',
+        gameMode: errorRoom?.gameMode ?? 'multiplayer',
+        roomId,
+        message: `AI turn fallback triggered for ${attemptedFranchiseId ?? 'unknown'}: ${err instanceof Error ? err.message : 'unknown error'}`,
+      });
+    } catch {
+      // Fallback to multiplayer mode if room fetch fails
+      await recordGameplayEventSafe({
+        eventType: 'ai_decision_error',
+        severity: 'error',
+        gameMode: 'multiplayer',
+        roomId,
+        message: `AI turn fallback triggered for ${attemptedFranchiseId ?? 'unknown'}: ${err instanceof Error ? err.message : 'unknown error'}`,
+      });
+    }
     // Recovery transaction: pass the failing AI safely so the auction never freezes
     if (attemptedFranchiseId) {
       try {
