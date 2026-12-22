@@ -599,8 +599,10 @@ describe('Phase 2 Basic AI Auction Engine & Simulations', () => {
       forceImmediate: true,
     });
     expect(aiOnMp.ok).toBe(true);
-    expect(aiOnMp.acted).toBe(false);
-    expect(aiOnMp.reason).toBe('NO_PENDING_AI');
-    expect(aiOnMp.session.nextAiActionAt).toBeNull();
+    if (aiOnMp.ok) {
+      expect(aiOnMp.acted).toBe(false);
+      expect(aiOnMp.reason).toBe('NO_PENDING_AI');
+      expect(aiOnMp.session.nextAiActionAt).toBeNull();
+    }
   });
 });

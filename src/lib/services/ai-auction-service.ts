@@ -559,19 +559,18 @@ export async function processPendingAiTurnInSession(
       );
 
       if (!passRes.ok) {
+        // Failed pass (e.g., already passed, cannot pass while leading) - no state change, no broadcast
         const snapshot = (await buildSessionSnapshot(tx, room))!;
-        // Broadcast state change when AI has no pending action
-        await emitInternalRoomEvent(roomId, 'auction:state', { auction: snapshot });
         return {
           ok: true,
           acted: false,
-          reason: 'NO_PENDING_AI',
+          reason: 'NOT_ACTIVE',
           decision,
           session: snapshot,
         };
       }
 
-      // Broadcast state change after AI passes
+      // Broadcast state change after successful AI pass
       await emitInternalRoomEvent(roomId, 'auction:state', { auction: passRes.session });
       return {
         ok: true,

@@ -734,6 +734,7 @@ export class AuctionEngineManager {
               ? `${summary.setName} completed (${summary.soldPlayers} Sold, ${summary.unsoldPlayers} Unsold). Waiting for host to start the next set.`
               : `Set ${entry.state.currentSetCode ?? ''} completed! Waiting for host to start the next set.`,
           });
+          this.onStateBroadcast?.(roomId, entry.state);
         } else {
           const nextP = entry.catalogById.get(entry.state.currentPlayerId);
           if (nextP) {

@@ -546,7 +546,6 @@ export function createRoomSocketServer(
           socket.emit('room:error', { code: result.code, error: result.error });
           return result;
         }
-        io.to(channel).emit('auction:state', { auction: result.auction });
         return result;
       });
     });
@@ -559,7 +558,6 @@ export function createRoomSocketServer(
           socket.emit('room:error', { code: result.code, error: result.error });
           return result;
         }
-        io.to(channel).emit('auction:state', { auction: result.auction });
         return result;
       });
     });
@@ -572,7 +570,6 @@ export function createRoomSocketServer(
           socket.emit('room:error', { code: result.code, error: result.error });
           return result;
         }
-        io.to(channel).emit('auction:state', { auction: result.auction });
         return result;
       });
     });
@@ -589,7 +586,6 @@ export function createRoomSocketServer(
           socket.emit('room:error', { code: result.code, error: result.error });
           return result;
         }
-        io.to(channel).emit('auction:state', { auction: result.auction });
         return result;
       });
     });
@@ -609,7 +605,6 @@ export function createRoomSocketServer(
           socket.emit('room:error', { code: result.code, error: result.error });
           return result;
         }
-        io.to(channel).emit('auction:state', { auction: result.auction });
         return result;
       });
     });
@@ -622,7 +617,6 @@ export function createRoomSocketServer(
           socket.emit('room:error', { code: result.code, error: result.error });
           return result;
         }
-        io.to(channel).emit('auction:state', { auction: result.auction });
         return result;
       });
     });
@@ -635,7 +629,6 @@ export function createRoomSocketServer(
           socket.emit('room:error', { code: result.code, error: result.error });
           return result;
         }
-        io.to(channel).emit('auction:state', { auction: result.auction });
         return result;
       });
     });
@@ -648,7 +641,6 @@ export function createRoomSocketServer(
           socket.emit('room:error', { code: result.code, error: result.error });
           return result;
         }
-        io.to(channel).emit('auction:state', { auction: result.auction });
         return result;
       });
     });
@@ -661,7 +653,6 @@ export function createRoomSocketServer(
           socket.emit('room:error', { code: result.code, error: result.error });
           return result;
         }
-        io.to(channel).emit('auction:state', { auction: result.auction });
         return result;
       });
     });
