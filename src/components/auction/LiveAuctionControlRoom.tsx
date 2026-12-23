@@ -97,7 +97,7 @@ import {
   singlePlayerResolveLotApi,
   singlePlayerStartPoolIntroApi,
 } from '@/lib/api/single-player-client';
-import { useRoomSocket } from '@/lib/realtime/use-room-socket';
+import { useRoomSocket, type SocketConnectionStatus } from '@/lib/realtime/use-room-socket';
 import type { CompactBidDelta } from '@/lib/services/auction-service';
 import type { PublicRoomSnapshot } from '@/lib/services/room-service';
 import type {
@@ -218,6 +218,7 @@ export function LiveAuctionControlRoom({
   } | null>(null);
   const recoveringSessionRef = useRef<Promise<boolean> | null>(null);
   const nextPlayerInFlightRef = useRef<string | null>(null);
+  const prevConnectionStatusRef = useRef<SocketConnectionStatus>('disconnected');
 
   const syncServerClockOffset = useCallback((snapshot?: AuctionStateSnapshot | null) => {
     if (snapshot?.serverNow) {
@@ -820,6 +821,30 @@ export function LiveAuctionControlRoom({
     hasValidParticipantAccess,
     connectionStatus,
     emitAuctionSync,
+  ]);
+
+  // Recover session from server on socket reconnect (not just browser online event)
+  // This ensures fresh authoritative state after disconnection
+  useEffect(() => {
+    if (
+      !isDemo &&
+      !isSinglePlayer &&
+      hasValidParticipantAccess &&
+      prevConnectionStatusRef.current === 'reconnecting' &&
+      connectionStatus === 'connected'
+    ) {
+      // Small delay to let socket:roomSync complete first
+      setTimeout(() => {
+        void recoverSessionFromServer();
+      }, 300);
+    }
+    prevConnectionStatusRef.current = connectionStatus;
+  }, [
+    isDemo,
+    isSinglePlayer,
+    hasValidParticipantAccess,
+    connectionStatus,
+    recoverSessionFromServer,
   ]);
 
   // Cleanup countdown audio on unmount (never auto-play audio before user interaction)
