@@ -13,7 +13,7 @@ import { ContextualHint } from '@/components/ui/ContextualHint';
 import { formatCrores } from '@/lib/utils';
 
 interface GamePlayerStageProps {
-  player: Player;
+  player: Player | null;
   lotNumber: number;
   totalLots: number;
   setProgress?: {
@@ -32,6 +32,7 @@ interface GamePlayerStageProps {
   latestCommentary?: string | null;
   onOpenProfile: () => void;
   onOpenSets?: () => void;
+  isLoading?: boolean;
 }
 
 export function GamePlayerStage({
@@ -49,6 +50,7 @@ export function GamePlayerStage({
   latestCommentary = null,
   onOpenProfile,
   onOpenSets,
+  isLoading = false,
 }: GamePlayerStageProps) {
   const [flashKey, setFlashKey] = useState(0);
   const [showRevealBadge, setShowRevealBadge] = useState(false);
@@ -61,14 +63,51 @@ export function GamePlayerStage({
   }, [currentBid]);
 
   useEffect(() => {
-    if (prevPlayerIdRef.current && prevPlayerIdRef.current !== player.id) {
+    if (player && prevPlayerIdRef.current && prevPlayerIdRef.current !== player.id) {
       setShowRevealBadge(true);
       const timer = setTimeout(() => setShowRevealBadge(false), 1400);
       prevPlayerIdRef.current = player.id;
       return () => clearTimeout(timer);
     }
-    prevPlayerIdRef.current = player.id;
-  }, [player.id]);
+    if (player) {
+      prevPlayerIdRef.current = player.id;
+    }
+  }, [player?.id]);
+
+  // Loading state
+  if (isLoading) {
+    return (
+      <section
+        aria-label="Current Player on the Block"
+        className="relative w-full overflow-hidden rounded-3xl border-2 border-[#35C5E8]/45 bg-gradient-to-b from-[#0D213D]/95 via-[#08172D]/95 to-[#050F1F] shadow-[0_16px_45px_rgba(0,0,0,0.75)] p-3.5 sm:p-5"
+      >
+        <div className="absolute -top-24 left-1/2 -translate-x-1/2 w-[460px] h-56 bg-[#35C5E8]/12 blur-[80px] rounded-full pointer-events-none" />
+        <div className="relative z-10 flex flex-col items-center justify-center py-16">
+          <div className="w-12 h-12 border-3 border-[#35C5E8]/40 border-t-[#35C5E8] rounded-full animate-spin" />
+          <p className="mt-4 font-game font-bold text-white/60 uppercase tracking-wider text-sm">LOADING PLAYER...</p>
+        </div>
+      </section>
+    );
+  }
+
+  // Missing player state
+  if (!player) {
+    return (
+      <section
+        aria-label="Current Player on the Block"
+        className="relative w-full overflow-hidden rounded-3xl border-2 border-[#FF5D68]/45 bg-gradient-to-b from-[#0D213D]/95 via-[#08172D]/95 to-[#050F1F] shadow-[0_16px_45px_rgba(0,0,0,0.75)] p-3.5 sm:p-5"
+      >
+        <div className="absolute -top-24 left-1/2 -translate-x-1/2 w-[460px] h-56 bg-[#FF5D68]/12 blur-[80px] rounded-full pointer-events-none" />
+        <div className="relative z-10 flex flex-col items-center justify-center py-16">
+          <svg className="w-12 h-12 text-[#FF5D68]/80 mb-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
+          </svg>
+          <p className="font-game font-black text-white/60 uppercase tracking-wider text-sm">NO PLAYER AVAILABLE</p>
+          <p className="mt-1 text-xs text-white/40 text-center max-w-xs">Waiting for auction state...</p>
+        </div>
+      </section>
+    );
+  }
 
   const statusChip =
     auctionStatus === 'SOLD'
