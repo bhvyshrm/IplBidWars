@@ -348,7 +348,7 @@ export function GameBiddingPanel({
 
       {/* 2. Feedback / Validation / Live Commentary Banner */}
       {latestCommentary && !feedbackBanner && (
-        <div className="mb-2.5 px-3.5 py-2 rounded-xl border bg-[#071B35]/90 border-[#35C5E8]/35 text-xs font-game font-bold flex items-center justify-between gap-2 text-[#9CE7FA]">
+        <div className="mb-2.5 px-3.5 py-2 rounded-xl border bg-[#071B35]/90 border-[#35C5E8]/35 text-xs font-game font-bold flex items-center justify-between gap-2 text-[#9CE7FA] min-h-[2rem]">
           <span className="truncate">{latestCommentary}</span>
           {isBiddingWar && (
             <span className="shrink-0 text-[10px] font-black uppercase px-2 py-0.5 rounded bg-[#FF5D68]/25 text-[#FF9CA3] border border-[#FF5D68]/50">
@@ -403,7 +403,7 @@ export function GameBiddingPanel({
             ) : (
               <Gavel className="w-5 h-5" />
             )}
-            <span className="uppercase">
+            <span className="uppercase whitespace-nowrap">
               {isPendingBid ? (
                 <span data-testid="bid-confirming-state">
                   PLACING {formatCrores(currentBid ?? nextValidBid)}...
