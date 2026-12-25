@@ -9,16 +9,23 @@ import {
   isRequestHttps,
   parseJsonBody,
 } from '@/lib/api/route-helpers';
-import { enforceRequestRateLimit } from '@/lib/api/rate-limit';
+import {
+  enforceRequestKeyRateLimit,
+  enforceRequestRateLimit,
+} from '@/lib/api/rate-limit';
 
 export async function POST(request: NextRequest) {
   try {
     enforceRequestRateLimit(request, 'join-room', 45, 60_000);
     const input = await parseJsonBody(request, joinRoomSchema);
-    const existingToken = getSessionTokenFromRequest(
-      request,
-      normalizeRoomCode(input.code)
+    const normalizedCode = normalizeRoomCode(input.code);
+    enforceRequestKeyRateLimit(
+      `join-room-code:${normalizedCode}`,
+      30,
+      60_000,
+      'Too many join attempts for this room. Please wait a moment before trying again.'
     );
+    const existingToken = getSessionTokenFromRequest(request, normalizedCode);
 
     const result = await joinRoom(input, existingToken);
 

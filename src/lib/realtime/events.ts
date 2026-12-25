@@ -40,6 +40,7 @@ export interface RoomEventPayload {
   rulesAcknowledged?: boolean;
   isOnline?: boolean;
   removedParticipantId?: string;
+  previousHostParticipantId?: string | null;
   newHostParticipantId?: string | null;
   roomCode?: string;
   redirectUrl?: string;
@@ -55,6 +56,7 @@ export interface ServerToClientEvents {
   'ready:updated': (payload: RoomEventPayload) => void;
   'rules:acknowledged': (payload: RoomEventPayload) => void;
   'room:settings_updated': (payload: RoomEventPayload) => void;
+  'host:transferred': (payload: RoomEventPayload) => void;
   'room:starting': (payload: RoomEventPayload) => void;
   'room:error': (payload: { code: string; error: string }) => void;
   'auction:state': (payload: { auction: AuctionStateSnapshot }) => void;

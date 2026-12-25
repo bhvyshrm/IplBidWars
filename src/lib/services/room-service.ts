@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { asc, eq, and } from 'drizzle-orm';
+import { asc, eq, and, ne } from 'drizzle-orm';
 import { runDbOperation, type AppDatabase } from '@/db';
 import {
   rooms,
@@ -1060,19 +1060,35 @@ export async function leaveRoom(
 
       let nextHostId = room.hostParticipantId;
       if (actor.isHost || room.hostParticipantId === actor.id) {
-        const promoted = remaining[0];
+        const promoted =
+          remaining.find((p) => !p.isAi && p.isOnline && p.participantStatus !== 'left') ??
+          remaining.find((p) => !p.isAi && p.participantStatus !== 'left') ??
+          remaining[0];
         nextHostId = promoted.id;
+        await tx
+          .update(participants)
+          .set({ isHost: false })
+          .where(
+            and(
+              eq(participants.roomId, room.id),
+              ne(participants.id, promoted.id),
+              eq(participants.isHost, true)
+            )
+          );
         await tx
           .update(participants)
           .set({ isHost: true })
           .where(eq(participants.id, promoted.id));
       }
 
+      const nextUpdatedAt = new Date(
+        Math.max(Date.now(), room.updatedAt.getTime() + 1)
+      );
       await tx
         .update(rooms)
         .set({
           hostParticipantId: nextHostId,
-          updatedAt: new Date(),
+          updatedAt: nextUpdatedAt,
         })
         .where(eq(rooms.id, room.id));
 
@@ -1089,25 +1105,57 @@ export async function leaveRoom(
         .set({
           participantStatus: 'left',
           isOnline: false,
+          isHost: false,
           lastSeenAt: new Date(),
         })
         .where(eq(participants.id, actor.id));
 
       let nextHostId = room.hostParticipantId;
-      if (room.hostParticipantId === actor.id) {
-        const promoted = remaining[0];
-        nextHostId = promoted.id;
-        await tx
-          .update(participants)
-          .set({ isHost: true })
-          .where(eq(participants.id, promoted.id));
+      if (room.hostParticipantId === actor.id || actor.isHost) {
+        const eligibleHumans = remaining.filter(
+          (p) => !p.isAi && p.participantStatus !== 'left'
+        );
+        const promoted =
+          eligibleHumans.find((p) => p.isOnline) ?? eligibleHumans[0] ?? null;
+
+        if (promoted) {
+          nextHostId = promoted.id;
+          await tx
+            .update(participants)
+            .set({ isHost: false })
+            .where(
+              and(
+                eq(participants.roomId, room.id),
+                ne(participants.id, promoted.id),
+                eq(participants.isHost, true)
+              )
+            );
+          await tx
+            .update(participants)
+            .set({ isHost: true })
+            .where(eq(participants.id, promoted.id));
+        } else {
+          nextHostId = null;
+          await tx
+            .update(participants)
+            .set({ isHost: false })
+            .where(
+              and(
+                eq(participants.roomId, room.id),
+                eq(participants.isHost, true)
+              )
+            );
+        }
       }
 
+      const nextUpdatedAt = new Date(
+        Math.max(Date.now(), room.updatedAt.getTime() + 1)
+      );
       await tx
         .update(rooms)
         .set({
           hostParticipantId: nextHostId,
-          updatedAt: new Date(),
+          updatedAt: nextUpdatedAt,
         })
         .where(eq(rooms.id, room.id));
 
@@ -1271,6 +1319,157 @@ export async function startAuction(
   return startedRoom;
 }
 
+export interface TransferHostOnDisconnectResult {
+  transferred: boolean;
+  reason?:
+    | 'ROOM_NOT_FOUND'
+    | 'SINGLE_PLAYER_ROOM'
+    | 'ROOM_COMPLETED'
+    | 'HOST_CHANGED'
+    | 'HOST_ONLINE'
+    | 'NO_ELIGIBLE_CANDIDATE';
+  previousHostParticipantId: string | null;
+  newHostParticipantId: string | null;
+  room: PublicRoomSnapshot | null;
+}
+
+/**
+ * Atomically transfers host ownership after the host's reconnect grace period expires.
+ * Works across all non-completed multiplayer room statuses (`waiting` and `starting`,
+ * covering active, paused, initializing, and set-completed auction sessions).
+ * Enforces a strict single-host invariant inside a row-locked transaction.
+ */
+export async function transferHostOnDisconnect(
+  roomId: string,
+  expectedOldHostId: string
+): Promise<TransferHostOnDisconnectResult> {
+  return runDbOperation(
+    (db) =>
+      db.transaction(async (tx) => {
+        const [room] = await tx
+          .select()
+          .from(rooms)
+          .where(eq(rooms.id, roomId))
+          .for('update');
+
+        if (!room) {
+          return {
+            transferred: false,
+            reason: 'ROOM_NOT_FOUND',
+            previousHostParticipantId: null,
+            newHostParticipantId: null,
+            room: null,
+          };
+        }
+
+        const roomParticipants = await tx
+          .select()
+          .from(participants)
+          .where(eq(participants.roomId, room.id))
+          .orderBy(asc(participants.joinedAt));
+
+        const currentSnapshot = serializeRoom(room, roomParticipants);
+
+        if (room.gameMode === 'single_player') {
+          return {
+            transferred: false,
+            reason: 'SINGLE_PLAYER_ROOM',
+            previousHostParticipantId: null,
+            newHostParticipantId: room.hostParticipantId,
+            room: currentSnapshot,
+          };
+        }
+
+        if (room.status === 'completed') {
+          return {
+            transferred: false,
+            reason: 'ROOM_COMPLETED',
+            previousHostParticipantId: null,
+            newHostParticipantId: room.hostParticipantId,
+            room: currentSnapshot,
+          };
+        }
+
+        if (room.hostParticipantId !== expectedOldHostId) {
+          return {
+            transferred: false,
+            reason: 'HOST_CHANGED',
+            previousHostParticipantId: null,
+            newHostParticipantId: room.hostParticipantId,
+            room: currentSnapshot,
+          };
+        }
+
+        const oldHost = roomParticipants.find((p) => p.id === expectedOldHostId);
+        if (oldHost && oldHost.isOnline && oldHost.participantStatus !== 'left') {
+          return {
+            transferred: false,
+            reason: 'HOST_ONLINE',
+            previousHostParticipantId: null,
+            newHostParticipantId: room.hostParticipantId,
+            room: currentSnapshot,
+          };
+        }
+
+        const eligibleCandidates = roomParticipants.filter(
+          (p) =>
+            p.id !== expectedOldHostId &&
+            !p.isAi &&
+            p.participantStatus !== 'left' &&
+            p.isOnline
+        );
+
+        const promoted = eligibleCandidates[0];
+        if (!promoted) {
+          return {
+            transferred: false,
+            reason: 'NO_ELIGIBLE_CANDIDATE',
+            previousHostParticipantId: null,
+            newHostParticipantId: room.hostParticipantId,
+            room: currentSnapshot,
+          };
+        }
+
+        // Demote every other participant so strictly one host exists
+        await tx
+          .update(participants)
+          .set({ isHost: false })
+          .where(
+            and(
+              eq(participants.roomId, room.id),
+              ne(participants.id, promoted.id),
+              eq(participants.isHost, true)
+            )
+          );
+
+        await tx
+          .update(participants)
+          .set({ isHost: true })
+          .where(eq(participants.id, promoted.id));
+
+        const nextUpdatedAt = new Date(
+          Math.max(Date.now(), room.updatedAt.getTime() + 1)
+        );
+        await tx
+          .update(rooms)
+          .set({
+            hostParticipantId: promoted.id,
+            updatedAt: nextUpdatedAt,
+          })
+          .where(eq(rooms.id, room.id));
+
+        const updatedSnapshot = await fetchRoomAndParticipants(tx, room.id);
+        return {
+          transferred: true,
+          previousHostParticipantId: expectedOldHostId,
+          newHostParticipantId: promoted.id,
+          room: updatedSnapshot,
+        };
+      }),
+    { operationName: 'transfer-host-on-disconnect' }
+  );
+}
+
 export async function setParticipantPresence(
   roomId: string,
   participantId: string,
@@ -1278,6 +1477,11 @@ export async function setParticipantPresence(
 ): Promise<PublicRoomSnapshot | null> {
   return runDbOperation(
     async (db) => {
+      const [room] = await db.select().from(rooms).where(eq(rooms.id, roomId));
+      if (!room) {
+        return null;
+      }
+
       const [existing] = await db
         .select()
         .from(participants)
@@ -1297,9 +1501,12 @@ export async function setParticipantPresence(
         })
         .where(eq(participants.id, participantId));
 
+      const nextUpdatedAt = new Date(
+        Math.max(Date.now(), room.updatedAt.getTime() + 1)
+      );
       await db
         .update(rooms)
-        .set({ updatedAt: new Date() })
+        .set({ updatedAt: nextUpdatedAt })
         .where(eq(rooms.id, roomId));
 
       return fetchRoomAndParticipants(db, roomId);

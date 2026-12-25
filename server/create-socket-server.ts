@@ -12,10 +12,15 @@ import {
   setParticipantPresence,
   startAuction,
   toggleReady,
+  transferHostOnDisconnect,
   updateRoomSettings,
   verifyParticipantMembershipById,
 } from '@/lib/services/room-service';
 import { getAuctionSessionByRoomId } from '@/lib/services/auction-service';
+import {
+  checkSlidingWindowLimit,
+  enforceKeyedRateLimit,
+} from '@/lib/api/rate-limit';
 import {
   acknowledgeRulesSchema,
   selectFranchiseSchema,
@@ -69,6 +74,7 @@ const internalEmitSchema = z.object({
     'ready:updated',
     'rules:acknowledged',
     'room:settings_updated',
+    'host:transferred',
     'room:starting',
     'auction:state',
   ]),
@@ -130,15 +136,85 @@ function safeCompareSecret(provided: string | undefined, expected: string): bool
   return crypto.timingSafeEqual(a, b);
 }
 
+export const DEFAULT_HOST_DISCONNECT_GRACE_MS = 60_000;
+
+export interface SocketRateLimitRule {
+  limit: number;
+  windowMs: number;
+}
+
+export interface SocketRateLimitConfig {
+  bidPerSession: SocketRateLimitRule;
+  bidPerRoom: SocketRateLimitRule;
+  passPerSession: SocketRateLimitRule;
+  passPerRoom: SocketRateLimitRule;
+  lobbyActionPerSession: SocketRateLimitRule;
+  hostActionPerSession: SocketRateLimitRule;
+  connectionPerIp: SocketRateLimitRule;
+}
+
+export const DEFAULT_SOCKET_RATE_LIMITS: SocketRateLimitConfig = {
+  bidPerSession: { limit: 10, windowMs: 5_000 },
+  bidPerRoom: { limit: 40, windowMs: 5_000 },
+  passPerSession: { limit: 6, windowMs: 5_000 },
+  passPerRoom: { limit: 25, windowMs: 5_000 },
+  lobbyActionPerSession: { limit: 20, windowMs: 10_000 },
+  hostActionPerSession: { limit: 15, windowMs: 10_000 },
+  connectionPerIp: { limit: 120, windowMs: 60_000 },
+};
+
+function getSocketClientIp(socket: Socket): string {
+  const forwarded = socket.handshake.headers['x-forwarded-for'];
+  const headerVal = Array.isArray(forwarded) ? forwarded[0] : forwarded;
+  if (headerVal) {
+    const first = headerVal.split(',')[0]?.trim();
+    if (first) return first;
+  }
+  const realIp = socket.handshake.headers['x-real-ip'];
+  const realIpVal = Array.isArray(realIp) ? realIp[0] : realIp;
+  if (realIpVal?.trim()) return realIpVal.trim();
+  return socket.handshake.address || '127.0.0.1';
+}
+
 export interface CreateSocketServerOptions {
   corsOrigin?: string | string[] | boolean;
   internalSecret?: string;
+  hostDisconnectGraceMs?: number;
+  rateLimits?: Partial<SocketRateLimitConfig>;
 }
 
 export function createRoomSocketServer(
   httpServer: HttpServer,
   options: CreateSocketServerOptions = {}
 ): TypedServer {
+  const hostDisconnectGraceMs =
+    options.hostDisconnectGraceMs !== undefined &&
+    Number.isFinite(options.hostDisconnectGraceMs) &&
+    options.hostDisconnectGraceMs >= 0
+      ? options.hostDisconnectGraceMs
+      : DEFAULT_HOST_DISCONNECT_GRACE_MS;
+
+  const rateLimits: SocketRateLimitConfig = {
+    bidPerSession:
+      options.rateLimits?.bidPerSession ?? DEFAULT_SOCKET_RATE_LIMITS.bidPerSession,
+    bidPerRoom:
+      options.rateLimits?.bidPerRoom ?? DEFAULT_SOCKET_RATE_LIMITS.bidPerRoom,
+    passPerSession:
+      options.rateLimits?.passPerSession ?? DEFAULT_SOCKET_RATE_LIMITS.passPerSession,
+    passPerRoom:
+      options.rateLimits?.passPerRoom ?? DEFAULT_SOCKET_RATE_LIMITS.passPerRoom,
+    lobbyActionPerSession:
+      options.rateLimits?.lobbyActionPerSession ??
+      DEFAULT_SOCKET_RATE_LIMITS.lobbyActionPerSession,
+    hostActionPerSession:
+      options.rateLimits?.hostActionPerSession ??
+      DEFAULT_SOCKET_RATE_LIMITS.hostActionPerSession,
+    connectionPerIp:
+      options.rateLimits?.connectionPerIp ?? DEFAULT_SOCKET_RATE_LIMITS.connectionPerIp,
+  };
+
+  let isClosing = false;
+
   const corsOrigin =
     options.corsOrigin ??
     (process.env.CORS_ORIGIN
@@ -162,15 +238,89 @@ export function createRoomSocketServer(
     },
   });
 
-  httpServer.on('close', () => {
-    auctionEngine.disposeAll();
-  });
-
   // Track active sockets per (roomId:participantId) so multi-tab / reconnects don't flicker presence
   const activeSockets = new Map<string, Set<string>>();
 
+  // Track pending host-disconnect grace period timers keyed by roomId
+  const hostDisconnectTimers = new Map<
+    string,
+    { participantId: string; timer: ReturnType<typeof setTimeout> }
+  >();
+
   const presenceKey = (roomId: string, participantId: string) =>
     `${roomId}:${participantId}`;
+
+  const cancelHostDisconnectTimer = (
+    roomId: string,
+    participantId?: string
+  ) => {
+    const pending = hostDisconnectTimers.get(roomId);
+    if (!pending) return;
+    if (participantId && pending.participantId !== participantId) return;
+    clearTimeout(pending.timer);
+    hostDisconnectTimers.delete(roomId);
+  };
+
+  const scheduleHostDisconnectTransfer = (
+    roomId: string,
+    disconnectedHostId: string
+  ) => {
+    if (isClosing) return;
+    cancelHostDisconnectTimer(roomId);
+
+    const timer = setTimeout(async () => {
+      const current = hostDisconnectTimers.get(roomId);
+      if (!current || current.timer !== timer) {
+        return;
+      }
+      hostDisconnectTimers.delete(roomId);
+
+      if (isClosing) return;
+      const hostSockets = activeSockets.get(
+        presenceKey(roomId, disconnectedHostId)
+      );
+      if (hostSockets && hostSockets.size > 0) {
+        return;
+      }
+
+      try {
+        const transfer = await transferHostOnDisconnect(
+          roomId,
+          disconnectedHostId
+        );
+        if (!transfer.transferred || !transfer.room || isClosing) {
+          return;
+        }
+
+        // DB transfer is already committed; sync engine metadata before broadcasting
+        auctionEngine.syncRoomMetadata(transfer.room);
+        const channel = getRoomChannel(roomId);
+        io.to(channel).emit('host:transferred', {
+          previousHostParticipantId: transfer.previousHostParticipantId,
+          newHostParticipantId: transfer.newHostParticipantId,
+          room: transfer.room,
+        });
+        io.to(channel).emit('room:state', { room: transfer.room });
+      } catch (err) {
+        console.error('[socket] Host disconnect transfer failed:', err);
+      }
+    }, hostDisconnectGraceMs);
+
+    timer.unref?.();
+    hostDisconnectTimers.set(roomId, {
+      participantId: disconnectedHostId,
+      timer,
+    });
+  };
+
+  httpServer.on('close', () => {
+    isClosing = true;
+    for (const pending of hostDisconnectTimers.values()) {
+      clearTimeout(pending.timer);
+    }
+    hostDisconnectTimers.clear();
+    auctionEngine.disposeAll();
+  });
 
   const disconnectParticipantFromRoom = async (
     roomId: string,
@@ -235,6 +385,12 @@ export function createRoomSocketServer(
           payload.room
         ) {
           const roomSnap = payload.room as PublicRoomSnapshot;
+          if (event === 'participant:left') {
+            const pending = hostDisconnectTimers.get(roomId);
+            if (pending && roomSnap.hostParticipantId !== pending.participantId) {
+              cancelHostDisconnectTimer(roomId);
+            }
+          }
           auctionEngine.syncRoomMetadata(roomSnap);
           const actorId =
             typeof payload.participantId === 'string'
@@ -284,6 +440,21 @@ export function createRoomSocketServer(
 
   // Authenticate every socket connection via signed token + DB membership check
   io.use(async (socket, next) => {
+    const ip = getSocketClientIp(socket);
+    const connLimit = checkSlidingWindowLimit({
+      key: `socket-conn:${ip}`,
+      limit: rateLimits.connectionPerIp.limit,
+      windowMs: rateLimits.connectionPerIp.windowMs,
+    });
+    if (!connLimit.allowed) {
+      next(
+        new Error(
+          'RATE_LIMITED: Too many connection attempts. Please wait a moment before trying again.'
+        )
+      );
+      return;
+    }
+
     try {
       const rawToken =
         typeof socket.handshake.auth?.token === 'string'
@@ -357,6 +528,8 @@ export function createRoomSocketServer(
       activeSockets.set(key, socketsForUser);
     }
     socketsForUser.add(socket.id);
+    // Cancel any pending host-disconnect transfer immediately if the host reconnected
+    cancelHostDisconnectTimer(roomId, participantId);
 
     try {
       const updatedRoom = await setParticipantPresence(roomId, participantId, true);
@@ -407,6 +580,11 @@ export function createRoomSocketServer(
 
     socket.on('room:select_franchise', async (payload, ack) => {
       await runAction(socket, ack, async () => {
+        enforceKeyedRateLimit({
+          key: `socket-lobby:${roomId}:${participantId}`,
+          ...rateLimits.lobbyActionPerSession,
+          message: 'Too many lobby actions. Please wait a moment before trying again.',
+        });
         const parsed = selectFranchiseSchema.parse(payload);
         const room = await selectFranchise(
           roomId,
@@ -424,6 +602,11 @@ export function createRoomSocketServer(
 
     socket.on('room:toggle_ready', async (payload, ack) => {
       await runAction(socket, ack, async () => {
+        enforceKeyedRateLimit({
+          key: `socket-lobby:${roomId}:${participantId}`,
+          ...rateLimits.lobbyActionPerSession,
+          message: 'Too many lobby actions. Please wait a moment before trying again.',
+        });
         const parsed = toggleReadySchema.parse(payload ?? {});
         const room = await toggleReady(roomId, participantId, parsed.isReady);
         const updated = room.participants.find((p) => p.id === participantId);
@@ -438,6 +621,11 @@ export function createRoomSocketServer(
 
     socket.on('room:acknowledge_rules', async (payload, ack) => {
       await runAction(socket, ack, async () => {
+        enforceKeyedRateLimit({
+          key: `socket-lobby:${roomId}:${participantId}`,
+          ...rateLimits.lobbyActionPerSession,
+          message: 'Too many lobby actions. Please wait a moment before trying again.',
+        });
         const parsed = acknowledgeRulesSchema.parse(payload ?? {});
         const room = await acknowledgeRules(
           roomId,
@@ -457,6 +645,11 @@ export function createRoomSocketServer(
 
     socket.on('room:update_settings', async (payload, ack) => {
       await runAction(socket, ack, async () => {
+        enforceKeyedRateLimit({
+          key: `socket-host:${roomId}:${participantId}`,
+          ...rateLimits.hostActionPerSession,
+          message: 'Too many host actions. Please wait a moment before trying again.',
+        });
         const parsed = updateRoomSettingsSchema.parse(payload);
         const room = await updateRoomSettings(roomId, participantId, parsed);
         io.to(channel).emit('room:settings_updated', { room });
@@ -466,6 +659,11 @@ export function createRoomSocketServer(
 
     socket.on('room:remove_participant', async (payload, ack) => {
       await runAction(socket, ack, async () => {
+        enforceKeyedRateLimit({
+          key: `socket-host:${roomId}:${participantId}`,
+          ...rateLimits.hostActionPerSession,
+          message: 'Too many host actions. Please wait a moment before trying again.',
+        });
         const parsed = removeParticipantSchema.parse(payload);
         const room = await removeParticipant(
           roomId,
@@ -495,6 +693,11 @@ export function createRoomSocketServer(
         typeof payloadOrAck === 'object' &&
         payloadOrAck?.requirePoolIntro === true;
       await runAction(socket, ack, async () => {
+        enforceKeyedRateLimit({
+          key: `socket-host:${roomId}:${participantId}`,
+          ...rateLimits.hostActionPerSession,
+          message: 'Too many host actions. Please wait a moment before trying again.',
+        });
         const room = await startAuction(roomId, participantId, {
           initialSetCode,
           requirePoolIntro,
@@ -532,6 +735,16 @@ export function createRoomSocketServer(
 
     socket.on('auction:place_bid', async (payload, ack) => {
       await runAuctionAction(socket, ack, async () => {
+        enforceKeyedRateLimit({
+          key: `socket-bid:${roomId}:${participantId}`,
+          ...rateLimits.bidPerSession,
+          message: 'Too many bid requests. Please slow down and try again.',
+        });
+        enforceKeyedRateLimit({
+          key: `socket-bid-room:${roomId}`,
+          ...rateLimits.bidPerRoom,
+          message: 'This auction room is receiving too many bids right now. Please retry shortly.',
+        });
         await verifyParticipantMembershipById(roomId, participantId);
         const expectedAmount =
           typeof payload?.expectedAmount === 'number'
@@ -552,6 +765,16 @@ export function createRoomSocketServer(
 
     socket.on('auction:pass', async (ack) => {
       await runAuctionAction(socket, ack, async () => {
+        enforceKeyedRateLimit({
+          key: `socket-pass:${roomId}:${participantId}`,
+          ...rateLimits.passPerSession,
+          message: 'Too many pass requests. Please wait a moment before trying again.',
+        });
+        enforceKeyedRateLimit({
+          key: `socket-pass-room:${roomId}`,
+          ...rateLimits.passPerRoom,
+          message: 'This auction room is receiving too many pass requests right now. Please retry shortly.',
+        });
         await verifyParticipantMembershipById(roomId, participantId);
         const result = await auctionEngine.passLot(roomId, participantId);
         if (!result.ok) {
@@ -564,7 +787,16 @@ export function createRoomSocketServer(
 
     socket.on('auction:next_player', async (ack) => {
       await runAuctionAction(socket, ack, async () => {
-        await verifyParticipantMembershipById(roomId, participantId);
+        enforceKeyedRateLimit({
+          key: `socket-host:${roomId}:${participantId}`,
+          ...rateLimits.hostActionPerSession,
+          message: 'Too many host actions. Please wait a moment before trying again.',
+        });
+        const { room } = await verifyParticipantMembershipById(
+          roomId,
+          participantId
+        );
+        auctionEngine.syncHostParticipantId(roomId, room.hostParticipantId);
         const result = await auctionEngine.nextPlayer(roomId, participantId);
         if (!result.ok) {
           socket.emit('room:error', { code: result.code, error: result.error });
@@ -576,7 +808,16 @@ export function createRoomSocketServer(
 
     socket.on('auction:enter_set', async (payload, ack) => {
       await runAuctionAction(socket, ack, async () => {
-        await verifyParticipantMembershipById(roomId, participantId);
+        enforceKeyedRateLimit({
+          key: `socket-host:${roomId}:${participantId}`,
+          ...rateLimits.hostActionPerSession,
+          message: 'Too many host actions. Please wait a moment before trying again.',
+        });
+        const { room } = await verifyParticipantMembershipById(
+          roomId,
+          participantId
+        );
+        auctionEngine.syncHostParticipantId(roomId, room.hostParticipantId);
         const setCode = typeof payload?.setCode === 'string' ? payload.setCode : '';
         const requirePoolIntro = payload?.requirePoolIntro === true;
         const result = await auctionEngine.enterSet(roomId, participantId, setCode, {
@@ -597,7 +838,16 @@ export function createRoomSocketServer(
         typeof payloadOrAck === 'object' &&
         payloadOrAck?.requirePoolIntro === true;
       await runAuctionAction(socket, ack, async () => {
-        await verifyParticipantMembershipById(roomId, participantId);
+        enforceKeyedRateLimit({
+          key: `socket-host:${roomId}:${participantId}`,
+          ...rateLimits.hostActionPerSession,
+          message: 'Too many host actions. Please wait a moment before trying again.',
+        });
+        const { room } = await verifyParticipantMembershipById(
+          roomId,
+          participantId
+        );
+        auctionEngine.syncHostParticipantId(roomId, room.hostParticipantId);
         const result = await auctionEngine.reauctionLot(roomId, participantId, {
           requirePoolIntro,
         });
@@ -611,7 +861,16 @@ export function createRoomSocketServer(
 
     socket.on('auction:start_pool_intro', async (ack) => {
       await runAuctionAction(socket, ack, async () => {
-        await verifyParticipantMembershipById(roomId, participantId);
+        enforceKeyedRateLimit({
+          key: `socket-host:${roomId}:${participantId}`,
+          ...rateLimits.hostActionPerSession,
+          message: 'Too many host actions. Please wait a moment before trying again.',
+        });
+        const { room } = await verifyParticipantMembershipById(
+          roomId,
+          participantId
+        );
+        auctionEngine.syncHostParticipantId(roomId, room.hostParticipantId);
         const result = await auctionEngine.startPoolIntro(roomId, participantId);
         if (!result.ok) {
           socket.emit('room:error', { code: result.code, error: result.error });
@@ -623,6 +882,11 @@ export function createRoomSocketServer(
 
     socket.on('auction:complete_pool_intro', async (ack) => {
       await runAuctionAction(socket, ack, async () => {
+        enforceKeyedRateLimit({
+          key: `socket-lobby:${roomId}:${participantId}`,
+          ...rateLimits.lobbyActionPerSession,
+          message: 'Too many requests. Please wait a moment before trying again.',
+        });
         await verifyParticipantMembershipById(roomId, participantId);
         const result = await auctionEngine.completePoolIntro(roomId);
         if (!result.ok) {
@@ -635,7 +899,16 @@ export function createRoomSocketServer(
 
     socket.on('auction:pause', async (ack) => {
       await runAuctionAction(socket, ack, async () => {
-        await verifyParticipantMembershipById(roomId, participantId);
+        enforceKeyedRateLimit({
+          key: `socket-host:${roomId}:${participantId}`,
+          ...rateLimits.hostActionPerSession,
+          message: 'Too many host actions. Please wait a moment before trying again.',
+        });
+        const { room } = await verifyParticipantMembershipById(
+          roomId,
+          participantId
+        );
+        auctionEngine.syncHostParticipantId(roomId, room.hostParticipantId);
         const result = await auctionEngine.setPaused(roomId, participantId, true);
         if (!result.ok) {
           socket.emit('room:error', { code: result.code, error: result.error });
@@ -647,7 +920,16 @@ export function createRoomSocketServer(
 
     socket.on('auction:resume', async (ack) => {
       await runAuctionAction(socket, ack, async () => {
-        await verifyParticipantMembershipById(roomId, participantId);
+        enforceKeyedRateLimit({
+          key: `socket-host:${roomId}:${participantId}`,
+          ...rateLimits.hostActionPerSession,
+          message: 'Too many host actions. Please wait a moment before trying again.',
+        });
+        const { room } = await verifyParticipantMembershipById(
+          roomId,
+          participantId
+        );
+        auctionEngine.syncHostParticipantId(roomId, room.hostParticipantId);
         const result = await auctionEngine.setPaused(roomId, participantId, false);
         if (!result.ok) {
           socket.emit('room:error', { code: result.code, error: result.error });
@@ -667,33 +949,53 @@ export function createRoomSocketServer(
         activeSockets.delete(key);
       }
 
+      if (isClosing) {
+        return;
+      }
+
       try {
         const updatedRoom = await setParticipantPresence(
           roomId,
           participantId,
           false
         );
-        if (updatedRoom) {
-          io.to(channel).emit('participant:presence', {
-            participantId,
-            isOnline: false,
-            room: updatedRoom,
-          });
-          if (updatedRoom.status === 'starting') {
-            auctionEngine.syncRoomMetadata(updatedRoom);
-            const p = updatedRoom.participants.find(
-              (item) => item.id === participantId
-            );
-            const updatedAuction = auctionEngine.recordParticipantEvent(
-              roomId,
-              'PARTICIPANT_DISCONNECTED',
-              p?.displayName ?? 'A manager',
-              p?.selectedFranchise
-            );
-            if (updatedAuction) {
-              io.to(channel).emit('auction:state', { auction: updatedAuction });
-            }
+        if (!updatedRoom || isClosing) {
+          return;
+        }
+
+        // Guard against reconnect occurring while the presence DB update was in flight
+        const currentSet = activeSockets.get(key);
+        if (currentSet && currentSet.size > 0) {
+          return;
+        }
+
+        io.to(channel).emit('participant:presence', {
+          participantId,
+          isOnline: false,
+          room: updatedRoom,
+        });
+        if (updatedRoom.status === 'starting') {
+          auctionEngine.syncRoomMetadata(updatedRoom);
+          const p = updatedRoom.participants.find(
+            (item) => item.id === participantId
+          );
+          const updatedAuction = auctionEngine.recordParticipantEvent(
+            roomId,
+            'PARTICIPANT_DISCONNECTED',
+            p?.displayName ?? 'A manager',
+            p?.selectedFranchise
+          );
+          if (updatedAuction) {
+            io.to(channel).emit('auction:state', { auction: updatedAuction });
           }
+        }
+
+        if (
+          updatedRoom.gameMode !== 'single_player' &&
+          updatedRoom.status !== 'completed' &&
+          updatedRoom.hostParticipantId === participantId
+        ) {
+          scheduleHostDisconnectTransfer(roomId, participantId);
         }
       } catch (err) {
         console.error('[socket] Presence disconnect update failed:', err);

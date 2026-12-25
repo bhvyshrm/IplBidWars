@@ -46,6 +46,42 @@ export function checkSlidingWindowLimit(params: {
   };
 }
 
+export function enforceKeyedRateLimit(params: {
+  key: string;
+  limit: number;
+  windowMs: number;
+  message?: string;
+  nowMs?: number;
+}): void {
+  const res = checkSlidingWindowLimit({
+    key: params.key,
+    limit: params.limit,
+    windowMs: params.windowMs,
+    nowMs: params.nowMs,
+  });
+  if (!res.allowed) {
+    throw new RoomServiceError(
+      'RATE_LIMITED',
+      params.message ??
+        'Too many requests. Please wait a moment before trying again.',
+      429
+    );
+  }
+}
+
+export function enforceRequestKeyRateLimit(
+  key: string,
+  limit: number,
+  windowMs: number,
+  message?: string
+): void {
+  // Skip automatic throttling in Vitest unless explicitly tested via checkSlidingWindowLimit
+  if (process.env.NODE_ENV === 'test') {
+    return;
+  }
+  enforceKeyedRateLimit({ key, limit, windowMs, message });
+}
+
 export function enforceRequestRateLimit(
   request: NextRequest,
   scope: string,
@@ -57,18 +93,11 @@ export function enforceRequestRateLimit(
     return;
   }
   const ip = getClientIp(request);
-  const res = checkSlidingWindowLimit({
+  enforceKeyedRateLimit({
     key: `${scope}:${ip}`,
     limit,
     windowMs,
   });
-  if (!res.allowed) {
-    throw new RoomServiceError(
-      'RATE_LIMITED',
-      'Too many requests. Please wait a moment before trying again.',
-      429
-    );
-  }
 }
 
 export function clearRateLimitBuckets(): void {

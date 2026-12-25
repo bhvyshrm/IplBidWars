@@ -295,6 +295,23 @@ export class AuctionEngineManager {
     return state;
   }
 
+  public syncHostParticipantId(
+    roomId: string,
+    hostParticipantId: string | null
+  ): void {
+    const entry = this.rooms.get(roomId);
+    if (!entry) return;
+    if (entry.room.hostParticipantId === hostParticipantId) return;
+    entry.room = {
+      ...entry.room,
+      hostParticipantId,
+      participants: entry.room.participants.map((p) => ({
+        ...p,
+        isHost: hostParticipantId !== null && p.id === hostParticipantId,
+      })),
+    };
+  }
+
   public recordParticipantEvent(
     roomId: string,
     type: Extract<
