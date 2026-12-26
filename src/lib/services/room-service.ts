@@ -4,6 +4,8 @@ import { runDbOperation, type AppDatabase } from '@/db';
 import {
   rooms,
   participants,
+  auctionSessions,
+  auctionFranchiseStates,
   type AiDifficulty,
   type GameMode,
   type RoomRow,
@@ -341,6 +343,13 @@ export async function joinRoom(
         verifySessionTokenHash(existingSessionToken, p.sessionTokenHash)
       );
       if (existingMember) {
+        if (existingMember.participantStatus === 'left') {
+          throw new RoomServiceError(
+            'FORBIDDEN',
+            'You have left this auction room and cannot rejoin it.',
+            403
+          );
+        }
         await tx
           .update(participants)
           .set({ isOnline: true, lastSeenAt: new Date() })
@@ -496,7 +505,7 @@ export async function getRoomByCode(
     const matched = participantRows.find((p) =>
       verifySessionTokenHash(sessionToken, p.sessionTokenHash)
     );
-    if (matched) {
+    if (matched && matched.participantStatus !== 'left') {
       currentParticipantId = matched.id;
     }
   }
@@ -553,6 +562,14 @@ export async function authenticateRoomParticipant(
     );
   }
 
+  if (participant.participantStatus === 'left') {
+    throw new RoomServiceError(
+      'FORBIDDEN',
+      'You have left this auction room and cannot perform this action.',
+      403
+    );
+  }
+
   return { room, participant };
 }
 
@@ -587,6 +604,14 @@ export async function verifyParticipantMembershipById(
           'UNAUTHORIZED',
           'Participant is not a member of this room.',
           401
+        );
+      }
+
+      if (participant.participantStatus === 'left') {
+        throw new RoomServiceError(
+          'FORBIDDEN',
+          'You have left this auction room and can no longer access it.',
+          403
         );
       }
 
@@ -640,6 +665,13 @@ export async function selectFranchise(
         'UNAUTHORIZED',
         'You are not a participant in this room.',
         401
+      );
+    }
+    if (actor.participantStatus === 'left') {
+      throw new RoomServiceError(
+        'FORBIDDEN',
+        'You have left this auction room and cannot select a franchise.',
+        403
       );
     }
 
@@ -724,6 +756,13 @@ export async function acknowledgeRules(
         401
       );
     }
+    if (actor.participantStatus === 'left') {
+      throw new RoomServiceError(
+        'FORBIDDEN',
+        'You have left this auction room and cannot acknowledge rules.',
+        403
+      );
+    }
 
     const effectiveRulesVersion = getEffectiveRoomRulesVersion(room.rulesVersion);
 
@@ -788,6 +827,13 @@ export async function toggleReady(
         'UNAUTHORIZED',
         'You are not a participant in this room.',
         401
+      );
+    }
+    if (actor.participantStatus === 'left') {
+      throw new RoomServiceError(
+        'FORBIDDEN',
+        'You have left this auction room and cannot change ready status.',
+        403
       );
     }
 
@@ -860,7 +906,7 @@ export async function updateRoomSettings(
       .where(eq(participants.roomId, room.id));
 
     const actor = roomParticipants.find((p) => p.id === hostParticipantId);
-    if (!actor || !actor.isHost || room.hostParticipantId !== actor.id) {
+    if (!actor || !actor.isHost || room.hostParticipantId !== actor.id || actor.participantStatus === 'left') {
       throw new RoomServiceError(
         'FORBIDDEN',
         'Only the room host can update room settings.',
@@ -970,7 +1016,7 @@ export async function removeParticipant(
       .where(eq(participants.roomId, room.id));
 
     const actor = roomParticipants.find((p) => p.id === hostParticipantId);
-    if (!actor || !actor.isHost || room.hostParticipantId !== actor.id) {
+    if (!actor || !actor.isHost || room.hostParticipantId !== actor.id || actor.participantStatus === 'left') {
       throw new RoomServiceError(
         'FORBIDDEN',
         'Only the room host can remove participants.',
@@ -1099,6 +1145,18 @@ export async function leaveRoom(
         newHostParticipantId: nextHostId,
       };
     } else {
+      if (actor.participantStatus === 'left') {
+        return {
+          roomClosed: false,
+          room: serializeRoom(room, roomParticipants),
+          newHostParticipantId: room.hostParticipantId,
+        };
+      }
+
+      const now = new Date();
+      // Rotate session token hash so old cookies cannot authenticate after soft-leave
+      const revokedTokenHash = hashSessionToken(generateGuestSessionToken());
+
       // Soft-leave: mark participant as left to preserve auction data
       await tx
         .update(participants)
@@ -1106,9 +1164,30 @@ export async function leaveRoom(
           participantStatus: 'left',
           isOnline: false,
           isHost: false,
-          lastSeenAt: new Date(),
+          sessionTokenHash: revokedTokenHash,
+          lastSeenAt: now,
         })
         .where(eq(participants.id, actor.id));
+
+      const [activeSession] = await tx
+        .select({ id: auctionSessions.id })
+        .from(auctionSessions)
+        .where(eq(auctionSessions.roomId, room.id));
+
+      if (activeSession) {
+        await tx
+          .update(auctionFranchiseStates)
+          .set({
+            participantStatus: 'left',
+            updatedAt: now,
+          })
+          .where(
+            and(
+              eq(auctionFranchiseStates.auctionSessionId, activeSession.id),
+              eq(auctionFranchiseStates.participantId, actor.id)
+            )
+          );
+      }
 
       let nextHostId = room.hostParticipantId;
       if (room.hostParticipantId === actor.id || actor.isHost) {
@@ -1195,7 +1274,7 @@ export async function startAuction(
       .orderBy(asc(participants.joinedAt));
 
     const actor = roomParticipants.find((p) => p.id === hostParticipantId);
-    if (!actor || !actor.isHost || room.hostParticipantId !== actor.id) {
+    if (!actor || !actor.isHost || room.hostParticipantId !== actor.id || actor.participantStatus === 'left') {
       throw new RoomServiceError(
         'FORBIDDEN',
         'Only the room host can start the auction.',
@@ -1489,7 +1568,7 @@ export async function setParticipantPresence(
           and(eq(participants.id, participantId), eq(participants.roomId, roomId))
         );
 
-      if (!existing) {
+      if (!existing || existing.participantStatus === 'left') {
         return null;
       }
 

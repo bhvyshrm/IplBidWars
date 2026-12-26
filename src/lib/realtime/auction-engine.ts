@@ -19,6 +19,7 @@ import {
   advanceNextPlayerInSession,
   completePoolIntroCountdownInSession,
   enterSetInSession,
+  getAuctionSessionByRoomId,
   passLotInSession,
   placeBidInSession,
   reauctionLotInSession,
@@ -27,7 +28,10 @@ import {
   startPoolIntroCountdownInSession,
   type PublicAuctionSessionSnapshot,
 } from '@/lib/services/auction-service';
-import type { PublicRoomSnapshot } from '@/lib/services/room-service';
+import {
+  getRoomByCode,
+  type PublicRoomSnapshot,
+} from '@/lib/services/room-service';
 import type { Player } from '@/lib/types';
 import type {
   AuctionActivityItem,
@@ -72,7 +76,6 @@ interface InternalRoomAuction {
   catalog: Player[];
   catalogById: Map<string, Player>;
   interval: ReturnType<typeof setInterval> | null;
-  lockChain: Promise<void>;
 }
 
 export function createInitialFranchisesFromRoom(
@@ -181,17 +184,109 @@ export class AuctionEngineManager {
     return this.rooms.get(roomId)?.state ?? null;
   }
 
+  private roomLocks = new Map<string, Promise<void>>();
+
   private withRoomLock<T>(roomId: string, fn: () => Promise<T>): Promise<T> {
-    const entry = this.rooms.get(roomId);
-    if (!entry) {
-      return fn();
-    }
-    const run = entry.lockChain.then(fn, fn);
-    entry.lockChain = run.then(
+    const previous = this.roomLocks.get(roomId) ?? Promise.resolve();
+    const run = previous.then(fn, fn);
+    const tail = run.then(
       () => undefined,
       () => undefined
     );
-    return run;
+    this.roomLocks.set(roomId, tail);
+    return run.finally(() => {
+      if (this.roomLocks.get(roomId) === tail) {
+        this.roomLocks.delete(roomId);
+      }
+    });
+  }
+
+  /**
+   * Reloads and reconciles the room's in-memory state with authoritative PostgreSQL state
+   * inside the room lock. Returns `{ auction, changed }` so callers can avoid duplicate
+   * broadcasts when state already matches the database.
+   */
+  public async syncFromDatabase(
+    roomId: string,
+    options?: {
+      room?: PublicRoomSnapshot;
+      session?: PublicAuctionSessionSnapshot | null;
+      forceReload?: boolean;
+    }
+  ): Promise<{ auction: AuctionStateSnapshot; changed: boolean } | null> {
+    return this.withRoomLock(roomId, async () => {
+      const session =
+        options?.forceReload || !options?.session
+          ? await getAuctionSessionByRoomId(roomId)
+          : options.session;
+
+      if (!session) {
+        return null;
+      }
+
+      const existing = this.rooms.get(roomId);
+      if (!existing) {
+        const room =
+          options?.room ?? (await getRoomByCode(session.roomCode)).room;
+        const initialized = this.ensureRoomAuction(room, session);
+        return { auction: this.cloneState(initialized), changed: true };
+      }
+
+      if (options?.room) {
+        this.syncRoomMetadata(options.room);
+      }
+
+      const currentVersion = existing.state.stateVersion;
+      const incomingVersion = session.stateVersion;
+      if (
+        typeof currentVersion === 'number' &&
+        typeof incomingVersion === 'number' &&
+        incomingVersion < currentVersion
+      ) {
+        return { auction: this.cloneState(existing.state), changed: false };
+      }
+
+      const mapped = mapSessionToAuctionStateSnapshot(session);
+      const isSameVersion =
+        typeof currentVersion === 'number' &&
+        typeof incomingVersion === 'number' &&
+        incomingVersion === currentVersion;
+      const sameCoreState =
+        isSameVersion &&
+        existing.state.status === mapped.status &&
+        existing.state.currentSetCode === mapped.currentSetCode &&
+        existing.state.currentPlayerId === mapped.currentPlayerId &&
+        existing.state.currentBid === mapped.currentBid &&
+        existing.state.leadingFranchiseId === mapped.leadingFranchiseId &&
+        (existing.state.introPhase ?? 'none') === (mapped.introPhase ?? 'none') &&
+        (existing.state.introCountdownEndsAt ?? null) ===
+          (mapped.introCountdownEndsAt ?? null) &&
+        (existing.state.timerExpiresAt ?? null) ===
+          (mapped.timerExpiresAt ?? null) &&
+        existing.state.passedFranchiseIds.length ===
+          mapped.passedFranchiseIds.length &&
+        existing.state.passedFranchiseIds.every(
+          (id, idx) => id === mapped.passedFranchiseIds[idx]
+        );
+
+      if (sameCoreState) {
+        return { auction: this.cloneState(existing.state), changed: false };
+      }
+
+      existing.hasDbSession = true;
+      this.mergeDbSnapshot(existing, session, {
+        resetTimer: true,
+        preserveActivity: false,
+      });
+
+      if (existing.state.status === 'COMPLETED') {
+        this.stopTimerLoop(roomId);
+      } else if (!existing.interval) {
+        this.startTimerLoop(roomId);
+      }
+
+      return { auction: this.cloneState(existing.state), changed: true };
+    });
   }
 
   public ensureRoomAuction(
@@ -220,7 +315,6 @@ export class AuctionEngineManager {
       catalog,
       catalogById,
       interval: null,
-      lockChain: Promise.resolve(),
     };
     this.rooms.set(room.id, entry);
     this.startTimerLoop(room.id);
@@ -249,6 +343,7 @@ export class AuctionEngineManager {
         franchise.participantId = p.id;
         franchise.managerName = p.displayName;
         franchise.isOnline = p.isOnline;
+        franchise.participantStatus = p.participantStatus;
       } else {
         franchise.isOnline = false;
       }
@@ -446,6 +541,14 @@ export class AuctionEngineManager {
         };
       }
 
+      if (franchise.participantStatus === 'left') {
+        return {
+          ok: false,
+          code: 'PARTICIPANT_LEFT',
+          error: 'You have left this auction room and cannot place bids.',
+        };
+      }
+
       if (!franchise.isOnline) {
         return {
           ok: false,
@@ -618,6 +721,14 @@ export class AuctionEngineManager {
         };
       }
 
+      if (franchise.participantStatus === 'left') {
+        return {
+          ok: false,
+          code: 'PARTICIPANT_LEFT',
+          error: 'You have left this auction room and cannot pass.',
+        };
+      }
+
       const player = entry.catalogById.get(state.currentPlayerId);
 
       if (entry.hasDbSession) {
@@ -707,7 +818,7 @@ export class AuctionEngineManager {
         };
       }
 
-      const { room, state } = entry;
+      const { room } = entry;
       if (room.hostParticipantId !== participantId) {
         return {
           ok: false,
@@ -716,7 +827,10 @@ export class AuctionEngineManager {
         };
       }
 
-      if (!entry.hasDbSession && (state.status === 'ACTIVE' || state.status === 'PAUSED')) {
+      if (
+        !entry.hasDbSession &&
+        (entry.state.status === 'ACTIVE' || entry.state.status === 'PAUSED')
+      ) {
         return {
           ok: false,
           code: 'LOT_STILL_OPEN',
@@ -725,6 +839,7 @@ export class AuctionEngineManager {
       }
 
       if (entry.hasDbSession) {
+        const previousStatus = entry.state.status;
         const dbRes = await advanceNextPlayerInSession(roomId, participantId);
         if (!dbRes.ok) {
           return dbRes;
@@ -735,41 +850,49 @@ export class AuctionEngineManager {
         });
         if (entry.state.status === 'COMPLETED') {
           this.stopTimerLoop(roomId);
-          this.pushActivity(entry.state, {
-            id: `evt-done-${Date.now()}`,
-            timestamp: formatTimeNow(),
-            type: 'AUCTION_COMPLETED',
-            message: 'All players in the auction pool have been processed!',
-          });
-        } else if (entry.state.status === 'SET_COMPLETED') {
-          const summary = entry.state.completedSetSummary;
-          this.pushActivity(entry.state, {
-            id: `evt-set-done-${Date.now()}`,
-            timestamp: formatTimeNow(),
-            type: 'SET_COMPLETED',
-            message: summary
-              ? `${summary.setName} completed (${summary.soldPlayers} Sold, ${summary.unsoldPlayers} Unsold). Waiting for host to start the next set.`
-              : `Set ${entry.state.currentSetCode ?? ''} completed! Waiting for host to start the next set.`,
-          });
-          this.onStateBroadcast?.(roomId, entry.state);
-        } else {
-          const nextP = entry.catalogById.get(entry.state.currentPlayerId);
-          if (nextP) {
+          if (previousStatus !== 'COMPLETED') {
             this.pushActivity(entry.state, {
-              id: `evt-open-${Date.now()}`,
+              id: `evt-done-${Date.now()}`,
               timestamp: formatTimeNow(),
-              type: 'LOT_OPEN',
-              playerId: nextP.id,
-              playerName: nextP.name,
-              amount: nextP.basePrice,
-              message: `Auction opened for ${nextP.name} (${nextP.playerCode ?? `Set ${nextP.setCode}`}) at base price ${formatCroresShort(nextP.basePrice)}.`,
+              type: 'AUCTION_COMPLETED',
+              message: 'All players in the auction pool have been processed!',
             });
+            this.onStateBroadcast?.(roomId, entry.state);
           }
-          this.onStateBroadcast?.(roomId, entry.state);
           return { ok: true, auction: this.cloneState(entry.state) };
         }
+        if (entry.state.status === 'SET_COMPLETED') {
+          if (previousStatus !== 'SET_COMPLETED') {
+            const summary = entry.state.completedSetSummary;
+            this.pushActivity(entry.state, {
+              id: `evt-set-done-${Date.now()}`,
+              timestamp: formatTimeNow(),
+              type: 'SET_COMPLETED',
+              message: summary
+                ? `${summary.setName} completed (${summary.soldPlayers} Sold, ${summary.unsoldPlayers} Unsold). Waiting for host to start the next set.`
+                : `Set ${entry.state.currentSetCode ?? ''} completed! Waiting for host to start the next set.`,
+            });
+            this.onStateBroadcast?.(roomId, entry.state);
+          }
+          return { ok: true, auction: this.cloneState(entry.state) };
+        }
+        const nextP = entry.catalogById.get(entry.state.currentPlayerId);
+        if (nextP) {
+          this.pushActivity(entry.state, {
+            id: `evt-open-${Date.now()}`,
+            timestamp: formatTimeNow(),
+            type: 'LOT_OPEN',
+            playerId: nextP.id,
+            playerName: nextP.name,
+            amount: nextP.basePrice,
+            message: `Auction opened for ${nextP.name} (${nextP.playerCode ?? `Set ${nextP.setCode}`}) at base price ${formatCroresShort(nextP.basePrice)}.`,
+          });
+        }
+        this.onStateBroadcast?.(roomId, entry.state);
+        return { ok: true, auction: this.cloneState(entry.state) };
       }
 
+      const state = entry.state;
       const nextIdx = state.players.findIndex((p) => p.status === 'UPCOMING');
       if (nextIdx === -1) {
         state.status = 'COMPLETED';

@@ -1731,6 +1731,7 @@ function haveAllEligibleRivalsPassed(
   const passedSet = new Set(options.passedFranchiseIds);
   const eligibleOthers = allFranchises.filter((f) => {
     if (f.franchiseId === options.leadingFranchiseId) return false;
+    if (f.participantStatus === 'left') return false;
     if (f.remainingSquadSlots <= 0) return false;
     if (
       options.isOverseasPlayer &&
@@ -2349,6 +2350,14 @@ export async function placeBidInSession(
       };
     }
 
+    if (participant.participantStatus === 'left') {
+      return {
+        ok: false,
+        code: 'PARTICIPANT_LEFT',
+        error: 'You have left this auction room and cannot place bids.',
+      };
+    }
+
     if (!participant.isOnline) {
       return {
         ok: false,
@@ -2373,6 +2382,14 @@ export async function placeBidInSession(
         ok: false,
         code: 'NO_FRANCHISE',
         error: 'You must control a franchise to place a bid.',
+      };
+    }
+
+    if (franchiseState.participantStatus === 'left') {
+      return {
+        ok: false,
+        code: 'PARTICIPANT_LEFT',
+        error: 'This franchise manager has left the auction.',
       };
     }
 
@@ -2718,13 +2735,29 @@ export async function passLotInSession(
     }
 
     const [callerParticipant] = await tx
-      .select({ displayName: participants.displayName, isAi: participants.isAi })
+      .select({
+        displayName: participants.displayName,
+        isAi: participants.isAi,
+        participantStatus: participants.participantStatus,
+      })
       .from(participants)
       .where(eq(participants.id, participantId));
 
+    if (
+      !callerParticipant ||
+      callerParticipant.participantStatus === 'left' ||
+      caller.participantStatus === 'left'
+    ) {
+      return {
+        ok: false,
+        code: 'PARTICIPANT_LEFT',
+        error: 'You have left this auction room and cannot pass.',
+      };
+    }
+
     return executePassInTx(tx, room, session, caller, lotRow, allFranchises, {
-      actorName: callerParticipant?.displayName,
-      isAi: callerParticipant?.isAi ?? caller.isAi,
+      actorName: callerParticipant.displayName,
+      isAi: callerParticipant.isAi ?? caller.isAi,
     });
   }),
     { operationName: 'pass-lot' }

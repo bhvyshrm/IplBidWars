@@ -371,16 +371,66 @@ export function createRoomSocketServer(
 
         const { roomId, event, payload } = parsed.data;
         const channel = getRoomChannel(roomId);
-        io.to(channel).emit(event, payload as never);
+
+        if (event === 'auction:state') {
+          let synced: Awaited<
+            ReturnType<typeof auctionEngine.syncFromDatabase>
+          >;
+          try {
+            synced = await auctionEngine.syncFromDatabase(roomId, {
+              forceReload: true,
+            });
+          } catch (err) {
+            console.error(
+              '[socket] Failed to sync room from DB on internal emit:',
+              err
+            );
+            sendJson(res, 503, {
+              error: 'Failed to synchronize auction state from database',
+            });
+            return;
+          }
+          if (!synced) {
+            sendJson(res, 404, { error: 'Auction session not found' });
+            return;
+          }
+          if (synced.changed) {
+            io.to(channel).emit('auction:state', { auction: synced.auction });
+          }
+          sendJson(res, 200, { ok: true, deduplicated: !synced.changed });
+          return;
+        }
 
         if (event === 'room:starting' && payload.room) {
-          const session = await getAuctionSessionByRoomId(roomId);
-          const auction = auctionEngine.ensureRoomAuction(
-            payload.room as PublicRoomSnapshot,
-            session
-          );
-          io.to(channel).emit('auction:state', { auction });
-        } else if (
+          io.to(channel).emit('room:starting', payload as never);
+          let synced: Awaited<
+            ReturnType<typeof auctionEngine.syncFromDatabase>
+          >;
+          try {
+            synced = await auctionEngine.syncFromDatabase(roomId, {
+              room: payload.room as PublicRoomSnapshot,
+              forceReload: true,
+            });
+          } catch (err) {
+            console.error(
+              '[socket] Failed to initialize room from DB on room:starting:',
+              err
+            );
+            sendJson(res, 503, {
+              error: 'Failed to initialize auction state from database',
+            });
+            return;
+          }
+          if (synced && synced.changed) {
+            io.to(channel).emit('auction:state', { auction: synced.auction });
+          }
+          sendJson(res, 200, { ok: true });
+          return;
+        }
+
+        io.to(channel).emit(event, payload as never);
+
+        if (
           (event === 'participant:joined' || event === 'participant:left') &&
           payload.room
         ) {
@@ -413,6 +463,9 @@ export function createRoomSocketServer(
               : undefined,
             room: roomSnap,
           } as RoomEventPayload);
+          if (event === 'participant:left' && actorId) {
+            await disconnectParticipantFromRoom(roomId, actorId);
+          }
         }
 
         if (
@@ -727,7 +780,12 @@ export function createRoomSocketServer(
           };
         }
         const session = await getAuctionSessionByRoomId(room.id);
-        const auction = auctionEngine.ensureRoomAuction(room, session);
+        const synced = await auctionEngine.syncFromDatabase(room.id, {
+          room,
+          session,
+        });
+        const auction =
+          synced?.auction ?? auctionEngine.ensureRoomAuction(room, session);
         socket.emit('auction:state', { auction });
         return { ok: true, auction };
       });

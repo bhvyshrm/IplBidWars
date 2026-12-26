@@ -50,9 +50,11 @@ export async function POST(
     }
 
     const auctionSnapshot = mapSessionToAuctionStateSnapshot(result.session);
-    await emitInternalRoomEvent(room.id, 'auction:state', {
-      auction: auctionSnapshot,
-    });
+    if (!result.deduplicated) {
+      await emitInternalRoomEvent(room.id, 'auction:state', {
+        auction: auctionSnapshot,
+      });
+    }
 
     return NextResponse.json({
       ok: true,

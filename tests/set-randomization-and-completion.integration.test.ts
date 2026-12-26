@@ -353,20 +353,40 @@ describe('Player List Overview, Randomization Within Sets & Set Completion Accep
 
     expect(new Set(seenPlayerIds).size).toBe(10);
 
-    // Advancing after the 10th (last) player in Set G triggers SET_COMPLETED across all sockets
-    const guestSetCompletedPromise = waitForEvent<{ auction: AuctionStateSnapshot }>(
-      guestSocket,
-      'auction:state',
-      (p) => p.auction.status === 'SET_COMPLETED'
-    );
+    // Advancing after the 10th (last) player in Set G triggers SET_COMPLETED exactly once across all sockets
+    const capturedStates: AuctionStateSnapshot[] = [];
+    const onGuestState = (payload: { auction: AuctionStateSnapshot }) => {
+      capturedStates.push(payload.auction);
+    };
+    guestSocket.on('auction:state', onGuestState);
 
     const completeAck = await new Promise<AuctionSocketAck>((resolve) => {
       hostSocket.emit('auction:next_player', resolve);
     });
     expect(completeAck.ok).toBe(true);
+    if (completeAck.ok) {
+      expect(completeAck.auction.status).toBe('SET_COMPLETED');
+      expect(completeAck.auction.currentSetCode).toBe('G');
+      expect(completeAck.auction.nextSetSummary?.code).toBe('H');
+    }
 
-    const { auction: guestCompletedState } = await guestSetCompletedPromise;
+    // Duplicate next_player while already SET_COMPLETED must stay idempotent without extra broadcasts
+    const duplicateAck = await new Promise<AuctionSocketAck>((resolve) => {
+      hostSocket.emit('auction:next_player', resolve);
+    });
+    expect(duplicateAck.ok).toBe(true);
+    if (duplicateAck.ok) {
+      expect(duplicateAck.auction.status).toBe('SET_COMPLETED');
+      expect(duplicateAck.auction.currentSetCode).toBe('G');
+    }
+
+    await new Promise((r) => setTimeout(r, 150));
+    guestSocket.off('auction:state', onGuestState);
+
+    expect(capturedStates).toHaveLength(1);
+    const guestCompletedState = capturedStates[0];
     expect(guestCompletedState.status).toBe('SET_COMPLETED');
+    expect(capturedStates.some((s) => s.status === 'ACTIVE')).toBe(false);
     expect(guestCompletedState.completedSetSummary).toEqual({
       setCode: 'G',
       setName: 'Set G — Indian Wicketkeepers',
@@ -381,6 +401,16 @@ describe('Player List Overview, Randomization Within Sets & Set Completion Accep
     // Next set in A..P sequence after G is H (never Set O)
     expect(guestCompletedState.nextSetSummary?.code).toBe('H');
     expect(guestCompletedState.nextSetSummary?.totalPlayers).toBe(10);
+
+    // Subsequent auction:sync must also report SET_COMPLETED (not stale ACTIVE)
+    const syncWhilePaused = await new Promise<AuctionSocketAck>((resolve) => {
+      guestSocket.emit('auction:sync', resolve);
+    });
+    expect(syncWhilePaused.ok).toBe(true);
+    if (syncWhilePaused.ok) {
+      expect(syncWhilePaused.auction.status).toBe('SET_COMPLETED');
+      expect(syncWhilePaused.auction.currentSetCode).toBe('G');
+    }
 
     // Bidding is frozen while SET_COMPLETED
     const bidWhileFrozen = await placeBidInSession(host.room.id, host.participantId);
@@ -416,6 +446,11 @@ describe('Player List Overview, Randomization Within Sets & Set Completion Accep
     expect(hostEnterHAck.ok).toBe(true);
     const { auction: syncedH } = await guestSetHPromise;
     expect(syncedH.currentSetCode).toBe('H');
+    // Verify the first player opened in Set H matches the authoritative DB active player
+    const dbAfterEnterH = await getAuctionSessionByRoomCode(host.room.code);
+    expect(syncedH.currentPlayerId).toBe(dbAfterEnterH.session?.currentPlayer?.playerId);
+    expect(dbAfterEnterH.session?.currentPlayer?.setCode).toBe('H');
+    expect(dbAfterEnterH.session?.currentPlayer?.playerCode).toBe('IPL-H-001');
 
     // Concurrent enterSet calls for Set H must be idempotent and never re-shuffle
     const [orderHBefore] = await db
@@ -515,5 +550,97 @@ describe('Player List Overview, Randomization Within Sets & Set Completion Accep
 
     const [roomAfter] = await db.select().from(rooms).where(eq(rooms.id, host.room.id));
     expect(roomAfter.status).toBe('completed');
+  });
+
+  it('IBW-001: Socket next_player emits COMPLETED exactly once without fall-through or stale ACTIVE broadcast', async () => {
+    const { host, guest } = await createReadyRoom();
+    const hostSocket = await connectSocket(serverUrl, host.socketToken);
+    const guestSocket = await connectSocket(serverUrl, guest.socketToken);
+    openClients.push(hostSocket, guestSocket);
+
+    await new Promise<SocketAck>((resolve) => {
+      hostSocket.emit('room:start_auction', { setCode: 'P' }, resolve);
+    });
+
+    const [sessionRow] = await db
+      .select()
+      .from(auctionSessions)
+      .where(eq(auctionSessions.roomId, host.room.id));
+
+    const pLots = await db
+      .select({ ap: auctionPlayers, p: players })
+      .from(auctionPlayers)
+      .innerJoin(players, eq(auctionPlayers.playerId, players.id))
+      .where(
+        and(
+          eq(auctionPlayers.auctionSessionId, sessionRow.id),
+          eq(players.setCode, 'P')
+        )
+      )
+      .orderBy(asc(auctionPlayers.sequenceNumber));
+
+    const activePLot = pLots.find((r) => r.ap.status === 'active')!;
+    const allLots = await db
+      .select({ id: auctionPlayers.id })
+      .from(auctionPlayers)
+      .where(eq(auctionPlayers.auctionSessionId, sessionRow.id));
+
+    for (const lot of allLots) {
+      if (lot.id !== activePLot.ap.id) {
+        await db
+          .update(auctionPlayers)
+          .set({ status: 'unsold' })
+          .where(eq(auctionPlayers.id, lot.id));
+      }
+    }
+
+    const resolveAck = await new Promise<AuctionSocketAck>((resolve) => {
+      hostSocket.emit('auction:place_bid', { expectedAmount: Number(activePLot.ap.basePrice) }, resolve);
+    });
+    expect(resolveAck.ok).toBe(true);
+    const passAck = await new Promise<AuctionSocketAck>((resolve) => {
+      guestSocket.emit('auction:pass', resolve);
+    });
+    expect(passAck.ok).toBe(true);
+
+    const captured: AuctionStateSnapshot[] = [];
+    const listener = (payload: { auction: AuctionStateSnapshot }) => {
+      captured.push(payload.auction);
+    };
+    guestSocket.on('auction:state', listener);
+
+    const finalAck = await new Promise<AuctionSocketAck>((resolve) => {
+      hostSocket.emit('auction:next_player', resolve);
+    });
+    expect(finalAck.ok).toBe(true);
+    if (finalAck.ok) {
+      expect(finalAck.auction.status).toBe('COMPLETED');
+      expect(finalAck.auction.nextSetSummary).toBeNull();
+      expect(finalAck.auction.currentSetCode).toBe('P');
+    }
+
+    // Duplicate next_player call while COMPLETED stays idempotent with no extra broadcast
+    const repeatAck = await new Promise<AuctionSocketAck>((resolve) => {
+      hostSocket.emit('auction:next_player', resolve);
+    });
+    expect(repeatAck.ok).toBe(true);
+    if (repeatAck.ok) {
+      expect(repeatAck.auction.status).toBe('COMPLETED');
+    }
+
+    await new Promise((r) => setTimeout(r, 150));
+    guestSocket.off('auction:state', listener);
+
+    expect(captured).toHaveLength(1);
+    expect(captured[0].status).toBe('COMPLETED');
+    expect(captured.some((s) => s.status === 'ACTIVE')).toBe(false);
+
+    const syncAck = await new Promise<AuctionSocketAck>((resolve) => {
+      guestSocket.emit('auction:sync', resolve);
+    });
+    expect(syncAck.ok).toBe(true);
+    if (syncAck.ok) {
+      expect(syncAck.auction.status).toBe('COMPLETED');
+    }
   });
 });
