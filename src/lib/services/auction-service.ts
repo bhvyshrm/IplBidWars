@@ -2170,13 +2170,11 @@ export async function executePassInTx(
   const nextPassed = [...passed, caller.franchiseId];
   const nextVersion = session.stateVersion + 1;
   const now = nextActivityTimestamp();
-  const nextTimerExpiresAt = new Date(now.getTime() + room.auctionTimerDuration * 1000);
   const [updatedSession] = await tx
     .update(auctionSessions)
     .set({
       passedFranchiseIds: nextPassed,
       stateVersion: nextVersion,
-      timerExpiresAt: nextTimerExpiresAt,
       updatedAt: now,
     })
     .where(eq(auctionSessions.id, session.id))
@@ -2324,7 +2322,6 @@ export async function placeBidInSession(
     }
 
     if (
-      room.gameMode === 'single_player' &&
       session.timerExpiresAt &&
       Date.now() > session.timerExpiresAt.getTime()
     ) {
@@ -3596,10 +3593,9 @@ export async function enterSetInSession(
         : 'set'
       : null;
     const introPoolCode: string | null = requirePoolIntro ? setCode : null;
-    const nextTimerExpiresAt =
-      room.gameMode === 'single_player' && !requirePoolIntro
-        ? new Date(now.getTime() + session.auctionTimerDuration * 1000)
-        : null;
+    const nextTimerExpiresAt = !requirePoolIntro
+      ? new Date(now.getTime() + session.auctionTimerDuration * 1000)
+      : null;
 
     const [updatedSession] = await tx
       .update(auctionSessions)
@@ -3669,10 +3665,9 @@ export async function completePoolIntroInTx(
   }
 
   const now = new Date();
-  const nextTimerExpiresAt =
-    room.gameMode === 'single_player'
-      ? new Date(now.getTime() + session.auctionTimerDuration * 1000)
-      : null;
+  const nextTimerExpiresAt = new Date(
+    now.getTime() + session.auctionTimerDuration * 1000
+  );
 
   const [updatedSession] = await tx
     .update(auctionSessions)

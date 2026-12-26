@@ -1227,7 +1227,7 @@ export class AuctionEngineManager {
           return dbRes;
         }
         this.mergeDbSnapshot(entry, dbRes.session, {
-          resetTimer: false,
+          resetTimer: !paused,
           preserveActivity: true,
         });
         this.pushActivity(entry.state, {
@@ -1250,7 +1250,6 @@ export class AuctionEngineManager {
           type: 'PAUSED',
           message: 'Host paused the auction timer.',
         });
-        this.onStateBroadcast?.(roomId, state);
       } else if (!paused && state.status === 'PAUSED') {
         state.status = 'ACTIVE';
         this.pushActivity(state, {
@@ -1259,7 +1258,6 @@ export class AuctionEngineManager {
           type: 'RESUMED',
           message: 'Host resumed the auction.',
         });
-        this.onStateBroadcast?.(roomId, state);
       } else {
         return {
           ok: false,

@@ -18,6 +18,7 @@ import { decideAiAction } from '@/lib/ai/decision-engine';
 import { pickNextEligibleAiFranchise } from '@/lib/ai/ai-scheduler';
 import { PlayerScarcityService } from '@/lib/ai/player-scarcity-service';
 import { recordGameplayEventSafe } from '@/lib/services/operations-service';
+import { mapSessionToAuctionStateSnapshot } from '@/lib/auction-mappers';
 import { emitInternalRoomEvent } from '@/lib/realtime/internal-emit';
 import type {
   AiBidDecision,
@@ -91,9 +92,10 @@ export async function processPendingAiTurnInSession(
   let attemptedFranchiseId: string | null = null;
 
   try {
-    return await runDbOperation(
-      (db) =>
-        db.transaction(async (tx) => {
+    const result: ProcessAiTurnResult<PublicAuctionSessionSnapshot | undefined> =
+      await runDbOperation(
+        (db) =>
+          db.transaction(async (tx) => {
       const [room] = await tx.select().from(rooms).where(eq(rooms.id, roomId));
       if (!room) {
         return { ok: false, code: 'ROOM_NOT_FOUND', error: 'Room not found.' };
@@ -188,8 +190,6 @@ export async function processPendingAiTurnInSession(
       ) {
         const resolvedOutcome = await resolveCurrentLotInTx(tx, session);
         const snapshot = (await buildSessionSnapshot(tx, room))!;
-        // Broadcast state change after timer resolution
-        await emitInternalRoomEvent(roomId, 'auction:state', { auction: snapshot });
         return {
           ok: true,
           acted: Boolean(resolvedOutcome),
@@ -526,8 +526,6 @@ export async function processPendingAiTurnInSession(
         );
 
         if (bidRes.ok) {
-          // Broadcast state change to connected sockets in multiplayer mode
-          await emitInternalRoomEvent(roomId, 'auction:state', { auction: bidRes.session });
           return {
             ok: true,
             acted: true,
@@ -570,8 +568,6 @@ export async function processPendingAiTurnInSession(
         };
       }
 
-      // Broadcast state change after successful AI pass
-      await emitInternalRoomEvent(roomId, 'auction:state', { auction: passRes.session });
       return {
         ok: true,
         acted: true,
@@ -583,6 +579,21 @@ export async function processPendingAiTurnInSession(
         }),
       { operationName: 'ai-turn' }
     );
+
+    if (result.ok && result.acted && result.session) {
+      try {
+        await emitInternalRoomEvent(roomId, 'auction:state', {
+          auction: mapSessionToAuctionStateSnapshot(result.session),
+        });
+      } catch (emitErr) {
+        console.warn(
+          `[ai-auction] Failed to broadcast committed AI turn for room=${roomId}:`,
+          emitErr
+        );
+      }
+    }
+
+    return result;
   } catch (err) {
     const dbClassification = classifyDbError(err);
     if (
@@ -661,7 +672,17 @@ export async function processPendingAiTurnInSession(
           { operationName: 'ai-turn-fallback-pass' }
         );
 
-        if (fallback?.ok) {
+        if (fallback?.ok && fallback.session) {
+          try {
+            await emitInternalRoomEvent(roomId, 'auction:state', {
+              auction: mapSessionToAuctionStateSnapshot(fallback.session),
+            });
+          } catch (emitErr) {
+            console.warn(
+              `[ai-auction] Failed to broadcast fallback AI pass for room=${roomId}:`,
+              emitErr
+            );
+          }
           return {
             ok: true,
             acted: true,
