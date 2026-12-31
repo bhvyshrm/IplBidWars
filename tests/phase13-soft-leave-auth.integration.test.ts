@@ -391,7 +391,7 @@ describe('Phase 13 (IBW-003) — Soft-Left Participant Authorization & Token Rev
   });
 
   it('excludes left participants from eligible-rival pass calculation so active players can resolve the lot', async () => {
-    const { host, guest1, guest2, hostSocket, guest2Socket } =
+    const { host, guest1, hostSocket, guest2Socket } =
       await setupThreePlayerActiveAuction();
 
     // Guest1 leaves without passing on the current lot

@@ -181,6 +181,7 @@ export interface CreateSocketServerOptions {
   internalSecret?: string;
   hostDisconnectGraceMs?: number;
   rateLimits?: Partial<SocketRateLimitConfig>;
+  bootstrapOnStart?: boolean;
 }
 
 export function createRoomSocketServer(
@@ -313,14 +314,32 @@ export function createRoomSocketServer(
     });
   };
 
-  httpServer.on('close', () => {
+  const cleanupResources = () => {
     isClosing = true;
     for (const pending of hostDisconnectTimers.values()) {
       clearTimeout(pending.timer);
     }
     hostDisconnectTimers.clear();
     auctionEngine.disposeAll();
-  });
+  };
+
+  httpServer.on('close', cleanupResources);
+
+  if (options.bootstrapOnStart) {
+    void auctionEngine
+      .bootstrapActiveRoomsFromDatabase()
+      .then(({ hydratedRoomIds, resolvedRoomIds }) => {
+        console.log(
+          `[ipl-bid-wars-socket] Bootstrapped ${hydratedRoomIds.length} active/paused room(s); resolved ${resolvedRoomIds.length} expired lot(s).`
+        );
+      })
+      .catch((err) => {
+        console.error(
+          '[ipl-bid-wars-socket] Startup room recovery failed:',
+          err
+        );
+      });
+  }
 
   const disconnectParticipantFromRoom = async (
     roomId: string,

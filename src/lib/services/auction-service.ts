@@ -3892,6 +3892,47 @@ export async function completePoolIntroCountdownInSession(
   );
 }
 
+export interface ActiveMultiplayerSessionRow {
+  roomId: string;
+  status: AuctionSessionStatus;
+  introPhase: PoolIntroPhase;
+  introCountdownEndsAt: Date | null;
+  timerExpiresAt: Date | null;
+}
+
+export async function listActiveMultiplayerSessions(): Promise<
+  ActiveMultiplayerSessionRow[]
+> {
+  return runDbOperation(
+    async (db) => {
+      const rows = await db
+        .select({
+          roomId: auctionSessions.roomId,
+          status: auctionSessions.status,
+          introPhase: auctionSessions.introPhase,
+          introCountdownEndsAt: auctionSessions.introCountdownEndsAt,
+          timerExpiresAt: auctionSessions.timerExpiresAt,
+        })
+        .from(auctionSessions)
+        .innerJoin(rooms, eq(auctionSessions.roomId, rooms.id))
+        .where(
+          and(
+            eq(rooms.gameMode, 'multiplayer'),
+            sql`${auctionSessions.status} IN ('active', 'paused')`
+          )
+        );
+      return rows.map((row) => ({
+        roomId: row.roomId,
+        status: row.status,
+        introPhase: row.introPhase ?? 'none',
+        introCountdownEndsAt: row.introCountdownEndsAt ?? null,
+        timerExpiresAt: row.timerExpiresAt ?? null,
+      }));
+    },
+    { operationName: 'list-active-multiplayer-sessions' }
+  );
+}
+
 export async function reconcilePoolIntroByRoomId(
   roomId: string
 ): Promise<PublicAuctionSessionSnapshot | null> {

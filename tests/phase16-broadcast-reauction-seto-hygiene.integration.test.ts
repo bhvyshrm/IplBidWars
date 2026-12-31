@@ -153,6 +153,9 @@ describe('Phase 16 — Broadcast Deduplication, Re-Auction Guards, Set-O Auth, V
         ).rooms.get(host.room.id)!;
         stateBroadcasts.length = 0;
         unsoldRoomState.state.remainingSeconds = 1;
+        unsoldRoomState.state.timerExpiresAt = new Date(
+          Date.now() - 100
+        ).toISOString();
         await waitMs(1250);
         expect(stateBroadcasts).toHaveLength(1);
         expect(stateBroadcasts[0].status).toBe('UNSOLD');
@@ -166,6 +169,9 @@ describe('Phase 16 — Broadcast Deduplication, Re-Auction Guards, Set-O Auth, V
         // Case C: SOLD expiration via startTimerLoop() emits onStateBroadcast EXACTLY once
         stateBroadcasts.length = 0;
         unsoldRoomState.state.remainingSeconds = 1;
+        unsoldRoomState.state.timerExpiresAt = new Date(
+          Date.now() - 100
+        ).toISOString();
         await waitMs(1250);
         expect(stateBroadcasts).toHaveLength(1);
         expect(stateBroadcasts[0].status).toBe('SOLD');

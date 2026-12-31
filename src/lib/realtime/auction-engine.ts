@@ -20,9 +20,11 @@ import {
   completePoolIntroCountdownInSession,
   enterSetInSession,
   getAuctionSessionByRoomId,
+  listActiveMultiplayerSessions,
   passLotInSession,
   placeBidInSession,
   reauctionLotInSession,
+  reconcilePoolIntroByRoomId,
   resolveCurrentLotInSession,
   setPausedInSession,
   startPoolIntroCountdownInSession,
@@ -206,6 +208,52 @@ export class AuctionEngineManager {
    * inside the room lock. Returns `{ auction, changed }` so callers can avoid duplicate
    * broadcasts when state already matches the database.
    */
+  public async bootstrapActiveRoomsFromDatabase(): Promise<{
+    hydratedRoomIds: string[];
+    resolvedRoomIds: string[];
+  }> {
+    const activeSessions = await listActiveMultiplayerSessions();
+    const hydratedRoomIds: string[] = [];
+    const resolvedRoomIds: string[] = [];
+    const nowMs = Date.now();
+
+    for (const row of activeSessions) {
+      try {
+        if (
+          row.introPhase === 'countdown' &&
+          row.introCountdownEndsAt &&
+          nowMs >= row.introCountdownEndsAt.getTime()
+        ) {
+          await reconcilePoolIntroByRoomId(row.roomId);
+        } else if (
+          row.status === 'active' &&
+          row.introPhase === 'none' &&
+          row.timerExpiresAt &&
+          nowMs >= row.timerExpiresAt.getTime()
+        ) {
+          const resolveRes = await resolveCurrentLotInSession(row.roomId);
+          if (resolveRes.ok && resolveRes.resolvedOutcome) {
+            resolvedRoomIds.push(row.roomId);
+          }
+        }
+
+        const synced = await this.syncFromDatabase(row.roomId, {
+          forceReload: true,
+        });
+        if (synced) {
+          hydratedRoomIds.push(row.roomId);
+        }
+      } catch (err) {
+        console.error(
+          `[auction-bootstrap] Failed to recover room ${row.roomId}:`,
+          err
+        );
+      }
+    }
+
+    return { hydratedRoomIds, resolvedRoomIds };
+  }
+
   public async syncFromDatabase(
     roomId: string,
     options?: {
@@ -1394,7 +1442,12 @@ export class AuctionEngineManager {
       return { ticked: false, resolved: false, state: entry.state };
     }
 
-    const nextSeconds = Math.max(0, entry.state.remainingSeconds - 1);
+    const timerExpiresAtMs = entry.state.timerExpiresAt
+      ? Date.parse(entry.state.timerExpiresAt)
+      : NaN;
+    const nextSeconds = !Number.isNaN(timerExpiresAtMs)
+      ? Math.max(0, Math.ceil((timerExpiresAtMs - Date.now()) / 1000))
+      : Math.max(0, entry.state.remainingSeconds - 1);
     entry.state.remainingSeconds = nextSeconds;
 
     if (nextSeconds === 0) {

@@ -62,17 +62,19 @@ export function GamePlayerStage({
     }
   }, [currentBid]);
 
+  const playerId = player?.id ?? null;
+
   useEffect(() => {
-    if (player && prevPlayerIdRef.current && prevPlayerIdRef.current !== player.id) {
+    if (playerId && prevPlayerIdRef.current && prevPlayerIdRef.current !== playerId) {
       setShowRevealBadge(true);
       const timer = setTimeout(() => setShowRevealBadge(false), 1400);
-      prevPlayerIdRef.current = player.id;
+      prevPlayerIdRef.current = playerId;
       return () => clearTimeout(timer);
     }
-    if (player) {
-      prevPlayerIdRef.current = player.id;
+    if (playerId) {
+      prevPlayerIdRef.current = playerId;
     }
-  }, [player?.id]);
+  }, [playerId]);
 
   // Loading state
   if (isLoading) {
