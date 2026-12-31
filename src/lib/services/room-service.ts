@@ -46,12 +46,19 @@ const ROOM_CODE_LENGTH = 12;
 export class RoomServiceError extends Error {
   public readonly status: number;
   public readonly code: string;
+  public readonly retryAfterMs?: number;
 
-  constructor(code: string, message: string, status: number = 400) {
+  constructor(
+    code: string,
+    message: string,
+    status: number = 400,
+    options?: { retryAfterMs?: number }
+  ) {
     super(message);
     this.name = 'RoomServiceError';
     this.code = code;
     this.status = status;
+    this.retryAfterMs = options?.retryAfterMs;
   }
 }
 
@@ -471,6 +478,7 @@ export async function getRoomByCode(
 ): Promise<{
   room: PublicRoomSnapshot;
   currentParticipantId: string | null;
+  matchedLeftParticipant: boolean;
 }> {
   const normalizedCode = normalizeRoomCode(code);
 
@@ -501,18 +509,24 @@ export async function getRoomByCode(
   );
 
   let currentParticipantId: string | null = null;
+  let matchedLeftParticipant = false;
   if (sessionToken) {
     const matched = participantRows.find((p) =>
       verifySessionTokenHash(sessionToken, p.sessionTokenHash)
     );
-    if (matched && matched.participantStatus !== 'left') {
-      currentParticipantId = matched.id;
+    if (matched) {
+      if (matched.participantStatus === 'left') {
+        matchedLeftParticipant = true;
+      } else {
+        currentParticipantId = matched.id;
+      }
     }
   }
 
   return {
     room: serializeRoom(room, participantRows),
     currentParticipantId,
+    matchedLeftParticipant,
   };
 }
 

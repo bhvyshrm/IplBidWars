@@ -8,17 +8,28 @@ import {
   parseJsonBody,
   toAuctionMutationResponse,
 } from '@/lib/api/route-helpers';
+import {
+  enforceRequestKeyRateLimit,
+  enforceRequestRateLimit,
+} from '@/lib/api/rate-limit';
 
 export async function POST(
   request: NextRequest,
   context: { params: Promise<{ code: string }> }
 ) {
   try {
+    enforceRequestRateLimit(request, 'sp-pause-ip', 40, 60_000);
     const { code } = await context.params;
     const sessionToken = getSessionTokenFromRequest(request, code);
     const { room, participant } = await authenticateSinglePlayerHuman(
       code,
       sessionToken
+    );
+    enforceRequestKeyRateLimit(
+      `sp-pause:${room.code}`,
+      30,
+      60_000,
+      'Too many pause requests. Please wait a moment before trying again.'
     );
 
     const { paused } = await parseJsonBody(request, singlePlayerPauseSchema);

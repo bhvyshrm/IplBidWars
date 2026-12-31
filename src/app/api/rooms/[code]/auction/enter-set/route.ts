@@ -12,6 +12,10 @@ import {
   handleApiError,
   parseJsonBody,
 } from '@/lib/api/route-helpers';
+import {
+  enforceRequestKeyRateLimit,
+  enforceRequestRateLimit,
+} from '@/lib/api/rate-limit';
 
 const enterSetSchema = z.object({
   setCode: z.string().trim().min(1, 'Set code is required.').max(4),
@@ -23,11 +27,18 @@ export async function POST(
   context: { params: Promise<{ code: string }> }
 ) {
   try {
+    enforceRequestRateLimit(request, 'room-enter-set-ip', 30, 60_000);
     const { code } = await context.params;
     const sessionToken = getSessionTokenFromRequest(request, code);
     const { room, participant } = await authenticateRoomParticipant(
       code,
       sessionToken
+    );
+    enforceRequestKeyRateLimit(
+      `room-enter-set:${room.code}:${participant.id}`,
+      20,
+      60_000,
+      'Too many set-change requests. Please wait a moment before trying again.'
     );
 
     if (room.gameMode === 'single_player') {

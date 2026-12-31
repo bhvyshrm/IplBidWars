@@ -10,17 +10,28 @@ import {
   handleApiError,
   parseJsonBody,
 } from '@/lib/api/route-helpers';
+import {
+  enforceRequestKeyRateLimit,
+  enforceRequestRateLimit,
+} from '@/lib/api/rate-limit';
 
 export async function PATCH(
   request: NextRequest,
   context: { params: Promise<{ code: string }> }
 ) {
   try {
+    enforceRequestRateLimit(request, 'room-rules-ack-ip', 30, 60_000);
     const { code } = await context.params;
     const sessionToken = getSessionTokenFromRequest(request, code);
     const { room, participant } = await authenticateRoomParticipant(
       code,
       sessionToken
+    );
+    enforceRequestKeyRateLimit(
+      `room-rules-ack:${room.code}:${participant.id}`,
+      20,
+      60_000,
+      'Too many rules acknowledgement requests. Please wait a moment before trying again.'
     );
     const input = await parseJsonBody(request, acknowledgeRulesSchema);
 

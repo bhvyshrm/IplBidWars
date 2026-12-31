@@ -6,17 +6,28 @@ import {
   handleApiError,
   toAuctionMutationResponse,
 } from '@/lib/api/route-helpers';
+import {
+  enforceRequestKeyRateLimit,
+  enforceRequestRateLimit,
+} from '@/lib/api/rate-limit';
 
 export async function POST(
   request: NextRequest,
   context: { params: Promise<{ code: string }> }
 ) {
   try {
+    enforceRequestRateLimit(request, 'sp-reauction-ip', 20, 60_000);
     const { code } = await context.params;
     const sessionToken = getSessionTokenFromRequest(request, code);
     const { room, participant } = await authenticateSinglePlayerHuman(
       code,
       sessionToken
+    );
+    enforceRequestKeyRateLimit(
+      `sp-reauction:${room.code}`,
+      10,
+      60_000,
+      'Too many re-auction requests. Please wait a moment before trying again.'
     );
 
     let requirePoolIntro = false;

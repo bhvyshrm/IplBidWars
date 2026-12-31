@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdminAuth } from '@/lib/auth/admin-auth';
 import { handleApiError } from '@/lib/api/route-helpers';
+import { enforceRequestRateLimit } from '@/lib/api/rate-limit';
 import {
   NeonStorageError,
   uploadPrivateImageObject,
@@ -8,6 +9,7 @@ import {
 
 export async function POST(request: NextRequest) {
   try {
+    enforceRequestRateLimit(request, 'storage-upload', 10, 60_000);
     requireAdminAuth(request);
 
     const formData = await request.formData();

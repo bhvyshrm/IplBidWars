@@ -10,17 +10,28 @@ import {
   handleApiError,
   parseJsonBody,
 } from '@/lib/api/route-helpers';
+import {
+  enforceRequestKeyRateLimit,
+  enforceRequestRateLimit,
+} from '@/lib/api/rate-limit';
 
 export async function PATCH(
   request: NextRequest,
   context: { params: Promise<{ code: string }> }
 ) {
   try {
+    enforceRequestRateLimit(request, 'room-ready-ip', 40, 60_000);
     const { code } = await context.params;
     const sessionToken = getSessionTokenFromRequest(request, code);
     const { room, participant } = await authenticateRoomParticipant(
       code,
       sessionToken
+    );
+    enforceRequestKeyRateLimit(
+      `room-ready:${room.code}:${participant.id}`,
+      30,
+      60_000,
+      'Too many ready status updates. Please wait a moment before trying again.'
     );
     const input = await parseJsonBody(request, toggleReadySchema);
 

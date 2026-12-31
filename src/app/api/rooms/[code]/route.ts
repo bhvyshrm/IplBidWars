@@ -6,32 +6,56 @@ import {
   getSessionTokenFromRequest,
   handleApiError,
 } from '@/lib/api/route-helpers';
+import { enforceRequestRateLimit } from '@/lib/api/rate-limit';
 
 export async function GET(
   request: NextRequest,
   context: { params: Promise<{ code: string }> }
 ) {
   try {
+    enforceRequestRateLimit(request, 'room-read', 60, 60_000);
     const { code } = await context.params;
     const sessionToken = getSessionTokenFromRequest(request, code);
-    const [result, eligiblePlayerCount] = await Promise.all([
-      getRoomByCode(code, sessionToken),
-      countAvailablePlayers(),
-    ]);
+    const result = await getRoomByCode(code, sessionToken);
 
-    if (
-      result.room.gameMode === 'single_player' &&
-      !result.currentParticipantId
-    ) {
+    if (result.matchedLeftParticipant) {
       throw new RoomServiceError(
-        'UNAUTHORIZED',
-        'Single-player session requires valid session authentication.',
-        401
+        'FORBIDDEN',
+        'You have left this auction room and can no longer access it.',
+        403
       );
     }
 
+    if (!result.currentParticipantId) {
+      if (result.room.gameMode === 'single_player') {
+        throw new RoomServiceError(
+          'UNAUTHORIZED',
+          'Single-player session requires valid session authentication.',
+          401
+        );
+      }
+
+      // Direct invite links to /lobby/[code] need minimal join-gate metadata
+      // without exposing participant names, IDs, room title, purse, or settings.
+      return NextResponse.json({
+        room: {
+          code: result.room.code,
+          status: result.room.status,
+          gameMode: result.room.gameMode,
+          participantCount: result.room.participants.length,
+          maxParticipants: result.room.maxParticipants,
+          participants: [],
+          requiresAuth: true,
+        },
+        requiresAuth: true,
+        currentParticipantId: null,
+        socketToken: null,
+      });
+    }
+
+    const eligiblePlayerCount = await countAvailablePlayers();
     const socketToken =
-      result.currentParticipantId && result.room.gameMode !== 'single_player'
+      result.room.gameMode !== 'single_player'
         ? signSocketToken(result.currentParticipantId, result.room.id)
         : null;
 

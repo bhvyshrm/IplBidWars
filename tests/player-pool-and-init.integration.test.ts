@@ -39,6 +39,7 @@ import { PATCH as updatePlayerRoute } from '@/app/api/players/[id]/route';
 import { POST as adminLoginRoute } from '@/app/api/admin/session/route';
 import { GET as getRoomAuctionRoute } from '@/app/api/rooms/[code]/auction/route';
 import { ADMIN_SESSION_COOKIE_NAME } from '@/lib/auth/admin-auth';
+import { getRoomCookieName } from '@/lib/auth/guest-session';
 
 describe('Player Database, Seed Pool, Admin Auth & Auction Initialization', () => {
   let cleanupDb: () => Promise<void>;
@@ -256,9 +257,12 @@ describe('Player Database, Seed Pool, Admin Auth & Auction Initialization', () =
     const afterEdit = await getAuctionSessionByRoomCode(host.room.code);
     expect(afterEdit.session!.players[0].basePrice).toBe(firstPlayer.basePrice);
 
-    // Auction GET API returns initialized DB session
+    // Auction GET API returns initialized DB session for authenticated active participant
+    const hostCookie = `${getRoomCookieName(host.room.code)}=${host.sessionToken}`;
     const apiRes = await getRoomAuctionRoute(
-      new NextRequest(`http://localhost:3000/api/rooms/${host.room.code}/auction`),
+      new NextRequest(`http://localhost:3000/api/rooms/${host.room.code}/auction`, {
+        headers: { cookie: hostCookie },
+      }),
       { params: Promise.resolve({ code: host.room.code }) }
     );
     expect(apiRes.status).toBe(200);

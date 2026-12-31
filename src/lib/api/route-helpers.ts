@@ -289,12 +289,20 @@ export async function parseJsonBody<T>(
 
 export function handleApiError(err: unknown): NextResponse {
   if (err instanceof RoomServiceError) {
+    const headers: Record<string, string> = {};
+    if (err.code === 'RATE_LIMITED') {
+      const retryAfterSeconds =
+        typeof err.retryAfterMs === 'number' && err.retryAfterMs > 0
+          ? Math.max(1, Math.ceil(err.retryAfterMs / 1000))
+          : 1;
+      headers['Retry-After'] = String(retryAfterSeconds);
+    }
     return NextResponse.json(
       {
         error: err.message,
         code: err.code,
       },
-      { status: err.status }
+      { status: err.status, headers }
     );
   }
 

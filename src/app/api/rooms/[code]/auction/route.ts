@@ -3,25 +3,22 @@ import {
   getAuctionSessionByRoomCode,
   reconcilePoolIntroByRoomId,
 } from '@/lib/services/auction-service';
-import { getRoomByCode, RoomServiceError } from '@/lib/services/room-service';
-import { getSessionTokenFromRequest, handleApiError } from '@/lib/api/route-helpers';
+import { authenticateRoomParticipant } from '@/lib/services/room-service';
+import {
+  getSessionTokenFromRequest,
+  handleApiError,
+} from '@/lib/api/route-helpers';
+import { enforceRequestRateLimit } from '@/lib/api/rate-limit';
 
 export async function GET(
   request: NextRequest,
   context: { params: Promise<{ code: string }> }
 ) {
   try {
+    enforceRequestRateLimit(request, 'room-auction-read', 60, 60_000);
     const { code } = await context.params;
     const sessionToken = getSessionTokenFromRequest(request, code);
-    const { room, currentParticipantId } = await getRoomByCode(code, sessionToken);
-
-    if (room.gameMode === 'single_player' && !currentParticipantId) {
-      throw new RoomServiceError(
-        'UNAUTHORIZED',
-        'Authentication is required to inspect this single-player auction.',
-        401
-      );
-    }
+    const { room } = await authenticateRoomParticipant(code, sessionToken);
 
     let result = await getAuctionSessionByRoomCode(code);
     if (

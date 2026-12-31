@@ -10,17 +10,28 @@ import {
   getSessionTokenFromRequest,
   handleApiError,
 } from '@/lib/api/route-helpers';
+import {
+  enforceRequestKeyRateLimit,
+  enforceRequestRateLimit,
+} from '@/lib/api/rate-limit';
 
 export async function POST(
   request: NextRequest,
   context: { params: Promise<{ code: string }> }
 ) {
   try {
+    enforceRequestRateLimit(request, 'room-pool-intro-start-ip', 30, 60_000);
     const { code } = await context.params;
     const sessionToken = getSessionTokenFromRequest(request, code);
     const { room, participant } = await authenticateRoomParticipant(
       code,
       sessionToken
+    );
+    enforceRequestKeyRateLimit(
+      `room-pool-intro-start:${room.code}:${participant.id}`,
+      20,
+      60_000,
+      'Too many pool-intro requests. Please wait a moment before trying again.'
     );
 
     if (room.gameMode === 'single_player') {

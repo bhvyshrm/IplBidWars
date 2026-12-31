@@ -24,6 +24,7 @@ import {
   acknowledgeRulesApi,
   fetchRoomApi,
   fetchSocketTokenApi,
+  isSanitizedRoomPreview,
   joinRoomApi,
   leaveRoomApi,
   removeParticipantApi,
@@ -31,6 +32,7 @@ import {
   startAuctionApi,
   toggleReadyApi,
   updateRoomSettingsApi,
+  type SanitizedRoomPreview,
 } from '@/lib/api/rooms-client';
 import { saveAuctionLaunchContext } from '@/lib/room-store';
 import { useRoomSocket } from '@/lib/realtime/use-room-socket';
@@ -70,7 +72,7 @@ function WaitingLobbyContent() {
 
   const { playSound, unlockAudio } = useAudio();
 
-  const [room, setRoom] = useState<PublicRoomSnapshot | null>(null);
+  const [room, setRoom] = useState<PublicRoomSnapshot | SanitizedRoomPreview | null>(null);
   const [currentParticipantId, setCurrentParticipantId] = useState<string | null>(null);
   const [socketToken, setSocketToken] = useState<string | null>(null);
   const [eligiblePlayerCount, setEligiblePlayerCount] = useState<number | null>(null);
@@ -151,6 +153,9 @@ function WaitingLobbyContent() {
       setRoom(data.room);
       setCurrentParticipantId(data.currentParticipantId);
       setSocketToken(data.socketToken);
+      if (isSanitizedRoomPreview(data.room) || data.requiresAuth) {
+        return;
+      }
       if (typeof data.eligiblePlayerCount === 'number') {
         setEligiblePlayerCount(data.eligiblePlayerCount);
       }
@@ -197,7 +202,7 @@ function WaitingLobbyContent() {
   }, [loadRoom]);
 
   const loadLobbySets = useCallback(async () => {
-    if (!roomCode) return;
+    if (!roomCode || !currentParticipantId) return;
     setIsLoadingSets(true);
     setSetsLoadError(null);
     try {
@@ -212,11 +217,12 @@ function WaitingLobbyContent() {
     } finally {
       setIsLoadingSets(false);
     }
-  }, [roomCode]);
+  }, [roomCode, currentParticipantId]);
 
   useEffect(() => {
+    if (!currentParticipantId) return;
     loadLobbySets();
-  }, [loadLobbySets]);
+  }, [currentParticipantId, loadLobbySets]);
 
   const refreshSocketToken = useCallback(async () => {
     try {
@@ -345,7 +351,7 @@ function WaitingLobbyContent() {
               REMOVED FROM LOBBY
             </h1>
             <p className="text-xs sm:text-sm text-white/70 mb-6">
-              You have been removed from <strong className="text-white">{room.name}</strong> by the room host.
+              You have been removed from <strong className="text-white">{isSanitizedRoomPreview(room) ? `Room #${room.code}` : room.name}</strong> by the room host.
             </p>
             <Link
               href="/rooms"
@@ -361,14 +367,18 @@ function WaitingLobbyContent() {
   }
 
   // Direct visitor without active session for this room -> Join Gate
-  const currentParticipant = room.participants.find(
-    (p) => p.id === currentParticipantId
-  );
+  const isPreview = isSanitizedRoomPreview(room);
+  const currentParticipant = !isPreview
+    ? room.participants.find((p) => p.id === currentParticipantId)
+    : undefined;
 
-  if (!currentParticipant) {
+  if (!currentParticipant || isPreview) {
+    const participantCount = isPreview
+      ? room.participantCount
+      : room.participants.length;
     const isJoinBlocked =
       room.status !== 'waiting' ||
-      room.participants.length >= room.maxParticipants;
+      participantCount >= room.maxParticipants;
 
     const handleDirectJoin = async (e: React.FormEvent) => {
       e.preventDefault();
@@ -418,10 +428,11 @@ function WaitingLobbyContent() {
               INVITATION CODE #{room.code}
             </span>
             <h1 className="font-display text-3xl sm:text-4xl text-white uppercase tracking-wide mb-1">
-              {room.name}
+              {isPreview ? 'MULTIPLAYER AUCTION LOBBY' : room.name}
             </h1>
             <p className="text-xs text-white/70 mb-5">
-              {room.participants.length}/{room.maxParticipants} managers currently in lobby • Purse ₹{room.purse} Cr
+              {participantCount}/{room.maxParticipants} managers currently in lobby
+              {!isPreview ? ` • Purse ₹${room.purse} Cr` : ''}
             </p>
 
             {actionError && (
@@ -779,7 +790,7 @@ function WaitingLobbyContent() {
         if (!ack.ok) {
           if (ack.code === 'ROOM_ALREADY_STARTED') {
             const latest = await fetchRoomApi(room.code);
-            if (latest.room.status === 'starting') {
+            if (!isSanitizedRoomPreview(latest.room) && latest.room.status === 'starting') {
               handleRoomStarting(`/auction/${latest.room.code}`, latest.room);
               return;
             }
@@ -799,7 +810,7 @@ function WaitingLobbyContent() {
       if (errCode === 'ROOM_ALREADY_STARTED') {
         try {
           const latest = await fetchRoomApi(room.code);
-          if (latest.room.status === 'starting') {
+          if (!isSanitizedRoomPreview(latest.room) && latest.room.status === 'starting') {
             handleRoomStarting(`/auction/${latest.room.code}`, latest.room);
             return;
           }

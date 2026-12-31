@@ -80,6 +80,7 @@ import {
   enterSetApi,
   fetchAuctionSessionApi,
   fetchRoomApi,
+  isSanitizedRoomPreview,
   fetchSocketTokenApi,
   isTransientApiError,
   startRoomPoolIntroApi,
@@ -335,6 +336,11 @@ export function LiveAuctionControlRoom({
 
         const data = await fetchRoomApi(normalizedCode);
         if (cancelled) return;
+        if (isSanitizedRoomPreview(data.room) || data.requiresAuth) {
+          router.replace(`/lobby/${data.room.code}`);
+          setIsLoadingRoom(false);
+          return;
+        }
         setRoom(data.room);
         setCurrentParticipantId(data.currentParticipantId);
 

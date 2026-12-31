@@ -7,12 +7,38 @@ import type {
   UpdateRoomSettingsInput,
 } from '@/lib/validation/rooms';
 
+export interface SanitizedRoomPreview {
+  code: string;
+  status: PublicRoomSnapshot['status'];
+  gameMode: PublicRoomSnapshot['gameMode'];
+  participantCount: number;
+  maxParticipants: number;
+  participants: [];
+  requiresAuth: true;
+}
+
 export interface RoomApiResponse {
   room: PublicRoomSnapshot;
   currentParticipantId: string | null;
   socketToken: string | null;
   rejoined?: boolean;
   eligiblePlayerCount?: number;
+  requiresAuth?: false;
+}
+
+export interface SanitizedRoomApiResponse {
+  room: SanitizedRoomPreview;
+  currentParticipantId: null;
+  socketToken: null;
+  requiresAuth: true;
+}
+
+export type FetchRoomApiResponse = RoomApiResponse | SanitizedRoomApiResponse;
+
+export function isSanitizedRoomPreview(
+  room: PublicRoomSnapshot | SanitizedRoomPreview
+): room is SanitizedRoomPreview {
+  return 'requiresAuth' in room && room.requiresAuth === true;
 }
 
 export interface AuctionSessionApiResponse {
@@ -149,8 +175,8 @@ export function joinRoomApi(input: JoinRoomInput): Promise<RoomApiResponse> {
   });
 }
 
-export function fetchRoomApi(code: string): Promise<RoomApiResponse> {
-  return requestJson<RoomApiResponse>(
+export function fetchRoomApi(code: string): Promise<FetchRoomApiResponse> {
+  return requestJson<FetchRoomApiResponse>(
     `/api/rooms/${encodeURIComponent(code.toUpperCase())}`,
     { method: 'GET', cache: 'no-store' }
   );
