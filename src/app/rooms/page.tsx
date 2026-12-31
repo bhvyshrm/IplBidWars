@@ -8,7 +8,11 @@ import { getSavedManagerProfile } from '@/components/game/ProfileSettingsModal';
 import { FranchiseBadge } from '@/components/game/FranchiseBadge';
 import { StadiumIllustration } from '@/components/game/StadiumIllustration';
 import { FRANCHISE_CATALOG, getFranchiseById } from '@/lib/franchises';
-import { DEFAULT_TIMER_SECONDS, INITIAL_PURSE_CRORES } from '@/lib/auction-rules';
+import {
+  DEFAULT_MAX_SQUAD_SIZE,
+  DEFAULT_TIMER_SECONDS,
+  INITIAL_PURSE_CRORES,
+} from '@/lib/auction-rules';
 import { formatCrores } from '@/lib/utils';
 import { useAudio } from '@/context/AudioContext';
 import { createRoomApi, joinRoomApi } from '@/lib/api/rooms-client';
@@ -481,11 +485,14 @@ function RoomsContent() {
                         </span>
                         <button
                           type="button"
+                          disabled={maxSquad >= DEFAULT_MAX_SQUAD_SIZE}
                           onClick={() => {
                             playSound('button-click');
-                            setMaxSquad(Math.min(30, maxSquad + 1));
+                            setMaxSquad(
+                              Math.min(DEFAULT_MAX_SQUAD_SIZE, maxSquad + 1)
+                            );
                           }}
-                          className="w-7 h-7 rounded-lg bg-[#071B35] border border-white/20 text-white font-bold cursor-pointer"
+                          className="w-7 h-7 rounded-lg bg-[#071B35] border border-white/20 text-white font-bold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                         >
                           +
                         </button>

@@ -278,7 +278,7 @@ export function useRoomSocket({
             code: 'TIMEOUT',
             error: 'Server confirmation timed out.',
           });
-        }, 5000);
+        }, 15_000);
 
         emitFn(
           socket,
@@ -388,7 +388,7 @@ export function useRoomSocket({
             code: 'TIMEOUT',
             error: 'Server confirmation timed out.',
           });
-        }, 5000);
+        }, 15_000);
 
         emitFn(
           socket,

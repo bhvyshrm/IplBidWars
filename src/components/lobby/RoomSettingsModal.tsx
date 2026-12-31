@@ -15,7 +15,10 @@ import {
 } from 'lucide-react';
 import type { PublicRoomSnapshot } from '@/lib/services/room-service';
 import type { UpdateRoomSettingsInput } from '@/lib/validation/rooms';
-import { INITIAL_PURSE_CRORES } from '@/lib/auction-rules';
+import {
+  DEFAULT_MAX_SQUAD_SIZE,
+  INITIAL_PURSE_CRORES,
+} from '@/lib/auction-rules';
 import { useAudio } from '@/context/AudioContext';
 
 interface RoomSettingsModalProps {
@@ -258,8 +261,11 @@ export function RoomSettingsModal({
                   <span className="font-numbers font-black text-sm">{maxSquad}</span>
                   <button
                     type="button"
-                    onClick={() => setMaxSquad(Math.min(30, maxSquad + 1))}
-                    className="w-7 h-7 rounded-lg bg-[#071B35] border border-white/20 text-white font-bold cursor-pointer"
+                    disabled={maxSquad >= DEFAULT_MAX_SQUAD_SIZE}
+                    onClick={() =>
+                      setMaxSquad(Math.min(DEFAULT_MAX_SQUAD_SIZE, maxSquad + 1))
+                    }
+                    className="w-7 h-7 rounded-lg bg-[#071B35] border border-white/20 text-white font-bold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
                   >
                     +
                   </button>
