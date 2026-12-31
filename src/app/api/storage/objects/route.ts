@@ -1,24 +1,55 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdminAuth } from '@/lib/auth/admin-auth';
 import { handleApiError } from '@/lib/api/route-helpers';
+import { enforceRequestRateLimit } from '@/lib/api/rate-limit';
+import { RoomServiceError } from '@/lib/services/room-service';
 import {
   deletePrivateObject,
   downloadPrivateObject,
   getPresignedPrivateObjectUrl,
   NeonStorageError,
+  sanitizeStorageKey,
 } from '@/lib/storage/neon-storage';
 
 export const dynamic = 'force-dynamic';
 
+function parseAndValidateObjectKey(rawKey: string | null): string {
+  const trimmed = (rawKey ?? '').trim();
+  if (
+    !trimmed ||
+    trimmed.startsWith('/') ||
+    trimmed.length > 256 ||
+    trimmed.includes('..') ||
+    trimmed.includes('\\') ||
+    !/^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/.test(trimmed)
+  ) {
+    throw new RoomServiceError(
+      'VALIDATION_ERROR',
+      'Invalid or missing object storage key.',
+      400
+    );
+  }
+  return sanitizeStorageKey(trimmed);
+}
+
 export async function GET(request: NextRequest) {
   try {
-    const key = request.nextUrl.searchParams.get('key') ?? '';
     const format = request.nextUrl.searchParams.get('format');
 
     if (format === 'json') {
+      enforceRequestRateLimit(request, 'storage-object-presign', 20, 60_000);
+      requireAdminAuth(request);
+      const key = parseAndValidateObjectKey(
+        request.nextUrl.searchParams.get('key')
+      );
       const signedUrl = await getPresignedPrivateObjectUrl(key, 3600);
       return NextResponse.json({ ok: true, key, signedUrl });
     }
+
+    enforceRequestRateLimit(request, 'storage-object-read', 120, 60_000);
+    const key = parseAndValidateObjectKey(
+      request.nextUrl.searchParams.get('key')
+    );
 
     const obj = await downloadPrivateObject(key);
     if (!obj) {
@@ -59,8 +90,11 @@ export async function GET(request: NextRequest) {
 
 export async function DELETE(request: NextRequest) {
   try {
+    enforceRequestRateLimit(request, 'storage-object-delete', 20, 60_000);
     requireAdminAuth(request);
-    const key = request.nextUrl.searchParams.get('key') ?? '';
+    const key = parseAndValidateObjectKey(
+      request.nextUrl.searchParams.get('key')
+    );
     await deletePrivateObject(key);
     return NextResponse.json({ ok: true, deleted: true, key });
   } catch (err) {

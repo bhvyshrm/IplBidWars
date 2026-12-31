@@ -127,9 +127,11 @@ describe('Neon Object Storage Upload & Player Avatar Wiring', () => {
     const fetchedBytes = new Uint8Array(await getRes.arrayBuffer());
     expect(Array.from(fetchedBytes)).toEqual(Array.from(pngBytes));
 
-    // Fetch presigned JSON metadata
+    // Fetch presigned JSON metadata (admin authenticated)
     const signedRes = await getObjectRoute(
-      new NextRequest(`http://localhost:3000${uploaded.url}&format=json`)
+      new NextRequest(`http://localhost:3000${uploaded.url}&format=json`, {
+        headers: { cookie },
+      })
     );
     expect(signedRes.status).toBe(200);
     const signedJson = await signedRes.json();

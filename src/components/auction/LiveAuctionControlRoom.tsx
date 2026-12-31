@@ -717,6 +717,18 @@ export function LiveAuctionControlRoom({
     return promise;
   }, [isDemo, isSinglePlayer, normalizedCode, handleServerAuctionState]);
 
+  const handleSocketNoAck = useCallback(
+    (actionLabel: string) => {
+      playSound('error');
+      showBanner(
+        'error',
+        `Connection lost while ${actionLabel}. Syncing latest auction state...`
+      );
+      void recoverSessionFromServer();
+    },
+    [playSound, showBanner, recoverSessionFromServer]
+  );
+
   useEffect(() => {
     if (isDemo) return;
     const handleOnline = () => {
@@ -1430,23 +1442,26 @@ export function LiveAuctionControlRoom({
       });
       playSound('button-click');
 
-      const res = await emitPlaceBid(expectedAmount);
-      bidInFlightRef.current = false;
-      setIsSubmitting(false);
-      setPendingUserBid(null);
-      if (!res) {
-        playSound('error');
-        showBanner('error', 'Connection lost. Waiting for server...');
-      } else if (!res.ok) {
-        playSound(
-          res.code === 'INSUFFICIENT_PURSE' ? 'insufficient-purse' : 'error'
-        );
-        showBanner('error', res.error);
-      } else {
-        showBanner(
-          'success',
-          `Bid accepted! Leading at ${formatCrores(res.auction.currentBid ?? expectedAmount)}`
-        );
+      try {
+        const res = await emitPlaceBid(expectedAmount);
+        setPendingUserBid(null);
+        if (!res) {
+          handleSocketNoAck('placing your bid');
+        } else if (!res.ok) {
+          playSound(
+            res.code === 'INSUFFICIENT_PURSE' ? 'insufficient-purse' : 'error'
+          );
+          showBanner('error', res.error);
+        } else {
+          showBanner(
+            'success',
+            `Bid accepted! Leading at ${formatCrores(res.auction.currentBid ?? expectedAmount)}`
+          );
+        }
+      } finally {
+        setPendingUserBid(null);
+        bidInFlightRef.current = false;
+        setIsSubmitting(false);
       }
       return;
     }
@@ -1529,13 +1544,18 @@ export function LiveAuctionControlRoom({
 
     if (!isDemo) {
       setIsSubmitting(true);
-      const res = await emitPassLot();
-      setIsSubmitting(false);
-      if (res && !res.ok) {
-        playSound('error');
-        showBanner('error', res.error);
-      } else if (res?.ok) {
-        showBanner('info', 'You passed on the current player.');
+      try {
+        const res = await emitPassLot();
+        if (!res) {
+          handleSocketNoAck('passing on this player');
+        } else if (!res.ok) {
+          playSound('error');
+          showBanner('error', res.error);
+        } else {
+          showBanner('info', 'You passed on the current player.');
+        }
+      } finally {
+        setIsSubmitting(false);
       }
       return;
     }
@@ -1612,14 +1632,18 @@ export function LiveAuctionControlRoom({
       return;
     }
     if (!isDemo) {
+      setIsSubmitting(true);
       try {
         const res = await emitNextPlayer();
-        if (res && !res.ok) {
+        if (!res) {
+          handleSocketNoAck('advancing to the next player');
+        } else if (!res.ok) {
           playSound('error');
           showBanner('error', res.error);
         }
       } finally {
         nextPlayerInFlightRef.current = null;
+        setIsSubmitting(false);
       }
       return;
     }
@@ -1801,10 +1825,17 @@ export function LiveAuctionControlRoom({
       return;
     }
     if (!isDemo) {
-      const res = await emitReauction(true);
-      if (res && !res.ok) {
-        playSound('error');
-        showBanner('error', res.error);
+      setIsSubmitting(true);
+      try {
+        const res = await emitReauction(true);
+        if (!res) {
+          handleSocketNoAck('re-auctioning this player');
+        } else if (!res.ok) {
+          playSound('error');
+          showBanner('error', res.error);
+        }
+      } finally {
+        setIsSubmitting(false);
       }
       return;
     }
@@ -1858,13 +1889,22 @@ export function LiveAuctionControlRoom({
       return;
     }
     if (!isDemo) {
-      const res =
-        auction.status === 'PAUSED'
+      setIsSubmitting(true);
+      try {
+        const wasPaused = auction.status === 'PAUSED';
+        const res = wasPaused
           ? await emitResumeAuction()
           : await emitPauseAuction();
-      if (res && !res.ok) {
-        playSound('error');
-        showBanner('error', res.error);
+        if (!res) {
+          handleSocketNoAck(
+            wasPaused ? 'resuming the auction' : 'pausing the auction'
+          );
+        } else if (!res.ok) {
+          playSound('error');
+          showBanner('error', res.error);
+        }
+      } finally {
+        setIsSubmitting(false);
       }
       return;
     }
