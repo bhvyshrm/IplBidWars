@@ -1,5 +1,8 @@
 import { z } from 'zod';
-import { INITIAL_PURSE_CRORES } from '@/lib/auction-rules';
+import {
+  DEFAULT_MAX_SQUAD_SIZE,
+  INITIAL_PURSE_CRORES,
+} from '@/lib/auction-rules';
 import { normalizeFranchiseId, VALID_FRANCHISE_IDS } from '@/lib/franchises';
 
 export function normalizeRoomCode(code: string): string {
@@ -72,12 +75,18 @@ export const createRoomSchema = z
       .number()
       .int('Minimum squad size must be a whole number.')
       .min(11, 'Minimum squad size must be at least 11.')
-      .max(29, 'Minimum squad size must be at most 29.'),
+      .max(
+        DEFAULT_MAX_SQUAD_SIZE - 1,
+        `Minimum squad size must be at most ${DEFAULT_MAX_SQUAD_SIZE - 1}.`
+      ),
     maxSquad: z.coerce
       .number()
       .int('Maximum squad size must be a whole number.')
       .min(12, 'Maximum squad size must be at least 12.')
-      .max(30, 'Maximum squad size must be at most 30.'),
+      .max(
+        DEFAULT_MAX_SQUAD_SIZE,
+        `Maximum squad size must be at most ${DEFAULT_MAX_SQUAD_SIZE}.`
+      ),
     timerSeconds: z.coerce
       .number()
       .int('Auction timer must be a whole number of seconds.')
@@ -135,11 +144,30 @@ export const updateRoomSettingsSchema = z.object({
     .min(50, 'Virtual purse must be between ₹50 Cr and ₹300 Cr.')
     .max(300, 'Virtual purse must be between ₹50 Cr and ₹300 Cr.')
     .optional(),
-  minSquad: z.coerce.number().int().min(11).max(29).optional(),
-  maxSquad: z.coerce.number().int().min(12).max(30).optional(),
+  minSquad: z.coerce
+    .number()
+    .int()
+    .min(11)
+    .max(DEFAULT_MAX_SQUAD_SIZE - 1)
+    .optional(),
+  maxSquad: z.coerce
+    .number()
+    .int()
+    .min(12)
+    .max(DEFAULT_MAX_SQUAD_SIZE)
+    .optional(),
   timerSeconds: z.coerce.number().int().min(5).max(120).optional(),
   bidIncrement: z.coerce.number().min(0.1).max(5).optional(),
-});
+}).refine(
+  (data) =>
+    data.minSquad === undefined ||
+    data.maxSquad === undefined ||
+    data.minSquad < data.maxSquad,
+  {
+    message: 'Maximum squad size must be strictly greater than minimum squad size.',
+    path: ['maxSquad'],
+  }
+);
 
 export type CreateRoomInput = z.infer<typeof createRoomSchema>;
 export type JoinRoomInput = z.infer<typeof joinRoomSchema>;

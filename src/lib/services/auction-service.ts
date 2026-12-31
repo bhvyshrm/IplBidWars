@@ -3184,6 +3184,23 @@ export async function reauctionLotInSession(
       };
     }
 
+    if (session.status === 'completed') {
+      return {
+        ok: false,
+        code: 'AUCTION_COMPLETED',
+        error: 'This auction is already completed and results are read-only.',
+      };
+    }
+
+    if (session.status !== 'active') {
+      return {
+        ok: false,
+        code: 'INVALID_STATE',
+        error:
+          'Re-auction is only allowed while the auction session is active on an unsold lot.',
+      };
+    }
+
     const [currentLot] = await tx
       .select()
       .from(auctionPlayers)

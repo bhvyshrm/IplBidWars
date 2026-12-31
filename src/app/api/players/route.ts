@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdminAuth } from '@/lib/auth/admin-auth';
-import { handleApiError, parseJsonBody } from '@/lib/api/route-helpers';
+import {
+  getSessionTokenFromRequest,
+  handleApiError,
+  parseJsonBody,
+} from '@/lib/api/route-helpers';
+import { enforceRequestRateLimit } from '@/lib/api/rate-limit';
 import {
   countAvailablePlayers,
   countFilteredPlayers,
@@ -12,7 +17,11 @@ import {
   createPlayerSchema,
   playerFilterSchema,
 } from '@/lib/validation/players';
-import { RoomServiceError } from '@/lib/services/room-service';
+import { normalizeRoomCode } from '@/lib/validation/rooms';
+import {
+  authenticateRoomParticipant,
+  RoomServiceError,
+} from '@/lib/services/room-service';
 
 export async function GET(request: NextRequest) {
   try {
@@ -50,15 +59,29 @@ export async function GET(request: NextRequest) {
       );
     }
 
+    const normalizedRoomCode =
+      parsed.data.roomCode && parsed.data.roomCode.trim().length > 0
+        ? normalizeRoomCode(parsed.data.roomCode)
+        : undefined;
+
+    if (normalizedRoomCode) {
+      enforceRequestRateLimit(request, 'players-room-read', 60, 60_000);
+      const sessionToken = getSessionTokenFromRequest(
+        request,
+        normalizedRoomCode
+      );
+      await authenticateRoomParticipant(normalizedRoomCode, sessionToken);
+    }
+
     const isRoomSetOQuery =
-      Boolean(parsed.data.roomCode) &&
+      Boolean(normalizedRoomCode) &&
       (parsed.data.unsold === true ||
         parsed.data.setCode?.toUpperCase() === 'O' ||
         parsed.data.auctionStatus === 'unsold');
 
-    if (isRoomSetOQuery && parsed.data.roomCode) {
+    if (isRoomSetOQuery && normalizedRoomCode) {
       const [unsoldResult, availableCount] = await Promise.all([
-        listRoomUnsoldPlayers(parsed.data.roomCode, parsed.data),
+        listRoomUnsoldPlayers(normalizedRoomCode, parsed.data),
         countAvailablePlayers(),
       ]);
       const limit = parsed.data.limit ?? unsoldResult.total;

@@ -374,6 +374,7 @@ export function toAuctionMutationResponse(
         : result.code === 'ROOM_NOT_FOUND' || result.code === 'AUCTION_NOT_INITIALIZED'
         ? 404
         : result.code === 'SET_COMPLETED' ||
+          result.code === 'AUCTION_COMPLETED' ||
           result.code === 'BIDDING_IN_PROGRESS' ||
           result.code === 'STALE_BID' ||
           result.code === 'ALREADY_LEADING' ||

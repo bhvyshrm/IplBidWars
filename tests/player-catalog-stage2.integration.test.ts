@@ -30,6 +30,7 @@ import {
 } from '@/lib/services/auction-service';
 import { isOfficialBasePriceTier } from '@/lib/validation/players';
 import { handleApiError } from '@/lib/api/route-helpers';
+import { getRoomCookieName } from '@/lib/auth/guest-session';
 import { validateDatabaseReadiness } from '@/lib/services/db-readiness';
 import { GET as listPlayersRoute } from '@/app/api/players/route';
 import { GET as getPlayerDetailRoute } from '@/app/api/players/[id]/route';
@@ -334,9 +335,11 @@ describe('Phase 2 — Stage 1 Error Classification & Stage 2 Player Catalog', ()
     const resolved = await resolveCurrentLotInSession(host.room.id);
     expect(resolved.ok).toBe(true);
 
+    const hostCookie = `${getRoomCookieName(host.room.code)}=${host.sessionToken}`;
     const unsoldApiRes = await listPlayersRoute(
       new NextRequest(
-        `http://localhost:3000/api/players?unsold=true&roomCode=${host.room.code}`
+        `http://localhost:3000/api/players?unsold=true&roomCode=${host.room.code}`,
+        { headers: { cookie: hostCookie } }
       )
     );
     expect(unsoldApiRes.status).toBe(200);

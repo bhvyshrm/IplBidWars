@@ -1119,6 +1119,14 @@ export class AuctionEngineManager {
         };
       }
 
+      if (state.status === 'COMPLETED') {
+        return {
+          ok: false,
+          code: 'AUCTION_COMPLETED',
+          error: 'This auction is already completed and results are read-only.',
+        };
+      }
+
       if (state.status !== 'UNSOLD') {
         return {
           ok: false,
@@ -1397,16 +1405,17 @@ export class AuctionEngineManager {
         const player = entry.catalogById.get(entry.state.currentPlayerId);
         if (entry.hasDbSession) {
           const dbRes = await resolveCurrentLotInSession(roomId);
-          if (dbRes.ok) {
-            this.mergeDbSnapshot(entry, dbRes.session, {
-              resetTimer: true,
-              preserveActivity: true,
-            });
-            if (dbRes.resolvedOutcome) {
-              this.pushOutcomeActivity(entry.state, dbRes.resolvedOutcome, player);
-            }
-            this.onStateBroadcast?.(roomId, entry.state);
+          if (!dbRes.ok) {
+            return { ticked: false, resolved: false, state: entry.state };
           }
+          this.mergeDbSnapshot(entry, dbRes.session, {
+            resetTimer: true,
+            preserveActivity: true,
+          });
+          if (dbRes.resolvedOutcome) {
+            this.pushOutcomeActivity(entry.state, dbRes.resolvedOutcome, player);
+          }
+          this.onStateBroadcast?.(roomId, entry.state);
         } else {
           this.resolveCurrentLotInMemory(entry);
           this.onStateBroadcast?.(roomId, entry.state);
@@ -1594,9 +1603,7 @@ export class AuctionEngineManager {
         const result = await this.tickRoom(roomId);
         if (!result || !result.ticked) return;
 
-        if (result.resolved) {
-          this.onStateBroadcast?.(roomId, result.state);
-        } else {
+        if (!result.resolved) {
           this.onTickBroadcast?.(roomId, {
             roomId,
             remainingSeconds: result.state.remainingSeconds,

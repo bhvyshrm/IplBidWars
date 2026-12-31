@@ -31,7 +31,6 @@ import {
   getRoomChannel,
   type AuctionSocketAck,
   type ClientToServerEvents,
-  type RoomEventPayload,
   type ServerToClientEvents,
   type SocketAck,
 } from '@/lib/realtime/events';
@@ -42,6 +41,7 @@ interface SocketData {
   participantId: string;
   roomId: string;
   roomCode: string;
+  forcedDisconnect?: boolean;
 }
 
 type TypedServer = SocketIOServer<
@@ -330,6 +330,7 @@ export function createRoomSocketServer(
     const sockets = await io.in(channel).fetchSockets();
     for (const s of sockets) {
       if (s.data.participantId === participantId) {
+        s.data.forcedDisconnect = true;
         s.leave(channel);
         s.disconnect(true);
       }
@@ -428,8 +429,6 @@ export function createRoomSocketServer(
           return;
         }
 
-        io.to(channel).emit(event, payload as never);
-
         if (
           (event === 'participant:joined' || event === 'participant:left') &&
           payload.room
@@ -449,7 +448,7 @@ export function createRoomSocketServer(
           const actor = actorId
             ? roomSnap.participants.find((p) => p.id === actorId)
             : null;
-          auctionEngine.recordParticipantEvent(
+          const updatedAuction = auctionEngine.recordParticipantEvent(
             roomId,
             event === 'participant:joined'
               ? 'PARTICIPANT_JOINED'
@@ -457,16 +456,18 @@ export function createRoomSocketServer(
             actor?.displayName ?? 'A manager',
             actor?.selectedFranchise
           );
-          io.to(channel).emit(event, {
-            participantId: typeof payload.participantId === 'string'
-              ? payload.participantId
-              : undefined,
-            room: roomSnap,
-          } as RoomEventPayload);
+          io.to(channel).emit(event, payload as never);
+          if (updatedAuction) {
+            io.to(channel).emit('auction:state', { auction: updatedAuction });
+          }
           if (event === 'participant:left' && actorId) {
             await disconnectParticipantFromRoom(roomId, actorId);
           }
+          sendJson(res, 200, { ok: true });
+          return;
         }
+
+        io.to(channel).emit(event, payload as never);
 
         if (
           event === 'participant:removed' &&
@@ -614,7 +615,9 @@ export function createRoomSocketServer(
             }
           }
           socket.emit('auction:state', { auction });
-          socket.to(channel).emit('auction:state', { auction });
+          if (wasOffline) {
+            socket.to(channel).emit('auction:state', { auction });
+          }
         }
       }
     } catch (err) {
@@ -998,6 +1001,9 @@ export function createRoomSocketServer(
     });
 
     socket.on('disconnect', async () => {
+      if (socket.data.forcedDisconnect) {
+        return;
+      }
       const set = activeSockets.get(key);
       if (set) {
         set.delete(socket.id);
