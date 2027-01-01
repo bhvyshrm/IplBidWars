@@ -23,12 +23,12 @@ export function GameFranchiseBar({
   onInspectFranchise,
 }: GameFranchiseBarProps) {
   return (
-    <div className="w-full bg-[#06152A]/95 border-y border-white/10 backdrop-blur-md px-2 sm:px-4 py-1.5 overflow-x-auto no-scrollbar">
-      <div className="max-w-7xl mx-auto flex items-center gap-2 sm:gap-2.5 min-w-max">
-        <div className="hidden md:flex items-center gap-1.5 pr-2.5 border-r border-white/15 shrink-0">
+    <div className="w-full bg-[#06152A]/95 border-y border-white/10 backdrop-blur-md px-3 sm:px-5 py-2.5 overflow-x-auto no-scrollbar">
+      <div className="max-w-7xl mx-auto flex items-center gap-2.5 sm:gap-3 min-w-max">
+        <div className="hidden md:flex items-center gap-2 pr-3 border-r border-white/12 shrink-0">
           <span className="w-2 h-2 rounded-full bg-[#B8F34A] animate-pulse" />
           <span className="font-game text-[10px] font-black text-[#B8F34A] tracking-wider uppercase">
-            SCOREBOARD ({franchises.length})
+            TEAMS ({franchises.length})
           </span>
         </div>
 
@@ -47,29 +47,31 @@ export function GameFranchiseBar({
               type="button"
               onClick={() => onInspectFranchise?.(f.id)}
               title={`${f.name} (${f.shortName})${f.managerName ? ` • ${f.managerName}` : ''} — Start: ${formatCrores(originalPurse)} | Spent: ${formatCrores(f.spent)} | Remaining: ${formatCrores(f.purse)} | Bought: ${f.slotsFilled} (${remainingSlots} left)`}
-              className={`relative overflow-hidden flex items-center gap-2 px-2.5 py-1.5 rounded-xl transition-all select-none border-2 text-left cursor-pointer shrink-0 ${
+              className={`relative overflow-hidden flex items-center gap-2.5 px-3 sm:px-3.5 py-2 rounded-xl transition-all select-none border text-left cursor-pointer shrink-0 ${
                 isLeading
-                  ? 'bg-[#102542]'
+                  ? 'bg-[#12294A] border-2'
                   : isUser
-                  ? 'bg-[#0E223D]'
+                  ? 'bg-[#0F2442] border-2'
                   : hasPassed
-                  ? 'bg-[#091324]/80 opacity-65 hover:opacity-90'
-                  : 'bg-[#101C32]/90 hover:border-white/40'
+                  ? 'bg-[#091324]/75 opacity-60 hover:opacity-90'
+                  : 'bg-[#101C32]/85 hover:border-white/35'
               }`}
               style={{
                 borderColor: isLeading
                   ? f.primaryColor
                   : isUser
                   ? f.secondaryColor
-                  : `${f.primaryColor}70`,
+                  : `${f.primaryColor}45`,
                 boxShadow: isLeading
-                  ? `0 0 18px ${f.primaryColor}66`
+                  ? `0 0 18px ${f.primaryColor}55`
+                  : isUser
+                  ? `0 0 12px ${f.secondaryColor}28`
                   : undefined,
               }}
             >
               <span
                 aria-hidden="true"
-                className="absolute top-0 inset-x-0 h-1"
+                className="absolute top-0 inset-x-0 h-[3px]"
                 style={{
                   background: `linear-gradient(90deg, ${f.primaryColor}, ${f.secondaryColor})`,
                 }}
@@ -85,44 +87,39 @@ export function GameFranchiseBar({
               />
 
               <div className="flex flex-col min-w-0">
-                <div className="flex items-center gap-1">
-                  <span className="font-game font-black text-[11px] text-white tracking-wide">
+                <div className="flex items-center gap-1.5">
+                  <span className="font-game font-black text-xs text-white tracking-wide">
                     {f.shortName}
                   </span>
-                  {f.managerName && (
-                    <span className="text-[10px] font-game text-white/75 truncate max-w-[85px]">
-                      • {f.managerName}
-                    </span>
-                  )}
                   {isUser && !f.isAi && (
-                    <span className="text-[8px] font-game font-black uppercase text-[#071B35] bg-[#35C5E8] px-1 rounded">
+                    <span className="text-[9px] font-game font-black uppercase text-[#071B35] bg-[#35C5E8] px-1.5 py-0.5 rounded leading-none">
                       YOU
                     </span>
                   )}
                   {f.isAi && (
-                    <span className="text-[8px] font-game font-black uppercase text-[#071B35] bg-[#FF8138] px-1 rounded">
+                    <span className="text-[9px] font-game font-black uppercase text-[#071B35] bg-[#FF8138] px-1.5 py-0.5 rounded leading-none">
                       AI
                     </span>
                   )}
                   {isLeading && (
                     <span
-                      className="text-[8px] font-game font-black uppercase px-1 rounded"
+                      className="text-[9px] font-game font-black uppercase px-1.5 py-0.5 rounded leading-none"
                       style={{
                         backgroundColor: f.primaryColor,
                         color: f.textColor,
                       }}
                     >
-                      LEADING
+                      BID
                     </span>
                   )}
                   {hasPassed && (
-                    <span className="text-[8px] font-game font-black uppercase px-1 rounded bg-white/15 text-white/70">
-                      PASSED
+                    <span className="text-[9px] font-game font-black uppercase px-1.5 py-0.5 rounded leading-none bg-white/15 text-white/70">
+                      OUT
                     </span>
                   )}
                   {isAiThinking && (
-                    <span className="text-[8px] font-game font-black uppercase px-1 rounded bg-[#FFC94A]/20 text-[#FFC94A] animate-pulse">
-                      THINKING
+                    <span className="text-[9px] font-game font-black uppercase px-1.5 py-0.5 rounded leading-none bg-[#FFC94A]/20 text-[#FFC94A] animate-pulse">
+                      ...
                     </span>
                   )}
                   {f.managerName && (
@@ -141,18 +138,12 @@ export function GameFranchiseBar({
                   )}
                 </div>
 
-                <div className="flex items-center gap-1.5 text-[10px] font-numbers leading-tight mt-0.5">
+                <div className="flex items-center gap-2 text-[11px] font-numbers leading-tight mt-0.5">
                   <span className="font-black text-[#B8F34A]">
                     {formatCrores(f.purse)}
                   </span>
-                  <span className="hidden sm:inline text-white/45 text-[9px]">
-                    /{formatCrores(originalPurse)}
-                  </span>
-                  <span className="hidden sm:inline text-white/55 text-[9px]">
-                    • Spent {formatCrores(f.spent)}
-                  </span>
-                  <span className="text-white/75 text-[9px] font-bold">
-                    • {f.slotsFilled}/{f.totalSlots}
+                  <span className="text-white/70 text-[10px] font-bold">
+                    {f.slotsFilled}/{f.totalSlots}
                   </span>
                 </div>
               </div>

@@ -134,59 +134,53 @@ export function GamePlayerStage({
   return (
     <section
       aria-label="Current Player on the Block"
-      className="relative w-full overflow-hidden rounded-3xl border-2 border-[#35C5E8]/45 bg-gradient-to-b from-[#0D213D]/95 via-[#08172D]/95 to-[#050F1F] shadow-[0_16px_45px_rgba(0,0,0,0.75)] p-3.5 sm:p-5"
+      className="relative w-full overflow-hidden rounded-3xl border border-[#35C5E8]/35 bg-gradient-to-b from-[#0D213D]/95 via-[#08172D]/95 to-[#050F1F] shadow-[0_16px_45px_rgba(0,0,0,0.65)] p-4 sm:p-5"
     >
       {/* Subtle Stadium Spotlight Glow */}
-      <div className="absolute -top-24 left-1/2 -translate-x-1/2 w-[460px] h-56 bg-[#35C5E8]/12 blur-[80px] rounded-full pointer-events-none" />
+      <div className="absolute -top-24 left-1/2 -translate-x-1/2 w-[480px] h-56 bg-[#35C5E8]/12 blur-[85px] rounded-full pointer-events-none" />
 
-      {/* Top Meta Row */}
-      <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 pb-3 mb-3 border-b border-white/10">
-        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
-          <span className="font-numbers font-black text-[11px] uppercase px-2 py-0.5 rounded-lg bg-[#071B35] border border-white/15 text-[#35C5E8]">
+      {/* Top Meta Row — clean & uncluttered */}
+      <div className="relative z-10 flex flex-wrap items-center justify-between gap-2.5 pb-3.5 mb-4 border-b border-white/10">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-numbers font-black text-xs uppercase px-2.5 py-1 rounded-lg bg-[#071B35] border border-white/12 text-[#35C5E8]">
             LOT {lotNumber} OF {totalLots}
           </span>
-          {player.playerCode && (
-            <span className="font-numbers font-bold text-[11px] uppercase px-2 py-0.5 rounded-lg bg-[#071B35] border border-[#FFC94A]/35 text-[#FFC94A]">
-              {player.playerCode}
-            </span>
-          )}
           <button
             type="button"
             onClick={onOpenSets}
             disabled={!onOpenSets}
-            title="View Set Overview & Preview"
-            className="inline-flex items-center gap-1 font-game font-bold text-[11px] uppercase px-2 py-0.5 rounded-lg bg-white/8 hover:bg-[#35C5E8]/20 hover:text-[#35C5E8] text-white/85 transition-colors cursor-pointer disabled:cursor-default"
+            title={setDisplay}
+            className="inline-flex items-center gap-1.5 font-game font-bold text-xs uppercase px-2.5 py-1 rounded-lg bg-white/6 hover:bg-[#35C5E8]/20 hover:text-[#35C5E8] text-white/85 transition-colors cursor-pointer disabled:cursor-default"
           >
-            <Layers className="w-3 h-3 text-[#35C5E8]" />
-            {setDisplay}
+            <Layers className="w-3.5 h-3.5 text-[#35C5E8]" />
+            <span>
+              {setProgress
+                ? `${setProgress.setCode === 'MQ' ? 'MARQUEE' : `SET ${setProgress.setCode}`} • ${setProgress.processedOrActiveInSet}/${setProgress.totalInSet}`
+                : setDisplay}
+            </span>
           </button>
           <span
-            className={`font-game font-black text-[10px] uppercase px-2 py-0.5 rounded-lg ${statusChip.cls}`}
+            className={`font-game font-black text-[11px] uppercase px-2.5 py-1 rounded-lg ${statusChip.cls}`}
           >
             {statusChip.label}
           </span>
-          {setProgress && (
-            <span className="font-numbers font-bold text-[10px] uppercase px-2 py-0.5 rounded-lg bg-[#071B35] border border-[#35C5E8]/35 text-[#35C5E8]">
-              {setProgress.setCode === 'MQ' ? 'MARQUEE ROUND' : `Set ${setProgress.setCode}`}: {setProgress.processedOrActiveInSet}/{setProgress.totalInSet} • {setProgress.remainingInSet} Left
-            </span>
-          )}
           {player.auctionTier === 'MARQUEE' && (
-            <span className="inline-flex items-center gap-1 font-game font-black text-[10px] uppercase px-2.5 py-0.5 rounded-lg bg-gradient-to-r from-[#FFC94A] to-[#FF8138] text-[#071B35] shadow-md">
-              ELITE / MARQUEE
+            <span className="inline-flex items-center gap-1 font-game font-black text-[10px] uppercase px-2.5 py-1 rounded-lg bg-gradient-to-r from-[#FFC94A] to-[#FF8138] text-[#071B35] shadow-sm">
+              MARQUEE
             </span>
           )}
           {isBiddingWar && (
-            <span className="font-game font-black text-[10px] uppercase px-2 py-0.5 rounded-lg bg-[#FF5D68]/25 border border-[#FF5D68]/60 text-[#FF9CA3] animate-pulse">
+            <span className="font-game font-black text-[10px] uppercase px-2.5 py-1 rounded-lg bg-[#FF5D68]/25 border border-[#FF5D68]/55 text-[#FF9CA3] animate-pulse">
               BIDDING WAR • {activeCompetitors.length} TEAMS
             </span>
           )}
           {hammerStage === 2 && auctionStatus === 'ACTIVE' && (
-            <span className="font-game font-black text-[10px] uppercase px-2 py-0.5 rounded-lg bg-[#FF5D68] text-white animate-pulse">
+            <span className="font-game font-black text-[10px] uppercase px-2.5 py-1 rounded-lg bg-[#FF5D68] text-white animate-pulse">
               FINAL CALL!
             </span>
           )}
           {showRevealBadge && (
-            <span className="inline-flex items-center gap-1 font-game font-black text-[10px] uppercase px-2 py-0.5 rounded-lg bg-[#FFC94A] text-[#071B35] animate-pulse">
+            <span className="inline-flex items-center gap-1 font-game font-black text-[10px] uppercase px-2.5 py-1 rounded-lg bg-[#FFC94A] text-[#071B35] animate-pulse">
               <Sparkles className="w-3 h-3" />
               NEXT LOT
             </span>
@@ -196,7 +190,7 @@ export function GamePlayerStage({
         <button
           type="button"
           onClick={onOpenProfile}
-          className="arcade-btn arcade-btn-dark px-3 py-1.5 text-xs flex items-center gap-1.5 border-[#35C5E8]/50 hover:border-[#35C5E8] text-[#35C5E8]"
+          className="arcade-btn arcade-btn-dark px-3.5 py-1.5 text-xs flex items-center gap-1.5 border-[#35C5E8]/40 hover:border-[#35C5E8] text-[#35C5E8]"
         >
           <Info className="w-3.5 h-3.5" />
           <span>PLAYER INFO</span>
@@ -206,11 +200,11 @@ export function GamePlayerStage({
       {/* Main Player Hero Content */}
       <div
         key={player.id}
-        className="relative z-10 flex flex-col md:flex-row items-center md:items-stretch gap-4 sm:gap-5 animate-player-reveal"
+        className="relative z-10 flex flex-col md:flex-row items-center md:items-stretch gap-5 sm:gap-6 animate-player-reveal"
       >
         {/* Left: Cartoon Portrait Card */}
         <div
-          className="relative w-36 h-40 sm:w-44 sm:h-48 rounded-2xl border-2 border-[#35C5E8]/60 shadow-[0_0_25px_rgba(53,197,232,0.25)] flex items-center justify-center shrink-0 overflow-hidden animate-avatar-pop"
+          className="relative w-32 h-36 sm:w-40 sm:h-44 lg:w-44 lg:h-48 rounded-2xl border-2 border-[#35C5E8]/50 shadow-[0_0_25px_rgba(53,197,232,0.2)] flex items-center justify-center shrink-0 overflow-hidden animate-avatar-pop"
           style={{
             background: `linear-gradient(180deg, ${player.accentColor || '#35C5E8'}35 0%, #071B35 100%)`,
           }}
@@ -227,102 +221,91 @@ export function GamePlayerStage({
             size="hero"
             isOverseas={player.isOverseas}
           />
-          <div className="absolute bottom-1.5 inset-x-1.5 flex justify-center">
-            <span className="font-game font-black text-[9px] sm:text-[10px] uppercase tracking-wider px-2.5 py-0.5 rounded-md bg-[#071B35]/95 border border-white/25 text-[#B8F34A]">
+          <div className="absolute bottom-2 inset-x-2 flex justify-center">
+            <span className="font-game font-black text-[10px] uppercase tracking-wider px-2.5 py-0.5 rounded-md bg-[#071B35]/95 border border-white/20 text-[#B8F34A]">
               {player.role}
             </span>
           </div>
         </div>
 
-        {/* Center: Player Identity, Set & Attributes */}
-        <div className="flex-1 min-w-0 flex flex-col justify-between text-center md:text-left w-full">
+        {/* Center: Player Identity & Core Auction Stats */}
+        <div className="flex-1 min-w-0 flex flex-col justify-between text-center md:text-left w-full gap-3">
           <div>
-            <div className="flex flex-wrap items-center justify-center md:justify-start gap-1.5 mb-1.5">
-              <span className="font-game font-black text-xs uppercase text-[#35C5E8]">
+            <div className="flex flex-wrap items-center justify-center md:justify-start gap-2 mb-2">
+              <span className="font-game font-black text-xs uppercase text-[#35C5E8] tracking-wide">
                 {player.nationality}
               </span>
               {player.isOverseas && (
-                <span className="inline-flex items-center gap-1 text-[10px] font-game font-bold uppercase px-1.5 py-0.5 rounded bg-[#FFC94A]/15 text-[#FFC94A] border border-[#FFC94A]/35">
-                  <Globe className="w-2.5 h-2.5" /> Overseas
+                <span className="inline-flex items-center gap-1 text-[10px] font-game font-bold uppercase px-2 py-0.5 rounded-md bg-[#FFC94A]/12 text-[#FFC94A] border border-[#FFC94A]/30">
+                  <Globe className="w-3 h-3" /> Overseas
                 </span>
               )}
               <span
-                className={`inline-flex items-center gap-1 text-[10px] font-game font-black uppercase px-2 py-0.5 rounded border ${
+                className={`inline-flex items-center gap-1 text-[10px] font-game font-bold uppercase px-2 py-0.5 rounded-md border ${
                   player.cappedStatus === 'Uncapped'
-                    ? 'bg-[#35C5E8]/15 text-[#35C5E8] border-[#35C5E8]/35'
-                    : 'bg-[#B8F34A]/15 text-[#B8F34A] border-[#B8F34A]/35'
+                    ? 'bg-[#35C5E8]/12 text-[#35C5E8] border-[#35C5E8]/30'
+                    : 'bg-[#B8F34A]/12 text-[#B8F34A] border-[#B8F34A]/30'
                 }`}
               >
-                <Award className="w-2.5 h-2.5" />
+                <Award className="w-3 h-3" />
                 {player.cappedStatus || 'Capped'}
               </span>
-              {player.playerTier && (
-                <span className="text-[10px] font-game font-bold uppercase px-2 py-0.5 rounded bg-white/10 text-white/80">
-                  {player.playerTier} Tier
-                </span>
-              )}
             </div>
 
-            <h1 className="font-display text-3xl sm:text-5xl text-white font-bold uppercase tracking-wide leading-none drop-shadow">
+            <h1 className="font-display text-4xl sm:text-5xl text-white font-bold uppercase tracking-wide leading-[0.95] drop-shadow">
               {player.name}
             </h1>
 
-            {/* Attribute Grid */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 mt-3 text-left">
-              <div className="bg-[#071B35]/90 border border-white/12 rounded-xl px-2.5 py-1.5">
-                <span className="font-game text-[9px] text-white/50 uppercase block">
-                  Primary Role
+            {/* Focused Core Stats Row */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5 mt-4 text-left">
+              <div className="bg-[#071B35]/75 border border-white/10 rounded-xl px-3 py-2">
+                <span className="font-game text-[10px] text-white/50 uppercase block">
+                  Role
                 </span>
-                <span className="font-game font-black text-xs text-white">
+                <span className="font-game font-black text-xs sm:text-sm text-white block mt-0.5">
                   {player.role}
                 </span>
               </div>
-              <div className="bg-[#071B35]/90 border border-white/12 rounded-xl px-2.5 py-1.5">
-                <span className="font-game text-[9px] text-white/50 uppercase block">
-                  Batting Style
+              <div className="bg-[#071B35]/75 border border-white/10 rounded-xl px-3 py-2">
+                <span className="font-game text-[10px] text-white/50 uppercase block">
+                  Batting
                 </span>
-                <span className="font-game font-black text-xs text-white truncate block">
+                <span className="font-game font-bold text-xs sm:text-sm text-white/95 truncate block mt-0.5">
                   {player.battingStyle}
                 </span>
               </div>
-              <div className="bg-[#071B35]/90 border border-white/12 rounded-xl px-2.5 py-1.5 col-span-2 sm:col-span-1">
-                <span className="font-game text-[9px] text-white/50 uppercase block">
-                  Bowling Style
+              <div className="bg-[#071B35]/75 border border-white/10 rounded-xl px-3 py-2 col-span-2 sm:col-span-1">
+                <span className="font-game text-[10px] text-white/50 uppercase block">
+                  {player.bowlingStyle && player.bowlingStyle !== 'None' ? 'Bowling' : 'Tier'}
                 </span>
-                <span className="font-game font-black text-xs text-white truncate block">
-                  {player.bowlingStyle || 'None'}
+                <span className="font-game font-bold text-xs sm:text-sm text-white/95 truncate block mt-0.5">
+                  {player.bowlingStyle && player.bowlingStyle !== 'None'
+                    ? player.bowlingStyle
+                    : player.playerTier || 'Standard'}
                 </span>
               </div>
             </div>
           </div>
 
-          {player.pricingReason && (
-            <div className="mt-2.5 px-3 py-1.5 rounded-xl bg-[#071B35]/70 border border-white/10 text-[11px] font-game text-white/70 flex items-center justify-between gap-2">
-              <span className="truncate">{player.pricingReason}</span>
-              {player.priceTier && (
-                <span className="shrink-0 text-[10px] font-black uppercase text-[#FFC94A]">
-                  {player.priceTier}
-                </span>
-              )}
-            </div>
-          )}
-          {(activeCompetitors.length > 0 || latestCommentary) && (
-            <div className="mt-2 px-3 py-1.5 rounded-xl bg-[#071B35]/85 border border-[#35C5E8]/30 flex flex-wrap items-center justify-between gap-2 text-[11px] font-game">
-              {latestCommentary && (
-                <span className="text-[#9CE7FA] font-bold truncate">
-                  {latestCommentary}
-                </span>
-              )}
+          {(activeCompetitors.length > 0 || latestCommentary || player.pricingReason) && (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-game pt-1">
+              <span className="text-white/65 truncate">
+                {latestCommentary ? (
+                  <span className="text-[#9CE7FA] font-bold">{latestCommentary}</span>
+                ) : (
+                  player.pricingReason
+                )}
+              </span>
               {activeCompetitors.length > 0 && (
-                <div className="flex items-center gap-1 shrink-0 flex-wrap">
-                  <span className="text-[9px] uppercase text-white/50 font-black">IN RACE:</span>
+                <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                  <span className="text-[10px] uppercase text-white/45 font-bold">Rivals:</span>
                   {activeCompetitors.map((comp) => (
                     <span
                       key={comp.id}
-                      className="px-1.5 py-0.5 rounded text-[9px] font-black uppercase border"
+                      className="px-2 py-0.5 rounded text-[10px] font-black uppercase border"
                       style={{
-                        backgroundColor: `${comp.primaryColor}25`,
-                        borderColor: `${comp.primaryColor}70`,
+                        backgroundColor: `${comp.primaryColor}20`,
+                        borderColor: `${comp.primaryColor}65`,
                         color: '#FFFFFF',
                       }}
                     >
@@ -335,88 +318,81 @@ export function GamePlayerStage({
           )}
         </div>
 
-        {/* Right: Base Price, Current Bid & Next Valid Bid Summary */}
-        <div className="w-full md:w-56 shrink-0 flex flex-col gap-2">
-          <div className="grid grid-cols-2 md:grid-cols-1 gap-2">
-            {/* Base Price */}
-            <div className="bg-[#071B35]/90 border border-white/15 rounded-2xl px-3 py-2 flex items-center justify-between gap-2">
-              <div className="flex items-center gap-1">
-                <span className="font-game font-bold text-[10px] uppercase tracking-wider text-white/60">
-                  BASE PRICE
-                </span>
-                <ContextualHint
-                  title="Base Price"
-                  text="Minimum opening price for this player. The first bid opens at this exact amount."
-                  align="right"
-                />
-              </div>
-              <span className="font-numbers font-black text-base sm:text-lg text-[#FFC94A]">
-                {formatCrores(player.basePrice)}
-              </span>
-            </div>
-
-            {/* Next Valid Bid */}
-            <div className="bg-[#071B35]/90 border border-[#35C5E8]/35 rounded-2xl px-3 py-2 flex items-center justify-between gap-2">
-              <span className="font-game font-bold text-[10px] uppercase tracking-wider text-[#35C5E8]">
-                NEXT BID
-              </span>
-              <span className="font-numbers font-black text-base sm:text-lg text-white">
-                {formatCrores(nextValidBid)}
-              </span>
-            </div>
-          </div>
-
+        {/* Right: Dominant Current Bid + Base Price */}
+        <div className="w-full md:w-60 shrink-0 flex flex-col gap-2.5">
           {/* Current Bid & Highest Bidder */}
           <div
-            className={`flex-1 rounded-2xl p-3 border-2 flex flex-col justify-center items-center text-center transition-colors ${
+            className={`flex-1 rounded-2xl p-4 border-2 flex flex-col justify-center items-center text-center transition-colors min-h-[124px] ${
               currentBid !== null
                 ? 'bg-gradient-to-b from-[#0E2647] to-[#071B35]'
-                : 'bg-[#071B35]/90 border-white/15'
+                : 'bg-[#071B35]/85 border-white/12'
             }`}
             style={
               currentBid !== null && leadingFranchise
                 ? {
                     borderColor: leadingFranchise.primaryColor,
-                    boxShadow: `0 0 22px ${leadingFranchise.primaryColor}45`,
+                    boxShadow: `0 0 24px ${leadingFranchise.primaryColor}40`,
                   }
                 : undefined
             }
           >
-            <span className="font-game font-black text-[10px] uppercase tracking-wider text-[#B8F34A] mb-0.5">
-              {currentBid !== null ? 'CURRENT BID' : 'AWAITING OPENING BID'}
+            <span className="font-game font-black text-[11px] uppercase tracking-wider text-[#B8F34A] mb-1">
+              {currentBid !== null ? 'CURRENT BID' : 'OPENING BID'}
             </span>
             <span
               key={flashKey}
-              className={`font-numbers font-black text-2xl sm:text-3xl leading-none ${
+              className={`font-numbers font-black leading-none ${
                 currentBid !== null
-                  ? 'text-[#B8F34A] animate-bid-flash'
-                  : 'text-white/45 text-lg sm:text-xl'
+                  ? 'text-3xl sm:text-4xl text-[#B8F34A] animate-bid-flash'
+                  : 'text-2xl text-white/75'
               }`}
             >
-              {currentBid !== null ? formatCrores(currentBid) : 'No Bids Yet'}
+              {currentBid !== null ? formatCrores(currentBid) : formatCrores(player.basePrice)}
             </span>
-            {leadingFranchise && (
-              <div className="mt-1.5 flex items-center gap-1.5 max-w-full">
+            {leadingFranchise ? (
+              <div className="mt-2.5 flex items-center gap-2 max-w-full">
                 <FranchiseBadge
                   shortName={leadingFranchise.shortName}
                   primaryColor={leadingFranchise.primaryColor}
                   secondaryColor={leadingFranchise.secondaryColor}
                   textColor={leadingFranchise.textColor}
-                  size="xs"
+                  size="sm"
                 />
                 <div className="text-left min-w-0">
-                  <span className="font-game font-black text-[11px] text-white truncate max-w-[125px] block leading-tight">
-                    {leadingFranchise.shortName} • {leadingFranchise.name}
+                  <span className="font-game font-black text-xs text-white truncate max-w-[130px] block leading-tight">
+                    {leadingFranchise.shortName}
                   </span>
                   {leadingFranchise.managerName && (
-                    <span className="font-game text-[9px] text-white/65 truncate max-w-[125px] block leading-tight">
+                    <span className="font-game text-[10px] text-white/65 truncate max-w-[130px] block leading-tight">
                       {leadingFranchise.managerName}
                     </span>
                   )}
                 </div>
               </div>
+            ) : (
+              <span className="mt-2 font-game text-xs text-white/50">
+                No bids yet
+              </span>
             )}
           </div>
+
+          {/* Base Price Row */}
+          <div className="bg-[#071B35]/80 border border-white/10 rounded-xl px-3.5 py-2.5 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1">
+              <span className="font-game font-bold text-[10px] uppercase tracking-wider text-white/55">
+                BASE PRICE
+              </span>
+              <ContextualHint
+                title="Base Price"
+                text="Minimum opening price for this player. The first bid opens at this exact amount."
+                align="right"
+              />
+            </div>
+            <span className="font-numbers font-black text-base text-[#FFC94A]">
+              {formatCrores(player.basePrice)}
+            </span>
+          </div>
+          <span className="sr-only">Next bid {formatCrores(nextValidBid)}</span>
         </div>
       </div>
     </section>

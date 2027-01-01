@@ -181,25 +181,25 @@ export function GameBiddingPanel({
   return (
     <section
       aria-label="Live Bidding Area"
-      className={`w-full game-card p-3.5 sm:p-5 border-2 transition-colors select-none ${
+      className={`w-full game-card p-4 sm:p-5 border transition-colors select-none ${
         isCritical
-          ? 'border-[#FF5D68] shadow-[0_0_30px_rgba(255,93,104,0.3)]'
+          ? 'border-2 border-[#FF5D68] shadow-[0_0_30px_rgba(255,93,104,0.3)]'
           : isUrgent
-          ? 'border-[#FF8138] shadow-[0_0_24px_rgba(255,129,56,0.22)]'
-          : 'border-[#35C5E8]/45 shadow-[0_14px_40px_rgba(0,0,0,0.75)]'
+          ? 'border-2 border-[#FF8138] shadow-[0_0_24px_rgba(255,129,56,0.22)]'
+          : 'border-[#35C5E8]/35 shadow-[0_14px_40px_rgba(0,0,0,0.65)]'
       }`}
     >
-      {/* 1. Prominent Status Strip: Highest Bid | Countdown Timer | Next Bid */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3 mb-3.5">
+      {/* 1. Prominent Status Strip: Large Countdown Timer | Highest Bid | Next Bid */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4 mb-4">
         {/* Current Highest Bid & Leading Franchise */}
         <div
-          className="bg-[#071B35]/95 border-2 rounded-2xl p-3 flex items-center justify-between gap-2 transition-colors"
+          className="bg-[#071B35]/90 border-2 rounded-2xl p-3.5 flex items-center justify-between gap-2.5 transition-colors"
           style={{
             borderColor: leadingFranchise
               ? leadingFranchise.primaryColor
-              : 'rgba(255,255,255,0.15)',
+              : 'rgba(255,255,255,0.12)',
             boxShadow: leadingFranchise
-              ? `0 0 16px ${leadingFranchise.primaryColor}35`
+              ? `0 0 16px ${leadingFranchise.primaryColor}30`
               : undefined,
           }}
         >
@@ -207,10 +207,10 @@ export function GameBiddingPanel({
             <span className="font-game font-bold text-[10px] uppercase tracking-wider text-white/55 block">
               HIGHEST BID
             </span>
-            <span className="font-numbers font-black text-xl sm:text-2xl text-[#B8F34A]">
+            <span className="font-numbers font-black text-2xl sm:text-3xl text-[#B8F34A] leading-tight">
               {currentBid !== null ? formatCrores(currentBid) : '—'}
             </span>
-            <span className="font-game text-[11px] text-white/80 block truncate">
+            <span className="font-game text-xs text-white/80 block truncate mt-0.5">
               {isPendingBid ? (
                 <span
                   data-testid="optimistic-bid-pending"
@@ -219,7 +219,7 @@ export function GameBiddingPanel({
                   Confirming {leadingFranchise?.shortName ?? 'your'} bid...
                 </span>
               ) : leadingFranchise ? (
-                `${leadingFranchise.shortName}${leadingFranchise.isAi ? ' (AI)' : ''}${leadingFranchise.managerName ? ` • ${leadingFranchise.managerName}` : ''}`
+                `${leadingFranchise.shortName}${leadingFranchise.isAi ? ' (AI)' : ''}`
               ) : (
                 `Opens at ${formatCrores(player.basePrice)}`
               )}
@@ -237,18 +237,18 @@ export function GameBiddingPanel({
           )}
         </div>
 
-        {/* Countdown Timer */}
+        {/* Countdown Timer — Large & High-Contrast */}
         <div
-          className={`rounded-2xl p-3 border-2 flex flex-col justify-between ${
+          className={`rounded-2xl p-3.5 border-2 flex flex-col justify-between ${
             isCritical
-              ? 'bg-[#FF5D68]/15 border-[#FF5D68]'
+              ? 'bg-[#FF5D68]/18 border-[#FF5D68]'
               : isUrgent
-              ? 'bg-[#FF8138]/15 border-[#FF8138]'
-              : 'bg-[#071B35]/95 border-white/15'
+              ? 'bg-[#FF8138]/16 border-[#FF8138]'
+              : 'bg-[#071B35]/95 border-[#35C5E8]/35'
           }`}
         >
-          <div className="flex items-center justify-between">
-            <span className="font-game font-bold text-[10px] uppercase tracking-wider text-white/70 flex items-center gap-1">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-game font-bold text-[10px] uppercase tracking-wider text-white/75 flex items-center gap-1.5">
               <Clock className="w-3.5 h-3.5 text-[#35C5E8]" />
               TIMER
               <ContextualHint
@@ -266,7 +266,7 @@ export function GameBiddingPanel({
                 data-testid="timer-final-3s-badge"
                 className="font-game font-black text-[10px] px-2 py-0.5 rounded-full bg-[#FF5D68] text-white animate-pulse shadow-[0_0_12px_rgba(255,93,104,0.75)]"
               >
-                FINAL {timerSeconds}s • GOING TWICE!
+                FINAL {timerSeconds}s!
               </span>
             )}
             {auctionStatus === 'PAUSED' && (
@@ -278,7 +278,7 @@ export function GameBiddingPanel({
 
           <div className="flex items-baseline justify-between my-1">
             <span
-              className={`font-numbers font-black text-2xl sm:text-3xl leading-none ${
+              className={`font-numbers font-black text-3xl sm:text-4xl leading-none tracking-tight ${
                 isCritical
                   ? 'text-[#FF5D68] animate-pulse'
                   : isUrgent
@@ -288,12 +288,12 @@ export function GameBiddingPanel({
             >
               {timerSeconds}s
             </span>
-            <span className="text-[10px] font-numbers text-white/45">
+            <span className="text-xs font-numbers font-bold text-white/45">
               / {maxTimerSeconds}s
             </span>
           </div>
 
-          <div className="w-full h-2 rounded-full bg-[#101C32] overflow-hidden border border-white/10">
+          <div className="w-full h-2.5 rounded-full bg-[#101C32] overflow-hidden border border-white/10">
             <div
               className={`h-full transition-all duration-300 rounded-full ${
                 isCritical
@@ -308,8 +308,8 @@ export function GameBiddingPanel({
         </div>
 
         {/* Next Valid Bid & Official Increment Rule */}
-        <div className="bg-[#071B35]/95 border border-white/15 rounded-2xl p-3 flex flex-col justify-between">
-          <div className="flex items-center justify-between">
+        <div className="bg-[#071B35]/90 border border-white/12 rounded-2xl p-3.5 flex flex-col justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span className="font-game font-bold text-[10px] uppercase tracking-wider text-white/60 flex items-center gap-1">
               NEXT BID
               <ContextualHint
@@ -318,18 +318,18 @@ export function GameBiddingPanel({
                 align="right"
               />
             </span>
-            <span className="font-numbers text-[10px] font-bold text-[#35C5E8]">
+            <span className="font-numbers text-xs font-bold text-[#35C5E8]">
               {currentBid === null ? 'OPENING' : `+${formatCrores(activeIncrement)}`}
             </span>
           </div>
 
-          <div className="font-numbers font-black text-xl sm:text-2xl text-[#FFC94A] my-0.5">
+          <div className="font-numbers font-black text-2xl sm:text-3xl text-[#FFC94A] leading-tight my-0.5">
             {formatCrores(nextValidBid)}
           </div>
 
           {userFranchise ? (
-            <div className="text-[11px] font-game text-white/70 flex items-center justify-between">
-              <span>Your Purse:</span>
+            <div className="text-xs font-game text-white/65 flex items-center justify-between">
+              <span>Purse:</span>
               <span
                 className={`font-numbers font-black ${
                   canAfford ? 'text-[#B8F34A]' : 'text-[#FF5D68]'
@@ -339,33 +339,23 @@ export function GameBiddingPanel({
               </span>
             </div>
           ) : (
-            <span className="text-[11px] font-game text-white/50">
+            <span className="text-xs font-game text-white/50">
               Spectator Mode
             </span>
           )}
         </div>
       </div>
 
-      {/* 2. Feedback / Validation / Live Commentary Banner */}
-      {latestCommentary && !feedbackBanner && (
-        <div className="mb-2.5 px-3.5 py-2 rounded-xl border bg-[#071B35]/90 border-[#35C5E8]/35 text-xs font-game font-bold flex items-center justify-between gap-2 text-[#9CE7FA] min-h-[2rem]">
-          <span className="truncate">{latestCommentary}</span>
-          {isBiddingWar && (
-            <span className="shrink-0 text-[10px] font-black uppercase px-2 py-0.5 rounded bg-[#FF5D68]/25 text-[#FF9CA3] border border-[#FF5D68]/50">
-              WAR • {activeCompetitors.length} TEAMS
-            </span>
-          )}
-        </div>
-      )}
+      {/* 2. Feedback / Validation Banner (only when active — keeps arena clean) */}
       {feedbackBanner && (
         <div
           role="status"
-          className={`mb-3 px-3.5 py-2 rounded-xl border text-xs font-game font-bold flex items-center gap-2 ${
+          className={`mb-4 px-4 py-2.5 rounded-xl border text-xs font-game font-bold flex items-center gap-2 ${
             feedbackBanner.type === 'error'
-              ? 'bg-[#FF5D68]/15 border-[#FF5D68]/60 text-[#FF9CA3]'
+              ? 'bg-[#FF5D68]/15 border-[#FF5D68]/55 text-[#FF9CA3]'
               : feedbackBanner.type === 'success'
-              ? 'bg-[#B8F34A]/15 border-[#B8F34A]/60 text-[#B8F34A]'
-              : 'bg-[#35C5E8]/15 border-[#35C5E8]/60 text-[#84E2F7]'
+              ? 'bg-[#B8F34A]/15 border-[#B8F34A]/55 text-[#B8F34A]'
+              : 'bg-[#35C5E8]/15 border-[#35C5E8]/55 text-[#84E2F7]'
           }`}
         >
           {feedbackBanner.type === 'error' ? (
@@ -376,9 +366,17 @@ export function GameBiddingPanel({
           <span>{feedbackBanner.message}</span>
         </div>
       )}
+      {!feedbackBanner && latestCommentary && isBiddingWar && (
+        <div className="mb-4 px-4 py-2 rounded-xl border bg-[#FF5D68]/10 border-[#FF5D68]/40 text-xs font-game font-bold flex items-center justify-between gap-2 text-[#FF9CA3]">
+          <span className="truncate">{latestCommentary}</span>
+          <span className="shrink-0 text-[10px] font-black uppercase px-2 py-0.5 rounded bg-[#FF5D68]/25 border border-[#FF5D68]/45">
+            WAR • {activeCompetitors.length} TEAMS
+          </span>
+        </div>
+      )}
 
-      {/* 3. Large Primary Controls: BID AMOUNT + PASS / SKIP */}
-      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+      {/* 3. Large Primary Controls: Separated BID & PASS to prevent misclicks */}
+      <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5 sm:gap-5 items-start">
         <div className="sm:col-span-8">
           <button
             type="button"
@@ -388,7 +386,7 @@ export function GameBiddingPanel({
               if (canBid) playSound('button-hover');
             }}
             data-testid="desktop-bid-btn"
-            className={`arcade-btn touch-manipulation select-none w-full py-3.5 sm:py-4 px-5 text-base sm:text-xl flex items-center justify-center gap-2.5 tracking-wide transition-transform duration-75 ${
+            className={`arcade-btn touch-manipulation select-none w-full min-h-[60px] py-4 px-6 text-lg sm:text-xl flex items-center justify-center gap-3 tracking-wide transition-transform duration-75 ${
               isPendingBid
                 ? 'bg-[#FFC94A]/20 text-[#FFC94A] border-2 border-[#FFC94A] shadow-[0_0_20px_rgba(255,201,74,0.3)] cursor-wait'
                 : canBid
@@ -399,9 +397,9 @@ export function GameBiddingPanel({
             {isPendingBid ? (
               <Loader2 className="w-5 h-5 animate-spin shrink-0" />
             ) : !isDemo && !isSinglePlayer && !isConnected ? (
-              <WifiOff className="w-5 h-5" />
+              <WifiOff className="w-5 h-5 shrink-0" />
             ) : (
-              <Gavel className="w-5 h-5" />
+              <Gavel className="w-5 h-5 shrink-0" />
             )}
             <span className="uppercase whitespace-nowrap">
               {isPendingBid ? (
@@ -412,18 +410,20 @@ export function GameBiddingPanel({
                 ? 'YOU HOLD TOP BID'
                 : !canAfford && userFranchise && isLotActive
                 ? `INSUFFICIENT PURSE (${formatCrores(nextValidBid)})`
-                : `BID ${formatCrores(nextValidBid)}`}
+                : currentBid !== null
+                ? `PLACE BID ${formatCrores(nextValidBid)} (+${formatCrores(activeIncrement)})`
+                : `PLACE BID ${formatCrores(nextValidBid)}`}
             </span>
           </button>
           {bidDisabledReason && (
-            <p className="text-[11px] font-game text-center sm:text-left text-white/60 mt-1.5">
+            <p className="text-xs font-game text-center sm:text-left text-[#FFC94A]/90 mt-2">
               {bidDisabledReason}
             </p>
           )}
         </div>
 
         <div className="sm:col-span-4 flex flex-col">
-          <div className="flex items-center gap-1.5 w-full">
+          <div className="sm:pl-4 sm:border-l sm:border-white/10">
             <button
               type="button"
               disabled={!canPass}
@@ -434,39 +434,39 @@ export function GameBiddingPanel({
               onMouseEnter={() => {
                 if (canPass) playSound('button-hover');
               }}
-              className={`arcade-btn touch-manipulation select-none w-full py-3.5 sm:py-4 px-4 text-sm sm:text-base flex items-center justify-center gap-2 ${
+              className={`arcade-btn touch-manipulation select-none w-full min-h-[60px] py-4 px-4 text-sm sm:text-base flex items-center justify-center gap-2 ${
                 canPass
-                  ? 'arcade-btn-dark text-white hover:border-[#FF8138]'
+                  ? 'arcade-btn-dark text-white/90 border-white/25 hover:border-[#FF8138] hover:text-[#FFC09A]'
                   : 'bg-[#0B1628] text-white/35 border-white/10 shadow-none cursor-not-allowed active:transform-none'
               }`}
             >
-              <SkipForward className="w-4 h-4" />
+              <SkipForward className="w-4 h-4 shrink-0" />
               <span>{hasPassed ? 'PASSED' : 'PASS / SKIP'}</span>
             </button>
-          </div>
-          <div className="flex items-center justify-center sm:justify-end gap-1 mt-1.5 text-[11px] text-white/55 font-game">
-            <span>{hasPassed ? 'Sitting out this lot' : 'Opt out of this player'}</span>
-            <ContextualHint
-              title="Pass / Skip"
-              text="Passing lets you sit out the current player. If all other teams pass, the current leader wins immediately."
-              align="right"
-            />
+            <div className="flex items-center justify-center gap-1 mt-2 text-[11px] text-white/50 font-game">
+              <span>{hasPassed ? 'Sitting out this lot' : 'Sit out this player'}</span>
+              <ContextualHint
+                title="Pass / Skip"
+                text="Passing lets you sit out the current player. If all other teams pass, the current leader wins immediately."
+                align="right"
+              />
+            </div>
           </div>
         </div>
       </div>
 
       {/* 4. Single-Player Controls (AI turn indicator + Drop Hammer) */}
       {isSinglePlayer && isLotActive && (
-        <div className="mt-3.5 pt-3 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-wrap items-center gap-2 text-[10px] font-game font-black uppercase tracking-wider">
+        <div className="mt-4 pt-3.5 border-t border-white/10 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2 text-[11px] font-game font-bold uppercase tracking-wider">
             <span className="text-[#35C5E8]">
               {aiPendingFranchise
-                ? `${aiPendingFranchise.shortName} AI IS CONSIDERING...`
-                : 'AI RIVALS READY • PLACE YOUR BID OR PASS'}
+                ? `${aiPendingFranchise.shortName} AI is considering...`
+                : 'AI rivals ready'}
             </span>
             {passedFranchiseIds.length > 0 && (
-              <span className="text-white/60">
-                • PASSED:{' '}
+              <span className="text-white/55">
+                • Passed:{' '}
                 {passedFranchiseIds
                   .map((id) => id.toUpperCase())
                   .join(', ')}
@@ -478,7 +478,7 @@ export function GameBiddingPanel({
               type="button"
               disabled={isSubmitting}
               onClick={onSinglePlayerDropHammer}
-              className="arcade-btn arcade-btn-dark px-3.5 py-1.5 text-xs text-[#B8F34A] border-[#B8F34A]/45 hover:border-[#B8F34A] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+              className="arcade-btn arcade-btn-dark px-4 py-2 text-xs text-[#B8F34A] border-[#B8F34A]/40 hover:border-[#B8F34A] disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
             >
               DROP HAMMER NOW
             </button>
@@ -486,24 +486,24 @@ export function GameBiddingPanel({
         </div>
       )}
 
-      {/* 4b. Host Lot-Resolved Controls (visible if Sold/Unsold overlay was dismissed) */}
+      {/* 4b. Host Lot-Resolved Controls (clearly separated from bidding area) */}
       {!isDemo &&
         isHost &&
         (auctionStatus === 'SOLD' || auctionStatus === 'UNSOLD') &&
         onNextPlayer && (
-          <div className="mt-3.5 pt-3 border-t border-white/10 flex flex-wrap items-center justify-between gap-2">
-            <span className="text-[10px] font-game font-black uppercase tracking-wider text-[#FFC94A]">
+          <div className="mt-4 pt-4 border-t border-white/10 flex flex-wrap items-center justify-between gap-3">
+            <span className="text-xs font-game font-black uppercase tracking-wider text-[#FFC94A]">
               {auctionStatus === 'SOLD'
-                ? 'LOT SOLD • READY FOR NEXT PLAYER'
-                : 'LOT UNSOLD • ADVANCE OR RE-AUCTION'}
+                ? 'HOST • LOT SOLD — READY FOR NEXT PLAYER'
+                : 'HOST • LOT UNSOLD — ADVANCE OR RE-AUCTION'}
             </span>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-3">
               {auctionStatus === 'UNSOLD' && onReAuction && (
                 <button
                   type="button"
                   disabled={isSubmitting}
                   onClick={onReAuction}
-                  className="arcade-btn arcade-btn-orange px-3.5 py-1.5 text-xs disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                  className="arcade-btn arcade-btn-orange px-4 py-2.5 text-xs disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                 >
                   RE-AUCTION
                 </button>
@@ -512,7 +512,7 @@ export function GameBiddingPanel({
                 type="button"
                 disabled={isSubmitting}
                 onClick={onNextPlayer}
-                className="arcade-btn arcade-btn-cyan px-4 py-1.5 text-xs flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                className="arcade-btn arcade-btn-cyan px-5 py-2.5 text-xs flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
               >
                 <span>NEXT PLAYER</span>
                 <ArrowRight className="w-3.5 h-3.5" />

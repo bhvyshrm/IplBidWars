@@ -293,7 +293,7 @@ export function HostPreAuctionPanel({
             disabled={!canStartAuction || isStartingAuction}
             onClick={onStartAuction}
             data-testid="host-start-auction-btn"
-            className={`arcade-btn py-3.5 px-7 text-sm sm:text-base flex items-center justify-center gap-2.5 tracking-wider ${
+            className={`arcade-btn min-h-[56px] py-4 px-8 text-sm sm:text-base flex items-center justify-center gap-2.5 tracking-wider ${
               canStartAuction && !isStartingAuction
                 ? 'arcade-btn-green cursor-pointer shadow-[0_6px_0_#5E9911,0_12px_25px_rgba(184,243,74,0.4)]'
                 : 'bg-white/10 text-white/40 border-white/10 cursor-not-allowed shadow-none'

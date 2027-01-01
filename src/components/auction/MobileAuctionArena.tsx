@@ -308,12 +308,12 @@ export function MobileAuctionArena({
   const latestCommentary = auction.activity[0]?.message ?? null;
 
   return (
-    <div className="lg:hidden relative z-10 flex-1 flex flex-col min-h-0">
+    <div className="lg:hidden relative z-10 flex-1 flex flex-col min-h-0 overflow-x-hidden">
       {/* ================================================= */}
       {/* A. COMPACT MOBILE TOP HEADER                      */}
       {/* ================================================= */}
-      <header className="sticky top-0 z-30 bg-[#06152A]/95 border-b border-white/15 backdrop-blur-md pt-[max(0.35rem,env(safe-area-inset-top))] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
-        <div className="px-2.5 py-2 flex items-center justify-between gap-2">
+      <header className="sticky top-0 z-30 bg-[#06152A]/95 border-b border-white/12 backdrop-blur-md pt-[max(0.45rem,env(safe-area-inset-top))] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]">
+        <div className="px-3 py-2.5 flex items-center justify-between gap-2.5">
           {/* Left: Back / Exit with Confirmation */}
           <button
             type="button"
@@ -322,11 +322,11 @@ export function MobileAuctionArena({
               onRequestExit();
             }}
             data-testid="mobile-exit-btn"
-            className="h-9 px-2.5 rounded-xl bg-[#0D213D] border border-white/15 hover:border-[#FF5D68] text-white/90 flex items-center gap-1 text-xs font-game font-bold shrink-0 cursor-pointer"
+            className="h-10 w-10 sm:w-auto sm:px-3 rounded-xl bg-[#0D213D] border border-white/15 hover:border-[#FF5D68] text-white/90 flex items-center justify-center gap-1.5 text-xs font-game font-bold shrink-0 cursor-pointer"
             aria-label="Exit auction"
           >
             <ArrowLeft className="w-4 h-4 text-[#FF5D68]" />
-            <span className="hidden xs:inline">EXIT</span>
+            <span className="hidden sm:inline">EXIT</span>
           </button>
 
           {/* Center: Status + Set & Progress */}
@@ -336,7 +336,7 @@ export function MobileAuctionArena({
               playSound('button-click');
               onOpenSets(activeSetCode);
             }}
-            className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#0D213D] border border-[#35C5E8]/35 min-w-0 cursor-pointer"
+            className="h-10 flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#0D213D] border border-[#35C5E8]/35 min-w-0 cursor-pointer"
           >
             <span
               className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-game font-black uppercase shrink-0 ${
@@ -374,7 +374,7 @@ export function MobileAuctionArena({
               )}
             </span>
 
-            <span className="font-game font-black text-[11px] text-white truncate">
+            <span className="font-game font-black text-[11px] text-white whitespace-nowrap">
               {isMarqueeSetCode(activeSetCode) ? 'MARQUEE' : `SET ${activeSetCode}`}
             </span>
             <span className="font-numbers font-bold text-[11px] text-[#FFC94A] shrink-0">
@@ -383,13 +383,13 @@ export function MobileAuctionArena({
           </button>
 
           {/* Right: Pause (if host), Sound, Overflow Menu */}
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
             {isHost &&
               (auction.status === 'ACTIVE' || auction.status === 'PAUSED') && (
                 <button
                   type="button"
                   onClick={onTogglePause}
-                  className="w-9 h-9 rounded-xl bg-[#0D213D] border border-[#FFC94A]/40 text-[#FFC94A] flex items-center justify-center cursor-pointer"
+                  className="w-10 h-10 rounded-xl bg-[#0D213D] border border-[#FFC94A]/40 text-[#FFC94A] flex items-center justify-center cursor-pointer"
                   aria-label={
                     auction.status === 'PAUSED' ? 'Resume Auction' : 'Pause Auction'
                   }
@@ -411,7 +411,7 @@ export function MobileAuctionArena({
                 setShowMenuSheet(true);
               }}
               data-testid="mobile-arena-menu-btn"
-              className="w-9 h-9 rounded-xl bg-[#0D213D] border border-white/20 text-white flex items-center justify-center cursor-pointer"
+              className="w-10 h-10 rounded-xl bg-[#0D213D] border border-white/20 text-white flex items-center justify-center cursor-pointer"
               aria-label="Open arena options"
             >
               <MoreVertical className="w-4 h-4" />
@@ -441,8 +441,8 @@ export function MobileAuctionArena({
       {/* PORTRAIT ARENA BODY (Visible in Portrait Only)    */}
       {/* ================================================= */}
       <main
-        className={`flex-1 w-full md:max-w-3xl md:mx-auto px-2.5 xs:px-3 pt-2.5 space-y-2.5 landscape:hidden ${
-          isDemo || isSinglePlayer ? 'pb-[168px]' : 'pb-[132px]'
+        className={`flex-1 w-full md:max-w-3xl md:mx-auto px-3.5 pt-3.5 space-y-3.5 landscape:hidden ${
+          isDemo || isSinglePlayer ? 'pb-[200px]' : 'pb-[160px]'
         }`}
       >
         {showRotateTip && (
@@ -467,10 +467,10 @@ export function MobileAuctionArena({
         <section
           aria-label="Current Player on the Block"
           key={activePlayer.id}
-          className="relative rounded-2xl border-2 border-[#35C5E8]/45 bg-gradient-to-b from-[#0E2442] via-[#091930] to-[#061224] p-3 shadow-[0_12px_32px_rgba(0,0,0,0.7)] animate-player-reveal"
+          className="relative rounded-2xl border border-[#35C5E8]/40 bg-gradient-to-b from-[#0E2442] via-[#091930] to-[#061224] p-4 shadow-[0_12px_32px_rgba(0,0,0,0.65)] animate-player-reveal"
         >
           {/* Meta Chips Row */}
-          <div className="flex items-center justify-between gap-2 mb-2">
+          <div className="flex items-center justify-between gap-2 mb-3">
             <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
               <span className="font-numbers font-black text-[10px] px-2 py-0.5 rounded-md bg-[#071B35] border border-white/15 text-[#35C5E8]">
                 LOT {auction.currentPlayerIndex + 1}/{catalogPlayers.length}
@@ -521,7 +521,7 @@ export function MobileAuctionArena({
           </div>
 
           {/* Main Player Hero Row */}
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-3.5">
             {/* Avatar Card */}
             <div
               className="relative w-20 h-24 xs:w-28 xs:h-32 rounded-2xl border-2 border-[#35C5E8]/55 flex items-center justify-center shrink-0 overflow-hidden animate-avatar-pop"
@@ -575,20 +575,20 @@ export function MobileAuctionArena({
                 {activePlayer.name}
               </h1>
 
-              <div className="mt-2 grid grid-cols-2 gap-1.5 text-[10px]">
-                <div className="rounded-lg bg-[#071B35]/90 border border-white/10 px-2 py-1">
+              <div className="mt-2.5 grid grid-cols-2 gap-2 text-[10px]">
+                <div className="rounded-lg bg-[#071B35]/85 border border-white/10 px-2.5 py-2">
                   <span className="text-white/50 font-game uppercase block leading-none">
                     BASE PRICE
                   </span>
-                  <span className="font-numbers font-black text-sm text-[#FFC94A] block mt-0.5">
+                  <span className="font-numbers font-black text-sm text-[#FFC94A] block mt-1">
                     {formatCrores(activePlayer.basePrice)}
                   </span>
                 </div>
-                <div className="rounded-lg bg-[#071B35]/90 border border-white/10 px-2 py-1 min-w-0">
+                <div className="rounded-lg bg-[#071B35]/85 border border-white/10 px-2.5 py-2 min-w-0">
                   <span className="text-white/50 font-game uppercase block leading-none">
                     STYLE
                   </span>
-                  <span className="font-game font-bold text-[11px] text-white truncate block mt-0.5">
+                  <span className="font-game font-bold text-[11px] text-white truncate block mt-1">
                     {activePlayer.bowlingStyle &&
                     activePlayer.bowlingStyle !== 'None'
                       ? `${activePlayer.battingStyle.split(' ')[0]} • ${
@@ -605,15 +605,15 @@ export function MobileAuctionArena({
         {/* D. CURRENT BID & TIMER HUD PANEL */}
         <section
           aria-label="Current Bid Status"
-          className={`rounded-2xl p-3 border-2 transition-colors ${
+          className={`rounded-2xl p-4 border-2 transition-colors ${
             isCritical
               ? 'bg-[#FF5D68]/12 border-[#FF5D68]'
               : isUrgent
               ? 'bg-[#FF8138]/12 border-[#FF8138]'
-              : 'bg-[#071B35]/95 border-[#35C5E8]/40'
+              : 'bg-[#071B35]/95 border-[#35C5E8]/35'
           }`}
         >
-          <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center justify-between gap-3.5">
             {/* Left: Current Bid + Highest Bidder */}
             <div className="min-w-0 flex-1">
               <span className="font-game font-black text-[10px] uppercase tracking-wider text-white/60 block">
@@ -679,14 +679,14 @@ export function MobileAuctionArena({
             </div>
 
             {/* Right: Timer + Next Bid Increment */}
-            <div className="w-[126px] shrink-0 rounded-xl bg-[#0B1E38] border border-white/12 p-2.5 space-y-1.5">
+            <div className="w-[132px] shrink-0 rounded-xl bg-[#0B1E38] border border-white/12 p-3 space-y-2">
               <div className="flex items-center justify-between">
-                <span className="text-[9px] font-game font-bold text-white/60 uppercase flex items-center gap-1">
+                <span className="text-[10px] font-game font-bold text-white/60 uppercase flex items-center gap-1">
                   <Clock className="w-3 h-3 text-[#35C5E8]" />
                   TIMER
                 </span>
                 <span
-                  className={`font-numbers font-black text-base leading-none ${
+                  className={`font-numbers font-black text-xl leading-none ${
                     isCritical
                       ? 'text-[#FF5D68] animate-pulse'
                       : isUrgent
@@ -698,7 +698,7 @@ export function MobileAuctionArena({
                 </span>
               </div>
 
-              <div className="w-full h-1.5 rounded-full bg-[#071B35] overflow-hidden">
+              <div className="w-full h-2 rounded-full bg-[#071B35] overflow-hidden">
                 <div
                   className={`h-full transition-all duration-300 rounded-full ${
                     isCritical
@@ -880,7 +880,7 @@ export function MobileAuctionArena({
               onInspectFranchise(userFranchise.id);
             }}
             data-testid="mobile-my-franchise-btn"
-            className="w-full rounded-2xl p-3 bg-[#071B35]/95 border-2 flex items-center justify-between gap-3 cursor-pointer text-left"
+            className="w-full min-h-[56px] rounded-2xl p-3.5 bg-[#071B35]/95 border-2 flex items-center justify-between gap-3 cursor-pointer text-left"
             style={{ borderColor: userFranchise.primaryColor }}
           >
             <div className="flex items-center gap-2.5 min-w-0">
@@ -913,8 +913,8 @@ export function MobileAuctionArena({
       {/* ================================================= */}
       {/* E. FIXED BOTTOM BIDDING CONTROLS (PORTRAIT ONLY)  */}
       {/* ================================================= */}
-      <div className="landscape:hidden fixed bottom-0 inset-x-0 z-30 bg-[#051020]/96 border-t-2 border-[#35C5E8]/35 backdrop-blur-lg px-3 pt-2 pb-[max(0.65rem,env(safe-area-inset-bottom))] shadow-[0_-12px_36px_rgba(0,0,0,0.85)]">
-        <div className="w-full md:max-w-3xl md:mx-auto space-y-1.5">
+      <div className="landscape:hidden fixed bottom-0 inset-x-0 z-30 bg-[#051020]/96 border-t-2 border-[#35C5E8]/30 backdrop-blur-lg px-3.5 pt-3 pb-[max(0.85rem,env(safe-area-inset-bottom))] shadow-[0_-12px_36px_rgba(0,0,0,0.85)]">
+        <div className="w-full md:max-w-3xl md:mx-auto space-y-2.5">
         {/* Status / Feedback Pill */}
         {feedbackBanner ? (
           <div
@@ -941,13 +941,13 @@ export function MobileAuctionArena({
         ) : null}
 
         {/* Primary BID + PASS Row */}
-        <div className="flex items-stretch gap-2">
+        <div className="flex items-stretch gap-2.5">
           <button
             type="button"
             disabled={!canBid}
             onClick={handleSafePlaceBid}
             data-testid="mobile-bid-btn"
-            className={`arcade-btn touch-manipulation select-none flex-1 min-h-[54px] px-4 text-base sm:text-lg flex items-center justify-center gap-2 tracking-wide transition-transform duration-75 ${
+            className={`arcade-btn touch-manipulation select-none flex-1 min-h-[56px] px-4 text-base sm:text-lg flex items-center justify-center gap-2 tracking-wide transition-transform duration-75 ${
               isPendingBid
                 ? 'bg-[#FFC94A]/20 text-[#FFC94A] border-2 border-[#FFC94A] cursor-wait'
                 : canBid
@@ -979,9 +979,9 @@ export function MobileAuctionArena({
               onPass();
             }}
             data-testid="mobile-pass-btn"
-            className={`arcade-btn touch-manipulation select-none min-w-[96px] min-h-[54px] px-3.5 text-xs flex items-center justify-center gap-1.5 ${
+            className={`arcade-btn touch-manipulation select-none min-w-[104px] min-h-[56px] px-4 text-xs font-black flex items-center justify-center gap-1.5 ${
               canPass
-                ? 'arcade-btn-dark text-white hover:border-[#FF8138]'
+                ? 'arcade-btn-dark text-white/90 border-white/25 hover:border-[#FF8138]'
                 : 'bg-[#0B1628] text-white/35 border-white/10 shadow-none cursor-not-allowed active:transform-none'
             }`}
           >
@@ -992,7 +992,7 @@ export function MobileAuctionArena({
 
         {/* Single-Player AI Status + Drop Hammer Row */}
         {isSinglePlayer && isLotActive && (
-          <div className="flex items-center justify-between gap-2 pt-0.5 text-[10px] font-game">
+          <div className="flex items-center justify-between gap-2.5 pt-1 text-[11px] font-game">
             <span className="text-[#35C5E8] font-bold truncate">
               {aiPendingFranchise
                 ? `${aiPendingFranchise.shortName} AI thinking...`
@@ -1003,7 +1003,7 @@ export function MobileAuctionArena({
                 type="button"
                 disabled={isSubmitting}
                 onClick={onSinglePlayerDropHammer}
-                className="px-2.5 py-1 rounded-lg bg-[#10223E] border border-[#B8F34A]/45 text-[#B8F34A] font-black uppercase shrink-0 cursor-pointer disabled:opacity-40"
+                className="min-h-[48px] px-4 py-2 rounded-xl bg-[#10223E] border border-[#B8F34A]/45 text-[#B8F34A] font-black uppercase text-xs shrink-0 cursor-pointer disabled:opacity-40"
               >
                 DROP HAMMER
               </button>
@@ -1016,13 +1016,13 @@ export function MobileAuctionArena({
           isHost &&
           (auction.status === 'SOLD' || auction.status === 'UNSOLD') &&
           onNextPlayer && (
-            <div className="flex items-center justify-between gap-2 pt-0.5">
+            <div className="flex items-center justify-between gap-2.5 pt-1">
               {auction.status === 'UNSOLD' && onReAuction && (
                 <button
                   type="button"
                   disabled={isSubmitting}
                   onClick={onReAuction}
-                  className="py-1.5 px-3 rounded-lg bg-[#FF8138]/20 border border-[#FF8138]/55 text-[#FF8138] font-game font-black text-[10px] uppercase cursor-pointer disabled:opacity-40"
+                  className="min-h-[48px] px-4 rounded-xl bg-[#FF8138]/20 border border-[#FF8138]/55 text-[#FF8138] font-game font-black text-xs uppercase cursor-pointer disabled:opacity-40"
                 >
                   RE-AUCTION
                 </button>
@@ -1031,10 +1031,10 @@ export function MobileAuctionArena({
                 type="button"
                 disabled={isSubmitting}
                 onClick={onNextPlayer}
-                className="flex-1 py-1.5 px-3 rounded-lg bg-[#35C5E8]/20 border border-[#35C5E8]/55 text-[#35C5E8] font-game font-black text-[11px] uppercase flex items-center justify-center gap-1 cursor-pointer disabled:opacity-40"
+                className="flex-1 min-h-[48px] px-4 rounded-xl bg-[#35C5E8]/20 border border-[#35C5E8]/55 text-[#35C5E8] font-game font-black text-xs uppercase flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-40"
               >
                 <span>NEXT PLAYER</span>
-                <ArrowRight className="w-3.5 h-3.5" />
+                <ArrowRight className="w-4 h-4" />
               </button>
             </div>
           )}
@@ -1275,7 +1275,7 @@ export function MobileAuctionArena({
               disabled={!canBid}
               onClick={handleSafePlaceBid}
               data-testid="mobile-landscape-bid-btn"
-              className={`arcade-btn touch-manipulation select-none w-full py-2.5 px-3 text-sm min-h-[44px] flex items-center justify-center gap-1.5 transition-transform duration-75 ${
+              className={`arcade-btn touch-manipulation select-none w-full py-2.5 px-3 text-sm min-h-[48px] flex items-center justify-center gap-1.5 transition-transform duration-75 ${
                 isPendingBid
                   ? 'bg-[#FFC94A]/20 text-[#FFC94A] border-2 border-[#FFC94A] cursor-wait'
                   : canBid
@@ -1297,12 +1297,12 @@ export function MobileAuctionArena({
               </span>
             </button>
 
-            <div className="flex items-center gap-1.5">
+            <div className="flex items-center gap-2">
               <button
                 type="button"
                 disabled={!canPass}
                 onClick={onPass}
-                className={`arcade-btn touch-manipulation select-none flex-1 py-2 px-2 text-xs min-h-[38px] ${
+                className={`arcade-btn touch-manipulation select-none flex-1 py-2 px-2 text-xs min-h-[48px] ${
                   canPass
                     ? 'arcade-btn-dark text-white'
                     : 'bg-[#0B1628] text-white/35 border-white/10 shadow-none cursor-not-allowed'
@@ -1315,7 +1315,7 @@ export function MobileAuctionArena({
                   type="button"
                   disabled={isSubmitting}
                   onClick={onSinglePlayerDropHammer}
-                  className="arcade-btn arcade-btn-dark px-2.5 py-2 text-[10px] min-h-[38px] text-[#B8F34A] border-[#B8F34A]/40"
+                  className="arcade-btn arcade-btn-dark px-3 py-2 text-[10px] min-h-[48px] text-[#B8F34A] border-[#B8F34A]/40"
                 >
                   HAMMER
                 </button>
@@ -1328,7 +1328,7 @@ export function MobileAuctionArena({
                     type="button"
                     disabled={isSubmitting}
                     onClick={onNextPlayer}
-                    className="arcade-btn arcade-btn-cyan px-2.5 py-2 text-[10px] min-h-[38px] flex items-center gap-1"
+                    className="arcade-btn arcade-btn-cyan px-3 py-2 text-[10px] min-h-[48px] flex items-center gap-1"
                   >
                     <span>NEXT</span>
                     <ArrowRight className="w-3 h-3" />

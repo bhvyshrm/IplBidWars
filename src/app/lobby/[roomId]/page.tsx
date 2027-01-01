@@ -41,6 +41,7 @@ import type { UpdateRoomSettingsInput } from '@/lib/validation/rooms';
 import {
   Users,
   Copy,
+  Link2,
   Check,
   Shield,
   Crown,
@@ -83,6 +84,7 @@ function WaitingLobbyContent() {
   const [wasRemoved, setWasRemoved] = useState(false);
 
   const [copied, setCopied] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
   const explicitTab = searchParams?.get('tab');
   const [activeTab, setActiveTab] = useState<'lobby' | 'franchises' | 'rules' | 'sets'>(
     explicitTab === 'franchises'
@@ -632,6 +634,23 @@ function WaitingLobbyContent() {
     }
   };
 
+  const handleCopyInviteLink = () => {
+    playSound('button-click');
+    const inviteUrl =
+      typeof window !== 'undefined'
+        ? `${window.location.origin}/lobby/${room.code}`
+        : `/lobby/${room.code}`;
+    if (typeof window !== 'undefined' && navigator?.clipboard?.writeText) {
+      navigator.clipboard.writeText(inviteUrl).then(() => {
+        setCopiedLink(true);
+        setTimeout(() => setCopiedLink(false), 2000);
+      });
+    } else {
+      setCopiedLink(true);
+      setTimeout(() => setCopiedLink(false), 2000);
+    }
+  };
+
   const handleAcknowledgeRules = async (acknowledged: boolean) => {
     if (isAcknowledgingRules) return;
     unlockAudio();
@@ -904,9 +923,9 @@ function WaitingLobbyContent() {
 
       <TopNavigation showDemoBadge={false} />
 
-      <main className="relative z-10 flex-1 max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-8 w-full">
+      <main className="relative z-10 flex-1 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 w-full space-y-6 sm:space-y-7">
         {/* Top Bar: Leave Lobby + Connection Status */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <button
             type="button"
             onClick={() => {
@@ -914,15 +933,15 @@ function WaitingLobbyContent() {
               setShowLeaveModal(true);
             }}
             onMouseEnter={handleHover}
-            className="inline-flex items-center gap-1.5 text-xs font-game font-bold text-white/70 hover:text-[#FF5D68] transition-colors py-1.5 px-3 rounded-xl bg-[#071B35]/80 border border-white/15 w-fit cursor-pointer"
+            className="inline-flex items-center gap-2 text-xs font-game font-bold text-white/75 hover:text-[#FF5D68] transition-colors py-2 px-3.5 rounded-xl bg-[#071B35]/75 border border-white/12 w-fit cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>LEAVE LOBBY</span>
           </button>
 
-          <div className="flex items-center gap-2 flex-wrap">
+          <div className="flex items-center gap-2.5 flex-wrap">
             <div
-              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-[11px] font-game font-bold ${connectionBadge.color}`}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full border text-[11px] font-game font-bold ${connectionBadge.color}`}
             >
               {connectionBadge.icon}
               <span>{connectionBadge.label}</span>
@@ -933,7 +952,7 @@ function WaitingLobbyContent() {
                 playSound('button-click');
                 loadRoom();
               }}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#071B35]/80 border border-white/15 text-[11px] font-game text-white/70 hover:text-white cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#071B35]/75 border border-white/12 text-[11px] font-game text-white/70 hover:text-white cursor-pointer"
               title="Refresh lobby state"
             >
               <RefreshCw className="w-3 h-3" />
@@ -946,16 +965,16 @@ function WaitingLobbyContent() {
         {actionError && (
           <div
             role="alert"
-            className="mb-5 p-3.5 rounded-2xl bg-[#FF5D68]/20 border border-[#FF5D68]/50 text-[#FF5D68] text-xs font-game font-bold flex items-center justify-between gap-3"
+            className="p-4 rounded-2xl bg-[#FF5D68]/20 border border-[#FF5D68]/50 text-[#FF5D68] text-xs sm:text-sm font-game font-bold flex items-center justify-between gap-3"
           >
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2.5">
               <AlertCircle className="w-4 h-4 shrink-0" />
               <span>{actionError}</span>
             </div>
             <button
               type="button"
               onClick={() => setActionError(null)}
-              className="text-[10px] uppercase font-mono underline hover:text-white cursor-pointer"
+              className="text-[11px] uppercase font-mono underline hover:text-white cursor-pointer"
             >
               Dismiss
             </button>
@@ -963,74 +982,94 @@ function WaitingLobbyContent() {
         )}
 
         {noticeMessage && (
-          <div className="mb-5 p-3 rounded-2xl bg-[#35C5E8]/15 border border-[#35C5E8]/40 text-[#35C5E8] text-xs font-game font-bold flex items-center gap-2">
+          <div className="p-3.5 rounded-2xl bg-[#35C5E8]/15 border border-[#35C5E8]/40 text-[#35C5E8] text-xs font-game font-bold flex items-center gap-2.5">
             <Sliders className="w-4 h-4 shrink-0" />
             <span>{noticeMessage}</span>
           </div>
         )}
 
         {/* HERO BANNER */}
-        <div className="game-card-elevated p-6 sm:p-8 border-2 border-[#B8F34A]/40 shadow-[0_20px_70px_rgba(0,0,0,0.85)] mb-6 relative overflow-hidden">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 relative z-10">
-            <div>
-              <div className="flex items-center gap-2 mb-2 flex-wrap">
-                <span className="px-2.5 py-0.5 rounded-full text-xs font-game font-bold bg-[#B8F34A]/20 text-[#B8F34A] border border-[#B8F34A]/40 animate-pulse flex items-center gap-1.5">
-                  <span className="w-2 h-2 rounded-full bg-[#B8F34A]" />
+        <div className="game-card-elevated p-6 sm:p-8 lg:p-9 border border-[#B8F34A]/35 shadow-[0_20px_70px_rgba(0,0,0,0.75)] relative overflow-hidden">
+          <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-6 relative z-10">
+            <div className="space-y-2.5 min-w-0 flex-1">
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <span className="px-3 py-1 rounded-full text-[11px] font-game font-bold bg-[#B8F34A]/15 text-[#B8F34A] border border-[#B8F34A]/35 flex items-center gap-1.5">
+                  <span className="w-2 h-2 rounded-full bg-[#B8F34A] animate-pulse" />
                   <span>MULTIPLAYER LOBBY OPEN</span>
                 </span>
-                <span className="text-xs font-game text-[#35C5E8]">
-                  • {readyCount}/{totalCount} MANAGERS READY
+                <span className="text-xs font-game font-bold text-[#35C5E8]">
+                  {readyCount}/{totalCount} Ready
                 </span>
               </div>
 
-              <h1 className="font-display text-3xl sm:text-5xl text-white uppercase tracking-wide leading-tight">
+              <h1 className="font-display text-3xl sm:text-4xl lg:text-5xl text-white uppercase tracking-wide leading-tight break-words">
                 {room.name}
               </h1>
 
-              <div className="flex items-center gap-3 mt-2 text-xs font-game text-white/70 flex-wrap">
-                <span className="flex items-center gap-1 bg-[#071B35] px-2.5 py-1 rounded-lg border border-white/10">
+              <div className="flex items-center gap-3 pt-1 text-xs font-game text-white/65 flex-wrap">
+                <span className="flex items-center gap-1.5 bg-[#071B35]/70 px-3 py-1.5 rounded-lg border border-white/8">
                   <Crown className="w-3.5 h-3.5 text-[#FFC94A]" />
                   <span>
-                    HOST:{' '}
+                    Host:{' '}
                     <strong className="text-white">
                       {hostParticipant?.displayName || 'Host'}
                     </strong>
                   </span>
                 </span>
-                <span>•</span>
+                <span className="text-white/30">•</span>
                 <span>
-                  Capacity: {totalCount}/{room.maxParticipants} Managers
+                  {totalCount}/{room.maxParticipants} Managers Joined
                 </span>
               </div>
             </div>
 
-            {/* Right: Copyable Room Code & Host Start CTA */}
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
-              <div className="bg-[#071B35] border-2 border-white/20 rounded-2xl p-3 flex items-center justify-between sm:justify-start gap-3">
+            {/* Right: Copyable Room Code, Invite Link & Primary CTA */}
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 shrink-0">
+              <div className="bg-[#071B35]/95 border-2 border-[#35C5E8]/35 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between sm:justify-start gap-3.5">
                 <div className="text-left">
-                  <span className="text-[10px] font-game text-white/50 uppercase block leading-none">
-                    ROOM CODE
+                  <span className="text-[10px] font-game font-bold text-white/50 uppercase tracking-wider block leading-none mb-1">
+                    INVITE CODE
                   </span>
-                  <span className="font-numbers font-black text-xl sm:text-2xl text-[#FFC94A] tracking-wider">
+                  <span className="font-numbers font-black text-xl sm:text-2xl text-[#FFC94A] tracking-wider leading-none">
                     #{room.code}
                   </span>
                 </div>
-                <button
-                  type="button"
-                  onClick={handleCopyCode}
-                  onMouseEnter={handleHover}
-                  className={`arcade-btn px-3 py-1.5 text-xs flex items-center gap-1.5 cursor-pointer ${
-                    copied ? 'arcade-btn-green' : 'arcade-btn-dark border-white/25'
-                  }`}
-                  title="Copy room code"
-                >
-                  {copied ? (
-                    <Check className="w-3.5 h-3.5" />
-                  ) : (
-                    <Copy className="w-3.5 h-3.5" />
-                  )}
-                  <span>{copied ? 'COPIED' : 'COPY'}</span>
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleCopyCode}
+                    onMouseEnter={handleHover}
+                    className={`arcade-btn px-3 py-2 text-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                      copied ? 'arcade-btn-green' : 'arcade-btn-dark border-white/25'
+                    }`}
+                    title="Copy room code"
+                  >
+                    {copied ? (
+                      <Check className="w-3.5 h-3.5" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                    <span>{copied ? 'COPIED' : 'COPY CODE'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCopyInviteLink}
+                    onMouseEnter={handleHover}
+                    className={`arcade-btn px-3 py-2 text-xs flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                      copiedLink
+                        ? 'arcade-btn-green'
+                        : 'arcade-btn-dark border-[#35C5E8]/40 text-[#35C5E8]'
+                    }`}
+                    title="Copy full lobby invite link"
+                  >
+                    {copiedLink ? (
+                      <Check className="w-3.5 h-3.5" />
+                    ) : (
+                      <Link2 className="w-3.5 h-3.5" />
+                    )}
+                    <span>{copiedLink ? 'COPIED' : 'COPY LINK'}</span>
+                  </button>
+                </div>
               </div>
 
               <button
@@ -1046,47 +1085,47 @@ function WaitingLobbyContent() {
                   }
                 }}
                 onMouseEnter={handleHover}
-                className={`arcade-btn py-3 px-5 text-xs sm:text-sm flex items-center justify-center gap-2 tracking-wider ${
+                className={`arcade-btn py-3.5 px-5 text-xs sm:text-sm flex items-center justify-center gap-2 tracking-wider min-h-[50px] whitespace-nowrap ${
                   canStartAuction
                     ? 'arcade-btn-green cursor-pointer'
                     : 'arcade-btn-dark border-[#FFC94A]/50 text-[#FFC94A] cursor-pointer'
                 }`}
               >
-                <BookOpen className="w-4 h-4" />
+                <BookOpen className="w-4 h-4 shrink-0" />
                 <span>
                   {!userFranchise
-                    ? 'SELECT FRANCHISE'
+                    ? 'PICK FRANCHISE'
                     : !hasAcknowledgedRules
                     ? 'VIEW SETS & RULES'
                     : canStartAuction
                     ? 'GO TO LAUNCH PANEL'
                     : 'RULES & READINESS'}
                 </span>
-                <ArrowRight className="w-4 h-4" />
+                <ArrowRight className="w-4 h-4 shrink-0" />
               </button>
             </div>
           </div>
 
-          {/* Room Settings Pill Strip */}
-          <div className="mt-6 pt-4 border-t border-white/10 flex flex-wrap items-center justify-between gap-3 text-xs font-game">
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="px-3 py-1 rounded-xl bg-[#071B35] border border-white/10 text-[#B8F34A] flex items-center gap-1.5">
+          {/* Room Settings Pill Strip — calm secondary metadata */}
+          <div className="mt-7 pt-5 border-t border-white/8 flex flex-wrap items-center justify-between gap-3.5 text-xs font-game">
+            <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
+              <span className="px-3.5 py-1.5 rounded-xl bg-[#071B35]/60 border border-white/8 text-white/85 flex items-center gap-1.5">
                 <Coins className="w-3.5 h-3.5 text-[#FFC94A]" />
-                <span>Purse: ₹{room.purse} Cr</span>
+                <span>Purse: <strong className="text-[#B8F34A]">₹{room.purse} Cr</strong></span>
               </span>
-              <span className="px-3 py-1 rounded-xl bg-[#071B35] border border-white/10 text-[#35C5E8] flex items-center gap-1.5">
-                <Clock className="w-3.5 h-3.5" />
-                <span>Clock: {room.timerSeconds}s</span>
+              <span className="px-3.5 py-1.5 rounded-xl bg-[#071B35]/60 border border-white/8 text-white/85 flex items-center gap-1.5">
+                <Clock className="w-3.5 h-3.5 text-[#35C5E8]" />
+                <span>Clock: <strong className="text-white">{room.timerSeconds}s</strong></span>
               </span>
-              <span className="px-3 py-1 rounded-xl bg-[#071B35] border border-white/10 text-[#FFC94A] flex items-center gap-1.5">
-                <Shield className="w-3.5 h-3.5" />
+              <span className="px-3.5 py-1.5 rounded-xl bg-[#071B35]/60 border border-white/8 text-white/85 flex items-center gap-1.5">
+                <Shield className="w-3.5 h-3.5 text-[#FFC94A]" />
                 <span>
-                  Squad: {room.minSquad}–{room.maxSquad} Players
+                  Squad: <strong className="text-white">{room.minSquad}–{room.maxSquad}</strong>
                 </span>
               </span>
-              <span className="px-3 py-1 rounded-xl bg-[#071B35] border border-white/10 text-white/80 flex items-center gap-1.5">
+              <span className="px-3.5 py-1.5 rounded-xl bg-[#071B35]/60 border border-white/8 text-white/70 flex items-center gap-1.5">
                 <TrendingUp className="w-3.5 h-3.5 text-[#B8F34A]" />
-                <span>Increments: +₹10 L (&lt;₹1 Cr) / +₹25 L (≥₹1 Cr)</span>
+                <span>+₹10 L (&lt;₹1 Cr) / +₹25 L (≥₹1 Cr)</span>
               </span>
             </div>
 
@@ -1098,7 +1137,7 @@ function WaitingLobbyContent() {
                   setShowSettingsModal(true);
                 }}
                 onMouseEnter={handleHover}
-                className="arcade-btn arcade-btn-dark px-3.5 py-1.5 text-[11px] flex items-center gap-1.5 text-[#35C5E8] border-[#35C5E8]/40 hover:border-[#35C5E8]"
+                className="arcade-btn arcade-btn-dark px-4 py-2 text-[11px] flex items-center gap-1.5 text-[#35C5E8] border-[#35C5E8]/35 hover:border-[#35C5E8]"
               >
                 <Sliders className="w-3.5 h-3.5" />
                 <span>EDIT SETTINGS</span>
@@ -1108,7 +1147,7 @@ function WaitingLobbyContent() {
         </div>
 
         {/* Pre-Auction Guided Flow Stepper */}
-        <div className="mb-5 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3">
           {[
             {
               num: 1,
@@ -1162,12 +1201,12 @@ function WaitingLobbyContent() {
                 playSound('button-click');
                 step.onClick();
               }}
-              className={`px-3 py-2 rounded-xl border text-left transition-all cursor-pointer flex items-center gap-2 ${
+              className={`px-3.5 py-2.5 rounded-xl border text-left transition-all cursor-pointer flex items-center gap-2.5 ${
                 step.active
                   ? 'bg-[#35C5E8]/15 border-[#35C5E8] text-white'
                   : step.done
-                  ? 'bg-[#B8F34A]/10 border-[#B8F34A]/40 text-white'
-                  : 'bg-[#071B35]/80 border-white/12 text-white/65 hover:border-white/30'
+                  ? 'bg-[#B8F34A]/8 border-[#B8F34A]/35 text-white'
+                  : 'bg-[#071B35]/65 border-white/10 text-white/65 hover:border-white/25'
               }`}
             >
               <span
@@ -1189,7 +1228,7 @@ function WaitingLobbyContent() {
         </div>
 
         {/* Mode Navigation Tabs */}
-        <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 mb-6 border-b border-white/10 pb-3 sm:flex-wrap">
+        <div className="grid grid-cols-2 sm:flex sm:items-center gap-2.5 sm:gap-3 border-b border-white/10 pb-4 sm:flex-wrap">
           <button
             type="button"
             onClick={() => {
@@ -1197,10 +1236,10 @@ function WaitingLobbyContent() {
               setActiveTab('lobby');
             }}
             onMouseEnter={handleHover}
-            className={`py-2.5 px-3 sm:px-4 rounded-xl font-game font-black text-[11px] sm:text-sm uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 ${
+            className={`py-3 px-4 sm:px-5 rounded-xl font-game font-black text-xs sm:text-sm uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center sm:justify-start gap-2 ${
               activeTab === 'lobby'
                 ? 'bg-[#B8F34A] text-[#071B35] shadow-md'
-                : 'text-white/60 hover:text-white bg-[#071B35]'
+                : 'text-white/65 hover:text-white bg-[#071B35]/80 border border-white/10'
             }`}
           >
             <Users className="w-4 h-4 shrink-0" />
@@ -1216,10 +1255,10 @@ function WaitingLobbyContent() {
               setActiveTab('franchises');
             }}
             onMouseEnter={handleHover}
-            className={`py-2.5 px-3 sm:px-4 rounded-xl font-game font-black text-[11px] sm:text-sm uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 ${
+            className={`py-3 px-4 sm:px-5 rounded-xl font-game font-black text-xs sm:text-sm uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center sm:justify-start gap-2 ${
               activeTab === 'franchises'
                 ? 'bg-[#35C5E8] text-[#071B35] shadow-md'
-                : 'text-white/60 hover:text-white bg-[#071B35]'
+                : 'text-white/65 hover:text-white bg-[#071B35]/80 border border-white/10'
             }`}
           >
             <Shield className="w-4 h-4 shrink-0" />
@@ -1236,10 +1275,10 @@ function WaitingLobbyContent() {
             }}
             onMouseEnter={handleHover}
             data-testid="lobby-rules-tab"
-            className={`py-2.5 px-3 sm:px-4 rounded-xl font-game font-black text-[11px] sm:text-sm uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 ${
+            className={`py-3 px-4 sm:px-5 rounded-xl font-game font-black text-xs sm:text-sm uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center sm:justify-start gap-2 ${
               activeTab === 'rules'
                 ? 'bg-[#FF8138] text-[#071B35] shadow-md'
-                : 'text-white/60 hover:text-white bg-[#071B35]'
+                : 'text-white/65 hover:text-white bg-[#071B35]/80 border border-white/10'
             }`}
           >
             <BookOpen className="w-4 h-4 shrink-0" />
@@ -1256,10 +1295,10 @@ function WaitingLobbyContent() {
             }}
             onMouseEnter={handleHover}
             data-testid="lobby-sets-tab"
-            className={`py-2.5 px-3 sm:px-4 rounded-xl font-game font-black text-[11px] sm:text-sm uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 ${
+            className={`py-3 px-4 sm:px-5 rounded-xl font-game font-black text-xs sm:text-sm uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center sm:justify-start gap-2 ${
               activeTab === 'sets'
                 ? 'bg-[#FFC94A] text-[#071B35] shadow-md'
-                : 'text-white/60 hover:text-white bg-[#071B35]'
+                : 'text-white/65 hover:text-white bg-[#071B35]/80 border border-white/10'
             }`}
           >
             <Layers className="w-4 h-4 shrink-0" />
@@ -1271,40 +1310,40 @@ function WaitingLobbyContent() {
 
         {/* VIEW 1: LOBBY & PARTICIPANTS */}
         {activeTab === 'lobby' && (
-          <div className="space-y-6">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-              {/* Left 8 Cols: AUCTION PARTICIPANTS Section */}
-              <div className="lg:col-span-8 space-y-4">
+          <div className="space-y-7">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-7 lg:gap-8 items-start">
+              {/* Left 8 Cols: AUCTION PARTICIPANTS Section (below Your Profile on mobile) */}
+              <div className="order-2 lg:order-1 lg:col-span-8 space-y-5">
                 <div className="flex items-center justify-between flex-wrap gap-2">
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2.5">
                     <span className="w-2.5 h-2.5 rounded-full bg-[#B8F34A] animate-pulse" />
                     <h2 className="font-display text-2xl sm:text-3xl text-white uppercase tracking-wide">
                       AUCTION PARTICIPANTS
                     </h2>
-                    <span className="px-2 py-0.5 rounded-full bg-[#071B35] border border-white/15 font-numbers font-black text-xs text-[#35C5E8]">
+                    <span className="px-2.5 py-0.5 rounded-full bg-[#071B35] border border-white/12 font-numbers font-black text-xs text-[#35C5E8]">
                       {totalCount}/{room.maxParticipants}
                     </span>
                   </div>
                   {totalCount < 2 && (
-                    <span className="text-[11px] font-game text-[#FFC94A]">
+                    <span className="text-xs font-game text-[#FFC94A]">
                       Share code #{room.code} to invite rivals
                     </span>
                   )}
                 </div>
 
                 {/* Structured Live Participant & Team Table */}
-                <div className="game-card overflow-hidden border border-white/15 bg-[#071B35]/85">
+                <div className="game-card overflow-hidden border border-white/10 bg-[#071B35]/70">
                   <div className="overflow-x-auto">
                     <table className="w-full text-left border-collapse text-xs font-game">
                       <thead>
-                        <tr className="border-b border-white/10 bg-[#051225] text-[10px] uppercase tracking-wider text-white/60">
-                          <th className="py-2.5 px-3.5">Username</th>
-                          <th className="py-2.5 px-3.5">Selected Franchise</th>
-                          <th className="py-2.5 px-3.5">Status</th>
-                          <th className="py-2.5 px-3.5 text-right">Purse</th>
+                        <tr className="border-b border-white/10 bg-[#051225]/90 text-[10px] uppercase tracking-wider text-white/55">
+                          <th className="py-3.5 px-4">Username</th>
+                          <th className="py-3.5 px-4">Selected Franchise</th>
+                          <th className="py-3.5 px-4">Status</th>
+                          <th className="py-3.5 px-4 text-right">Purse</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-white/10">
+                      <tbody className="divide-y divide-white/8">
                         {room.participants.map((p) => {
                           const pFranchise = getFranchiseById(p.selectedFranchise);
                           const pAcked =
@@ -1315,24 +1354,24 @@ function WaitingLobbyContent() {
                             );
                           return (
                             <tr key={`row-${p.id}`} className="hover:bg-white/5">
-                              <td className="py-2.5 px-3.5">
-                                <div className="flex items-center gap-1.5 flex-wrap">
+                              <td className="py-3.5 px-4">
+                                <div className="flex items-center gap-2 flex-wrap">
                                   <span className="font-black text-white">
                                     {p.displayName}
                                   </span>
                                   {p.isHost && (
-                                    <span className="px-1.5 py-0.2 rounded bg-[#FFC94A] text-[#071B35] text-[9px] font-black">
+                                    <span className="px-1.5 py-0.5 rounded bg-[#FFC94A] text-[#071B35] text-[9px] font-black leading-none">
                                       HOST
                                     </span>
                                   )}
                                   {p.id === currentParticipant.id && (
-                                    <span className="px-1.5 py-0.2 rounded bg-[#B8F34A] text-[#071B35] text-[9px] font-black">
+                                    <span className="px-1.5 py-0.5 rounded bg-[#B8F34A] text-[#071B35] text-[9px] font-black leading-none">
                                       YOU
                                     </span>
                                   )}
                                 </div>
                               </td>
-                              <td className="py-2.5 px-3.5">
+                              <td className="py-3.5 px-4">
                                 {pFranchise ? (
                                   <div className="flex items-center gap-2">
                                     <span
@@ -1355,10 +1394,10 @@ function WaitingLobbyContent() {
                                   </span>
                                 )}
                               </td>
-                              <td className="py-2.5 px-3.5">
-                                <div className="flex items-center gap-1.5 flex-wrap">
+                              <td className="py-3.5 px-4">
+                                <div className="flex items-center gap-2 flex-wrap">
                                   <span
-                                    className={`px-2 py-0.5 rounded-full text-[10px] font-black ${
+                                    className={`px-2.5 py-0.5 rounded-full text-[10px] font-black ${
                                       p.isReady
                                         ? 'bg-[#B8F34A]/20 text-[#B8F34A]'
                                         : 'bg-[#FF8138]/20 text-[#FF8138]'
@@ -1378,7 +1417,7 @@ function WaitingLobbyContent() {
                                   )}
                                 </div>
                               </td>
-                              <td className="py-2.5 px-3.5 text-right font-numbers font-black text-[#B8F34A]">
+                              <td className="py-3.5 px-4 text-right font-numbers font-black text-[#B8F34A]">
                                 ₹{room.purse} Cr
                               </td>
                             </tr>
@@ -1390,7 +1429,7 @@ function WaitingLobbyContent() {
                 </div>
 
                 {/* Participant Cards with Franchise Identity */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-5">
                   {room.participants.map((p) => {
                     const pFranchise = getFranchiseById(p.selectedFranchise);
                     const isCurrent = p.id === currentParticipant.id;
@@ -1404,17 +1443,17 @@ function WaitingLobbyContent() {
                     return (
                       <div
                         key={p.id}
-                        className={`game-card p-4 flex flex-col justify-between border-2 transition-all relative overflow-hidden ${
+                        className={`game-card p-5 flex flex-col justify-between border-2 transition-all relative overflow-hidden ${
                           isCurrent
-                            ? 'bg-[#071B35]/95 shadow-[0_0_20px_rgba(184,243,74,0.2)]'
-                            : 'bg-[#071B35]/80'
+                            ? 'bg-[#071B35]/95 shadow-[0_0_20px_rgba(184,243,74,0.18)]'
+                            : 'bg-[#071B35]/75'
                         }`}
                         style={{
                           borderColor: pFranchise
                             ? pFranchise.primaryColor
                             : isCurrent
                             ? '#B8F34A'
-                            : 'rgba(255,255,255,0.15)',
+                            : 'rgba(255,255,255,0.12)',
                         }}
                       >
                         {pFranchise && (
@@ -1541,37 +1580,50 @@ function WaitingLobbyContent() {
                     );
                   })}
 
-                  {/* Open Slots */}
-                  {Array.from({
-                    length: Math.max(0, room.maxParticipants - totalCount),
-                  }).map((_, i) => (
-                    <div
-                      key={`empty-${i}`}
-                      className="game-card p-4 border-2 border-dashed border-white/15 bg-[#071B35]/40 flex flex-col items-center justify-center text-center py-6"
-                    >
-                      <Users className="w-6 h-6 text-white/20 mb-1" />
-                      <span className="font-game font-black text-xs text-white/40 uppercase">
-                        SLOT #{totalCount + i + 1} OPEN
-                      </span>
-                      <span className="text-[10px] font-mono text-white/30 mt-0.5">
-                        Share Code: #{room.code}
-                      </span>
-                    </div>
-                  ))}
+                  {/* Open Slots — compact invite cards instead of stacking up to 9 empty boxes */}
+                  {(() => {
+                    const openCount = Math.max(0, room.maxParticipants - totalCount);
+                    if (openCount === 0) return null;
+                    return (
+                      <div className="game-card p-5 border border-dashed border-white/15 bg-[#071B35]/35 flex flex-col sm:flex-row sm:items-center justify-between gap-4 sm:col-span-2">
+                        <div className="flex items-center gap-3">
+                          <div className="w-10 h-10 rounded-xl bg-white/5 border border-white/10 flex items-center justify-center shrink-0">
+                            <Users className="w-5 h-5 text-white/35" />
+                          </div>
+                          <div>
+                            <span className="font-game font-black text-xs text-white/75 uppercase block">
+                              {openCount} {openCount === 1 ? 'OPEN SLOT' : 'OPEN SLOTS'} REMAINING
+                            </span>
+                            <span className="text-[11px] font-game text-white/45 block mt-0.5">
+                              Share invite code <strong className="text-[#FFC94A] font-numbers">#{room.code}</strong> or copy the lobby link to invite friends.
+                            </span>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleCopyInviteLink}
+                          className="arcade-btn arcade-btn-dark px-4 py-2 text-xs text-[#35C5E8] border-[#35C5E8]/35 flex items-center justify-center gap-1.5 shrink-0 cursor-pointer"
+                        >
+                          {copiedLink ? <Check className="w-3.5 h-3.5" /> : <Link2 className="w-3.5 h-3.5" />}
+                          <span>{copiedLink ? 'LINK COPIED' : 'COPY INVITE'}</span>
+                        </button>
+                      </div>
+                    );
+                  })()}
                 </div>
               </div>
 
-              {/* Right 4 Cols: Current User Control Console */}
-              <div className="lg:col-span-4 space-y-5">
+              {/* Right 4 Cols: Current User Control Console (shown first on mobile for quick action) */}
+              <div className="order-1 lg:order-2 lg:col-span-4 space-y-6">
                 <div
-                  className="game-card-elevated p-5 border-2 shadow-[0_10px_40px_rgba(0,0,0,0.5)]"
+                  className="game-card-elevated p-6 border-2 shadow-[0_10px_40px_rgba(0,0,0,0.45)]"
                   style={{
                     borderColor: userFranchise
                       ? userFranchise.primaryColor
                       : '#B8F34A',
                   }}
                 >
-                  <div className="flex items-center justify-between mb-3">
+                  <div className="flex items-center justify-between mb-4">
                     <span className="text-[10px] font-game font-black uppercase text-[#B8F34A] tracking-wider">
                       YOUR PROFILE: {currentParticipant.displayName}
                     </span>
@@ -1714,9 +1766,9 @@ function WaitingLobbyContent() {
                         disabled={isTogglingReady}
                         onClick={handleToggleReady}
                         onMouseEnter={handleHover}
-                        className={`arcade-btn w-full py-3.5 text-sm font-black uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer shadow-md disabled:opacity-50 disabled:cursor-not-allowed ${
+                        className={`arcade-btn w-full min-h-[54px] py-4 text-sm font-black uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer shadow-md disabled:opacity-50 disabled:cursor-not-allowed ${
                           isUserReady
-                            ? 'arcade-btn-dark border-[#FF8138]/50 text-[#FF8138] hover:border-[#FF8138]'
+                            ? 'bg-[#FF8138]/12 border-2 border-[#FF8138]/60 text-[#FFC09A] hover:border-[#FF8138] shadow-none'
                             : 'arcade-btn-green'
                         }`}
                       >
@@ -1733,7 +1785,7 @@ function WaitingLobbyContent() {
                       </button>
 
                       {isUserReady && (
-                        <p className="text-[10px] text-center font-game text-[#B8F34A] mt-2">
+                        <p className="text-xs text-center font-game text-[#B8F34A] mt-3">
                           ✓ You are locked in and ready for the hammer!
                         </p>
                       )}
@@ -1741,9 +1793,9 @@ function WaitingLobbyContent() {
                   )}
                 </div>
 
-                {/* Tournament Guidelines */}
-                <div className="game-card p-5 border border-white/15">
-                  <div className="flex items-center justify-between mb-3">
+                {/* Tournament Guidelines — softer secondary card */}
+                <div className="game-card p-5 sm:p-6 border border-white/10 bg-[#071B35]/65">
+                  <div className="flex items-center justify-between mb-3.5">
                     <h3 className="font-game font-black text-xs text-white uppercase tracking-wider flex items-center gap-1.5">
                       <Shield className="w-4 h-4 text-[#FFC94A]" />
                       <span>TOURNAMENT REGULATIONS</span>
@@ -1802,7 +1854,7 @@ function WaitingLobbyContent() {
             </div>
 
             {/* Next Pre-Auction Steps Guidance */}
-            <div className="game-card-elevated p-5 border-2 border-[#35C5E8]/45 bg-[#071B35]/95 flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="game-card-elevated p-6 border border-[#35C5E8]/30 bg-[#071B35]/75 flex flex-col md:flex-row md:items-center justify-between gap-5">
               <div>
                 <span className="text-[10px] font-game font-black uppercase tracking-widest text-[#35C5E8] block mb-1">
                   PRE-AUCTION JOURNEY • STEP 4 &amp; STEP 5
@@ -1899,7 +1951,7 @@ function WaitingLobbyContent() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 lg:grid-cols-3 gap-2.5 sm:gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-5">
               {FRANCHISE_CATALOG.map((f) => {
                 const claimedParticipant = claimedFranchiseMap.get(f.id);
                 const isSelected = f.id === currentParticipant.selectedFranchise;
@@ -1911,7 +1963,7 @@ function WaitingLobbyContent() {
                 return (
                   <div
                     key={f.id}
-                    className={`game-card p-5 border-2 transition-all flex flex-col justify-between relative overflow-hidden ${
+                    className={`game-card p-5 sm:p-6 border-2 transition-all flex flex-col justify-between relative overflow-hidden ${
                       isSelected
                         ? 'bg-[#071B35] shadow-[0_0_25px_rgba(184,243,74,0.28)]'
                         : isClaimedByOther
@@ -2018,7 +2070,7 @@ function WaitingLobbyContent() {
                       disabled={isClaimedByOther || !!pendingFranchiseId}
                       onClick={() => handleSelectFranchise(f)}
                       onMouseEnter={handleHover}
-                      className={`arcade-btn w-full py-2.5 text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer ${
+                      className={`arcade-btn w-full min-h-[46px] py-3 text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer ${
                         isSelected
                           ? 'arcade-btn-green'
                           : isClaimedByOther

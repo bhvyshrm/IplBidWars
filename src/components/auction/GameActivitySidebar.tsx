@@ -52,10 +52,10 @@ export function GameActivitySidebar({
   return (
     <aside
       aria-label="Live Auction Activity"
-      className="w-full game-card p-3 sm:p-4 border-2 border-white/15 flex flex-col select-none"
+      className="w-full game-card p-4 border border-white/12 flex flex-col select-none"
     >
       {/* Header */}
-      <div className="flex items-center justify-between pb-2 mb-2.5 border-b border-white/12">
+      <div className="flex items-center justify-between pb-2.5 mb-3 border-b border-white/10">
         <div className="flex items-center gap-2">
           <Activity className="w-4 h-4 text-[#B8F34A]" />
           <span className="font-game font-black text-xs text-white uppercase tracking-wider">
@@ -68,7 +68,7 @@ export function GameActivitySidebar({
       </div>
 
       {/* Tabs */}
-      <div className="grid grid-cols-3 gap-1 p-1 bg-[#071B35] rounded-xl border border-white/10 mb-3">
+      <div className="grid grid-cols-3 gap-1.5 p-1 bg-[#071B35]/85 rounded-xl border border-white/10 mb-3.5">
         <button
           type="button"
           onClick={() => setActiveTab('timeline')}
@@ -108,7 +108,7 @@ export function GameActivitySidebar({
       </div>
 
       {/* Scrollable Feed */}
-      <div className="flex-1 overflow-y-auto max-h-[340px] lg:max-h-[430px] pr-1 space-y-2">
+      <div className="flex-1 overflow-y-auto max-h-[340px] lg:max-h-[410px] pr-1.5 space-y-2.5">
         {activeTab === 'timeline' ? (
           activity.length === 0 ? (
             <div className="text-center py-8 text-white/45 text-xs font-game">
@@ -138,24 +138,24 @@ export function GameActivitySidebar({
               return (
                 <div
                   key={evt.id}
-                  className={`p-2.5 rounded-xl border-2 text-left transition-colors ${
+                  className={`p-3 rounded-xl border text-left transition-colors ${
                     isLatestBid && franchise
-                      ? 'bg-[#0C213E]'
+                      ? 'bg-[#0C213E] border-2'
                       : isLatestBid
-                      ? 'bg-[#B8F34A]/15 border-[#B8F34A] shadow-[0_0_12px_rgba(184,243,74,0.2)]'
+                      ? 'bg-[#B8F34A]/15 border-2 border-[#B8F34A] shadow-[0_0_12px_rgba(184,243,74,0.2)]'
                       : isSold
-                      ? 'bg-[#B8F34A]/15 border-[#B8F34A]/50'
+                      ? 'bg-[#B8F34A]/12 border-[#B8F34A]/40'
                       : isUnsold
-                      ? 'bg-[#FF5D68]/15 border-[#FF5D68]/50'
+                      ? 'bg-[#FF5D68]/12 border-[#FF5D68]/40'
                       : isSetCompleted
-                      ? 'bg-[#FFC94A]/15 border-[#FFC94A]/60'
+                      ? 'bg-[#FFC94A]/12 border-[#FFC94A]/45'
                       : isAiConsidering
-                      ? 'bg-[#FFC94A]/10 border-[#FFC94A]/35'
+                      ? 'bg-[#FFC94A]/8 border-[#FFC94A]/25'
                       : isPass
-                      ? 'bg-[#091324]/85 border-white/10 opacity-85'
+                      ? 'bg-[#091324]/75 border-white/8 opacity-80'
                       : isPresence
-                      ? 'bg-[#35C5E8]/10 border-[#35C5E8]/35'
-                      : 'bg-[#071B35]/85 border-white/10'
+                      ? 'bg-[#35C5E8]/8 border-[#35C5E8]/25'
+                      : 'bg-[#071B35]/70 border-white/8'
                   }`}
                   style={
                     isLatestBid && franchise
@@ -314,7 +314,7 @@ export function GameActivitySidebar({
                 key={`${item.franchise.id}-${item.player.id}`}
                 type="button"
                 onClick={() => onInspectPlayer?.(item.player)}
-                className="w-full p-2 rounded-xl bg-[#071B35] border border-white/15 hover:border-[#35C5E8]/50 flex items-center justify-between gap-2 cursor-pointer text-left"
+                className="w-full p-2.5 rounded-xl bg-[#071B35]/80 border border-white/10 hover:border-[#35C5E8]/45 flex items-center justify-between gap-2.5 cursor-pointer text-left transition-colors"
               >
                 <div className="flex items-center gap-2 min-w-0">
                   <div className="w-8 h-9 rounded-lg bg-[#101C32] border border-white/15 overflow-hidden shrink-0 flex items-center justify-center">

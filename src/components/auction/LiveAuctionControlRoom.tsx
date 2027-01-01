@@ -3387,15 +3387,15 @@ export function LiveAuctionControlRoom({
       {/* ================================================= */}
       <div className="hidden lg:flex flex-col justify-between flex-1 min-h-0">
       {/* 2. Top Utility Header (Room Controls separated from Bidding Controls) + Scoreboard */}
-      <header className="relative z-30 flex flex-col bg-[#06152A]/95 border-b border-white/15 backdrop-blur-md">
-        <div className="px-2.5 sm:px-5 py-2 flex items-center justify-between gap-2 max-w-7xl mx-auto w-full">
+      <header className="relative z-30 flex flex-col bg-[#06152A]/95 border-b border-white/12 backdrop-blur-md">
+        <div className="px-4 sm:px-6 py-2.5 flex items-center justify-between gap-4 max-w-7xl mx-auto w-full">
           {/* Left: Room Code, Status & My Franchise Trigger */}
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={handleCopyRoomCode}
               title="Copy room code"
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#0D213D] border border-[#35C5E8]/40 hover:border-[#35C5E8] text-xs cursor-pointer shrink-0"
+              className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[#0D213D] border border-[#35C5E8]/35 hover:border-[#35C5E8] text-xs cursor-pointer shrink-0 transition-colors"
             >
               <span className="font-numbers font-black text-[#FFC94A] tracking-wider">
                 #{normalizedCode}
@@ -3408,16 +3408,16 @@ export function LiveAuctionControlRoom({
             </button>
 
             <span
-              className={`hidden sm:inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[10px] font-game font-black uppercase ${
+              className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[10px] font-game font-black uppercase shrink-0 ${
                 isDemo
                   ? 'bg-[#FF8138]/20 text-[#FF8138] border border-[#FF8138]/40'
                   : isSinglePlayer
-                  ? 'bg-[#35C5E8]/15 text-[#35C5E8] border border-[#35C5E8]/40'
+                  ? 'bg-[#35C5E8]/15 text-[#35C5E8] border border-[#35C5E8]/35'
                   : connectionStatus === 'connected'
-                  ? 'bg-[#B8F34A]/15 text-[#B8F34A] border border-[#B8F34A]/40'
+                  ? 'bg-[#B8F34A]/15 text-[#B8F34A] border border-[#B8F34A]/35'
                   : sessionInitialized
-                  ? 'bg-[#35C5E8]/15 text-[#35C5E8] border border-[#35C5E8]/40'
-                  : 'bg-[#FF5D68]/15 text-[#FF5D68] border border-[#FF5D68]/40'
+                  ? 'bg-[#35C5E8]/15 text-[#35C5E8] border border-[#35C5E8]/35'
+                  : 'bg-[#FF5D68]/15 text-[#FF5D68] border border-[#FF5D68]/35'
               }`}
             >
               {isDemo ? (
@@ -3451,7 +3451,7 @@ export function LiveAuctionControlRoom({
                   playSound('button-click');
                   setInspectedFranchiseId(userFranchise.id);
                 }}
-                className="flex items-center gap-2 px-2.5 py-1 rounded-xl bg-[#102847] border-2 hover:brightness-110 transition-all cursor-pointer min-w-0"
+                className="flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-[#102847]/90 border hover:brightness-110 transition-all cursor-pointer min-w-0"
                 style={{ borderColor: userFranchise.primaryColor }}
               >
                 <FranchiseBadge
@@ -3462,10 +3462,10 @@ export function LiveAuctionControlRoom({
                   size="xs"
                 />
                 <div className="text-left leading-none min-w-0">
-                  <span className="text-[9px] font-game font-bold text-white/75 uppercase block truncate max-w-[110px]">
-                    {currentParticipant?.displayName || userFranchise.managerName || 'MY TEAM'} • {userFranchise.shortName}
+                  <span className="text-[10px] font-game font-bold text-white/80 uppercase block truncate max-w-[120px]">
+                    {userFranchise.shortName}
                   </span>
-                  <span className="font-numbers font-black text-xs text-[#B8F34A] truncate block">
+                  <span className="font-numbers font-black text-xs text-[#B8F34A] truncate block mt-0.5">
                     {formatCrores(userFranchise.purse)} • {userFranchise.slotsFilled}/{userFranchise.totalSlots}
                   </span>
                 </div>
@@ -3473,15 +3473,15 @@ export function LiveAuctionControlRoom({
             )}
           </div>
 
-          {/* Right: Room & Utility Controls */}
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {/* Right: Host Control + Utility Actions with breathing room */}
+          <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
             {/* Host Pause/Resume Control */}
             {isHost &&
               (auction.status === 'ACTIVE' || auction.status === 'PAUSED') && (
                 <button
                   type="button"
                   onClick={handleTogglePause}
-                  className="arcade-btn arcade-btn-dark px-2.5 py-1.5 text-xs flex items-center gap-1 text-[#FFC94A] border-[#FFC94A]/40"
+                  className="arcade-btn arcade-btn-dark px-3 py-1.5 text-xs flex items-center gap-1.5 text-[#FFC94A] border-[#FFC94A]/40"
                   title={auction.status === 'PAUSED' ? 'Resume Auction' : 'Pause Auction'}
                 >
                   {auction.status === 'PAUSED' ? (
@@ -3503,11 +3503,11 @@ export function LiveAuctionControlRoom({
                 setShowComparisonModal(true);
               }}
               data-testid="live-team-comparison-btn"
-              className="arcade-btn arcade-btn-dark px-2.5 py-1.5 text-xs flex items-center gap-1.5 border-[#B8F34A]/45 hover:border-[#B8F34A] text-[#B8F34A]"
+              className="arcade-btn arcade-btn-dark px-3 py-1.5 text-xs flex items-center gap-1.5 border-[#B8F34A]/35 hover:border-[#B8F34A] text-[#B8F34A]"
               title="Team Comparison & Squad Summary"
             >
               <BarChart3 className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">TEAMS</span>
+              <span className="hidden xl:inline">TEAMS</span>
             </button>
 
             {/* Sets Overview & Preview Toggle */}
@@ -3519,11 +3519,11 @@ export function LiveAuctionControlRoom({
                 setShowSetsModal(true);
               }}
               data-testid="live-sets-btn"
-              className="arcade-btn arcade-btn-dark px-2.5 py-1.5 text-xs flex items-center gap-1.5 border-[#FFC94A]/45 hover:border-[#FFC94A] text-[#FFC94A]"
+              className="arcade-btn arcade-btn-dark px-3 py-1.5 text-xs flex items-center gap-1.5 border-[#FFC94A]/35 hover:border-[#FFC94A] text-[#FFC94A]"
               title="Open Set Overview & Preview"
             >
               <Layers className="w-3.5 h-3.5" />
-              <span className="hidden sm:inline">SETS</span>
+              <span className="hidden xl:inline">SETS</span>
             </button>
 
             {/* Participants Panel Toggle */}
@@ -3533,7 +3533,7 @@ export function LiveAuctionControlRoom({
                 playSound('button-click');
                 setShowParticipantsDrawer(true);
               }}
-              className="arcade-btn arcade-btn-dark px-2.5 py-1.5 text-xs flex items-center gap-1.5"
+              className="arcade-btn arcade-btn-dark px-3 py-1.5 text-xs flex items-center gap-1.5 border-white/15"
               title="View participants and room status"
             >
               <Users className="w-3.5 h-3.5 text-[#35C5E8]" />
@@ -3546,14 +3546,14 @@ export function LiveAuctionControlRoom({
               </span>
             </button>
 
-            {/* Mobile/Tablet Activity Overlay Toggle */}
+            {/* Feedback & Guide */}
             <button
               type="button"
               onClick={() => {
                 playSound('button-click');
                 setShowFeedbackModal(true);
               }}
-              className="arcade-btn arcade-btn-dark px-2.5 py-1.5 text-xs flex items-center gap-1"
+              className="arcade-btn arcade-btn-dark px-2.5 py-1.5 text-xs flex items-center gap-1 border-white/15"
               title="Send feedback or report issue"
               aria-label="Send feedback"
             >
@@ -3572,18 +3572,17 @@ export function LiveAuctionControlRoom({
               <Activity className="w-3.5 h-3.5 text-[#B8F34A]" />
             </button>
 
-            {/* How to Play Guide */}
             <button
               type="button"
               onClick={() => {
                 playSound('button-click');
                 setShowGuideModal(true);
               }}
-              className="arcade-btn arcade-btn-dark px-2.5 py-1.5 text-xs flex items-center gap-1 text-white/85"
+              className="arcade-btn arcade-btn-dark px-3 py-1.5 text-xs flex items-center gap-1.5 text-white/85 border-white/15"
               title="How to Play"
             >
               <HelpCircle className="w-3.5 h-3.5 text-[#FFC94A]" />
-              <span className="hidden sm:inline">GUIDE</span>
+              <span className="hidden xl:inline">GUIDE</span>
             </button>
 
             <AudioControlPill compact />
@@ -3594,7 +3593,7 @@ export function LiveAuctionControlRoom({
                 playSound('button-click');
                 setShowExitConfirm(true);
               }}
-              className="arcade-btn arcade-btn-dark px-2.5 py-1.5 text-xs flex items-center gap-1 text-[#FF5D68] border-[#FF5D68]/35 hover:border-[#FF5D68] cursor-pointer"
+              className="arcade-btn arcade-btn-dark px-3 py-1.5 text-xs flex items-center gap-1.5 text-[#FF5D68] border-[#FF5D68]/30 hover:border-[#FF5D68] cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">EXIT</span>
@@ -3631,10 +3630,10 @@ export function LiveAuctionControlRoom({
       )}
 
       {/* 3. Main Central Arena: Player Stage + Live Bidding + Right Activity Panel */}
-      <main className="relative z-10 flex-1 max-w-7xl mx-auto px-2.5 sm:px-5 py-3 w-full flex flex-col justify-center">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3 sm:gap-4 items-start">
+      <main className="relative z-10 flex-1 max-w-7xl mx-auto px-4 sm:px-6 py-3 lg:py-4 w-full flex flex-col justify-center">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-5 items-start">
           {/* Area B & C: Current Player Presentation + Live Bidding Area */}
-          <div className="lg:col-span-8 xl:col-span-9 space-y-3">
+          <div className="lg:col-span-8 xl:col-span-9 space-y-4 min-w-0">
             <GamePlayerStage
               player={activePlayer}
               lotNumber={auction.currentPlayerIndex + 1}
@@ -3704,7 +3703,7 @@ export function LiveAuctionControlRoom({
           </div>
 
           {/* Area D: My Franchise Panel + Live Activity Panel (Desktop) */}
-          <div className="lg:col-span-4 xl:col-span-3 space-y-3">
+          <div className="lg:col-span-4 xl:col-span-3 space-y-4 min-w-0">
             {userFranchise && (
               <MyFranchisePanel
                 franchise={userFranchise}
