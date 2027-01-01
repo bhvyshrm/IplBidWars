@@ -2,14 +2,29 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { configurePersistentDbPool } from '@/db';
-import { createRoomSocketServer } from './create-socket-server';
+import {
+  createRoomSocketServer,
+  validateSocketStartupEnv,
+} from './create-socket-server';
 
-// Load local env files when running standalone without external env injection
-for (const envFile of ['.env', '.env.local']) {
+// Load local env files when running standalone without external env injection.
+// Precedence: already-set process.env > .env.local > .env (loadEnvFile never overrides existing keys).
+for (const envFile of ['.env.local', '.env']) {
   const fullPath = path.resolve(process.cwd(), envFile);
   if (fs.existsSync(fullPath) && typeof process.loadEnvFile === 'function') {
     process.loadEnvFile(fullPath);
   }
+}
+
+const envCheck = validateSocketStartupEnv(process.env);
+for (const warning of envCheck.warnings) {
+  console.warn(`[ipl-bid-wars-socket] WARNING: ${warning}`);
+}
+if (!envCheck.ok) {
+  console.error(
+    `[ipl-bid-wars-socket] Startup aborted: missing or invalid required production env var(s): ${envCheck.missingOrInvalid.join(', ')}`
+  );
+  process.exit(1);
 }
 
 configurePersistentDbPool();

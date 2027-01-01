@@ -106,6 +106,12 @@ export async function getSystemHealthSummary(
     configured: boolean;
     bucket: string;
   };
+  config: {
+    sessionSecretConfigured: boolean;
+    internalApiSecretConfigured: boolean;
+    socketPublicUrlConfigured: boolean;
+    socketInternalUrlConfigured: boolean;
+  };
   cached: boolean;
   checkedAt: string;
   message: string;
@@ -114,9 +120,34 @@ export async function getSystemHealthSummary(
 }> {
   const report = await validateDatabaseReadiness(undefined, options);
   const branch = getNeonBranchMetadata();
+  const config = {
+    sessionSecretConfigured: Boolean(
+      process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim().length >= 16
+    ),
+    internalApiSecretConfigured: Boolean(
+      process.env.INTERNAL_API_SECRET &&
+        process.env.INTERNAL_API_SECRET.trim().length >= 16
+    ),
+    socketPublicUrlConfigured: Boolean(
+      process.env.NEXT_PUBLIC_SOCKET_URL?.trim()
+    ),
+    socketInternalUrlConfigured: Boolean(
+      process.env.SOCKET_SERVER_INTERNAL_URL?.trim()
+    ),
+  };
+  const missingSessionSecretInProd =
+    process.env.NODE_ENV === 'production' && !config.sessionSecretConfigured;
+  const ok = missingSessionSecretInProd ? false : report.ok;
+  const status: 'healthy' | 'degraded' = ok ? report.status : 'degraded';
+  const message = missingSessionSecretInProd
+    ? report.ok
+      ? 'SESSION_SECRET is missing or shorter than 16 characters in production.'
+      : `${report.message} SESSION_SECRET is missing or shorter than 16 characters in production.`
+    : report.message;
+
   return {
-    ok: report.ok,
-    status: report.status,
+    ok,
+    status,
     dbStatus: report.dbStatus,
     retryable: report.retryable,
     coldStartRecovered: report.coldStartRecovered,
@@ -145,9 +176,10 @@ export async function getSystemHealthSummary(
       configured: isNeonStorageConfigured(),
       bucket: NEON_UPLOADS_BUCKET,
     },
+    config,
     cached: report.cached,
     checkedAt: report.checkedAt,
-    message: report.message,
+    message,
     uptimeSec: Math.round(process.uptime()),
     timestamp: new Date().toISOString(),
   };

@@ -180,6 +180,50 @@ function getSocketClientIp(socket: Socket): string {
   return socket.handshake.address || '127.0.0.1';
 }
 
+export interface SocketStartupEnvCheckResult {
+  ok: boolean;
+  missingOrInvalid: string[];
+  warnings: string[];
+}
+
+/**
+ * Validates required Socket.IO server environment variables in production
+ * without ever exposing secret values.
+ */
+export function validateSocketStartupEnv(
+  env: NodeJS.ProcessEnv = process.env
+): SocketStartupEnvCheckResult {
+  if (env.NODE_ENV !== 'production') {
+    return { ok: true, missingOrInvalid: [], warnings: [] };
+  }
+
+  const missingOrInvalid: string[] = [];
+  const warnings: string[] = [];
+
+  if (!env.DATABASE_URL?.trim()) {
+    missingOrInvalid.push('DATABASE_URL');
+  }
+  if (!env.SESSION_SECRET || env.SESSION_SECRET.trim().length < 16) {
+    missingOrInvalid.push('SESSION_SECRET (must be at least 16 characters)');
+  }
+  if (!env.INTERNAL_API_SECRET || env.INTERNAL_API_SECRET.trim().length < 16) {
+    missingOrInvalid.push(
+      'INTERNAL_API_SECRET (must be at least 16 characters)'
+    );
+  }
+  if (!env.CORS_ORIGIN?.trim()) {
+    warnings.push(
+      'CORS_ORIGIN is unset in production; Socket.IO will default to http://localhost:3000.'
+    );
+  }
+
+  return {
+    ok: missingOrInvalid.length === 0,
+    missingOrInvalid,
+    warnings,
+  };
+}
+
 export interface CreateSocketServerOptions {
   corsOrigin?: string | string[] | boolean;
   internalSecret?: string;

@@ -21,6 +21,7 @@
     "db:seed": "tsx src/db/seed-players.ts",
     "db:seed:dry-run": "tsx src/db/seed-players.ts --dry-run",
     "db:check": "tsx src/db/check-readiness.ts",
+    "verify:env": "node scripts/check-prod-env.mjs",
     "verify:prod": "npm run db:drizzle:check && npm run db:verify:migrations && npm run db:check",
     "verify:release": "tsc --noEmit && tsc -p server/tsconfig.json --noEmit && npm run lint && npx vitest run && npm run build"
   },
