@@ -55,7 +55,6 @@ import {
   Sliders,
   UserX,
   Wifi,
-  WifiOff,
   Loader2,
   LogOut,
   ArrowRight,
@@ -294,6 +293,56 @@ function WaitingLobbyContent() {
     }, []),
     refreshSocketToken,
   });
+
+  // Live HTTP sync polling fallback whenever Socket.IO is unavailable (e.g., Vercel HTTP-only deployments)
+  useEffect(() => {
+    if (!roomCode || !currentParticipantId || wasRemoved) return;
+    if (connectionStatus === 'connected') return;
+
+    let cancelled = false;
+    let inFlight = false;
+
+    const pollLobby = async () => {
+      if (cancelled || inFlight) return;
+      inFlight = true;
+      try {
+        const data = await fetchRoomApi(roomCode);
+        if (cancelled) return;
+        if (isSanitizedRoomPreview(data.room) || data.requiresAuth) {
+          setWasRemoved(true);
+          setCurrentParticipantId(null);
+          setSocketToken(null);
+          return;
+        }
+        setRoom(data.room);
+        if (typeof data.eligiblePlayerCount === 'number') {
+          setEligiblePlayerCount(data.eligiblePlayerCount);
+        }
+        const stillInRoom = data.room.participants.some(
+          (p) => p.id === currentParticipantId
+        );
+        if (!stillInRoom) {
+          setWasRemoved(true);
+          setCurrentParticipantId(null);
+          setSocketToken(null);
+          return;
+        }
+        if (data.room.status !== 'waiting') {
+          handleRoomStarting(`/auction/${data.room.code}`, data.room);
+        }
+      } catch {
+        // Silent retry on next interval
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    const intervalId = window.setInterval(pollLobby, 1500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+    };
+  }, [roomCode, currentParticipantId, connectionStatus, wasRemoved, handleRoomStarting]);
 
   // Loading state
   if (isLoading) {
@@ -843,9 +892,9 @@ function WaitingLobbyContent() {
       icon: <RefreshCw className="w-3.5 h-3.5 animate-spin" />,
     },
     disconnected: {
-      label: 'OFFLINE (REST FALLBACK)',
-      color: 'bg-[#FF8138]/15 border-[#FF8138]/40 text-[#FF8138]',
-      icon: <WifiOff className="w-3.5 h-3.5" />,
+      label: 'LIVE HTTP SYNC',
+      color: 'bg-[#35C5E8]/15 border-[#35C5E8]/40 text-[#35C5E8]',
+      icon: <Wifi className="w-3.5 h-3.5" />,
     },
   }[connectionStatus];
 

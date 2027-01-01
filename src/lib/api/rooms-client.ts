@@ -333,3 +333,79 @@ export function fetchAuctionSessionApi(
     { method: 'GET', cache: 'no-store' }
   );
 }
+
+export interface RoomAuctionMutationResponse {
+  ok: true;
+  session: PublicAuctionSessionSnapshot;
+  auction: AuctionStateSnapshot;
+  deduplicated?: boolean;
+}
+
+export function placeRoomBidApi(
+  code: string,
+  expectedAmount?: number,
+  requestId?: string
+): Promise<RoomAuctionMutationResponse> {
+  return requestJson<RoomAuctionMutationResponse>(
+    `/api/rooms/${encodeURIComponent(code.toUpperCase())}/auction/bid`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        ...(expectedAmount !== undefined ? { expectedAmount } : {}),
+        ...(requestId ? { requestId } : {}),
+      }),
+    }
+  );
+}
+
+export function passRoomLotApi(
+  code: string
+): Promise<RoomAuctionMutationResponse> {
+  return requestJson<RoomAuctionMutationResponse>(
+    `/api/rooms/${encodeURIComponent(code.toUpperCase())}/auction/pass`,
+    { method: 'POST', body: '{}' }
+  );
+}
+
+export function nextRoomPlayerApi(
+  code: string
+): Promise<RoomAuctionMutationResponse> {
+  return requestJson<RoomAuctionMutationResponse>(
+    `/api/rooms/${encodeURIComponent(code.toUpperCase())}/auction/next`,
+    { method: 'POST', body: '{}' }
+  );
+}
+
+export function pauseRoomAuctionApi(
+  code: string,
+  paused: boolean
+): Promise<RoomAuctionMutationResponse> {
+  return requestJson<RoomAuctionMutationResponse>(
+    `/api/rooms/${encodeURIComponent(code.toUpperCase())}/auction/pause`,
+    { method: 'POST', body: JSON.stringify({ paused }) }
+  );
+}
+
+export function reauctionRoomLotApi(
+  code: string,
+  requirePoolIntro = false
+): Promise<RoomAuctionMutationResponse> {
+  return requestJson<RoomAuctionMutationResponse>(
+    `/api/rooms/${encodeURIComponent(code.toUpperCase())}/auction/reauction`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        ...(requirePoolIntro ? { requirePoolIntro: true } : {}),
+      }),
+    }
+  );
+}
+
+export function resolveRoomLotApi(
+  code: string
+): Promise<RoomAuctionMutationResponse> {
+  return requestJson<RoomAuctionMutationResponse>(
+    `/api/rooms/${encodeURIComponent(code.toUpperCase())}/auction/resolve`,
+    { method: 'POST', body: '{}' }
+  );
+}

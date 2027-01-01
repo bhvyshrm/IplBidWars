@@ -42,8 +42,22 @@ interface UseRoomSocketOptions {
   refreshSocketToken?: () => Promise<string | null>;
 }
 
-const SOCKET_URL =
-  process.env.NEXT_PUBLIC_SOCKET_URL?.trim() || 'http://localhost:4000';
+const CONFIGURED_SOCKET_URL = process.env.NEXT_PUBLIC_SOCKET_URL?.trim() || '';
+
+function resolveSocketUrl(): string | null {
+  if (CONFIGURED_SOCKET_URL) {
+    return CONFIGURED_SOCKET_URL;
+  }
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname;
+    if (host === 'localhost' || host === '127.0.0.1') {
+      return 'http://localhost:4000';
+    }
+  }
+  // On deployed HTTPS hosts without a configured Socket.IO server,
+  // run cleanly in PostgreSQL-backed HTTP Live Sync mode.
+  return null;
+}
 
 export function useRoomSocket({
   roomCode,
@@ -120,13 +134,14 @@ export function useRoomSocket({
   );
 
   useEffect(() => {
-    if (!socketToken || !currentParticipantId) {
+    const socketUrl = resolveSocketUrl();
+    if (!socketToken || !currentParticipantId || !socketUrl) {
       setConnectionStatus('disconnected');
       return;
     }
 
     setConnectionStatus('connecting');
-    const socket: TypedClientSocket = io(SOCKET_URL, {
+    const socket: TypedClientSocket = io(socketUrl, {
       auth: { token: socketToken },
       transports: ['websocket', 'polling'],
       reconnection: true,

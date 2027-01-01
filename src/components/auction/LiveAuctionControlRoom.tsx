@@ -83,6 +83,12 @@ import {
   isSanitizedRoomPreview,
   fetchSocketTokenApi,
   isTransientApiError,
+  nextRoomPlayerApi,
+  passRoomLotApi,
+  pauseRoomAuctionApi,
+  placeRoomBidApi,
+  reauctionRoomLotApi,
+  resolveRoomLotApi,
   startRoomPoolIntroApi,
 } from '@/lib/api/rooms-client';
 import {
@@ -717,18 +723,6 @@ export function LiveAuctionControlRoom({
     return promise;
   }, [isDemo, isSinglePlayer, normalizedCode, handleServerAuctionState]);
 
-  const handleSocketNoAck = useCallback(
-    (actionLabel: string) => {
-      playSound('error');
-      showBanner(
-        'error',
-        `Connection lost while ${actionLabel}. Syncing latest auction state...`
-      );
-      void recoverSessionFromServer();
-    },
-    [playSound, showBanner, recoverSessionFromServer]
-  );
-
   useEffect(() => {
     if (isDemo) return;
     const handleOnline = () => {
@@ -885,6 +879,162 @@ export function LiveAuctionControlRoom({
   const isPoolIntroActive = Boolean(
     auction?.introPhase && auction.introPhase !== 'none'
   );
+
+  // =====================================================
+  // MULTIPLAYER HTTP LIVE SYNC (VERCEL / NO-SOCKET FALLBACK)
+  // =====================================================
+  const isMultiplayerHttpSyncActive =
+    !isDemo &&
+    !isSinglePlayer &&
+    hasValidParticipantAccess &&
+    sessionInitialized &&
+    connectionStatus !== 'connected';
+
+  useEffect(() => {
+    if (!isMultiplayerHttpSyncActive) return;
+    let cancelled = false;
+    let inFlight = false;
+
+    const poll = async () => {
+      if (cancelled || inFlight) return;
+      inFlight = true;
+      try {
+        const res = await fetchAuctionSessionApi(normalizedCode);
+        if (cancelled || !res.initialized || !res.session) return;
+        const nextSnapshot = mapSessionToAuctionStateSnapshot(res.session);
+        if (
+          nextSnapshot.status !== 'ACTIVE' ||
+          nextSnapshot.currentPlayerId !== prevStateRef.current.playerId ||
+          res.session.players.length !== sessionPlayers.length
+        ) {
+          setSessionPlayers(res.session.players.map(mapSessionPlayerToUiPlayer));
+        }
+        handleServerAuctionState(nextSnapshot);
+      } catch {
+        // Ignore transient polling errors; next tick will retry
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    const interval = setInterval(() => {
+      void poll();
+    }, 1000);
+
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [
+    isMultiplayerHttpSyncActive,
+    normalizedCode,
+    sessionPlayers.length,
+    handleServerAuctionState,
+  ]);
+
+  const isMultiplayerHttpTimerActive =
+    isMultiplayerHttpSyncActive &&
+    !isPoolIntroActive &&
+    auction?.status === 'ACTIVE';
+
+  useEffect(() => {
+    if (!isMultiplayerHttpTimerActive || !auction?.currentPlayerId) return;
+
+    const timer = setInterval(() => {
+      setAuction((prev) => {
+        if (!prev || prev.status !== 'ACTIVE' || prev.remainingSeconds <= 0) {
+          return prev;
+        }
+        const expiresAtMs = prev.timerExpiresAt
+          ? Date.parse(prev.timerExpiresAt)
+          : NaN;
+        const nextSec = !Number.isNaN(expiresAtMs)
+          ? Math.max(
+              0,
+              Math.ceil(
+                (expiresAtMs - (Date.now() + serverClockOffsetMsRef.current)) /
+                  1000
+              )
+            )
+          : Math.max(0, prev.remainingSeconds - 1);
+
+        if (nextSec === prev.remainingSeconds) {
+          return prev;
+        }
+
+        const urgentThreshold = Math.min(
+          5,
+          Math.max(4, Math.floor(prev.timerDuration * 0.5))
+        );
+        const hammerStage: 0 | 1 | 2 =
+          nextSec <= 3 ? 2 : nextSec <= urgentThreshold ? 1 : 0;
+
+        return {
+          ...prev,
+          remainingSeconds: nextSec,
+          hammerStage,
+        };
+      });
+    }, 250);
+
+    return () => clearInterval(timer);
+  }, [isMultiplayerHttpTimerActive, auction?.currentPlayerId]);
+
+  useEffect(() => {
+    if (!isMultiplayerHttpTimerActive || !auction?.currentPlayerId) return;
+
+    if (auction.remainingSeconds > 3) {
+      playSound('countdown-tick');
+      return;
+    }
+    if (auction.remainingSeconds > 0) {
+      playSound('countdown-urgent');
+      return;
+    }
+
+    const activeLotKey = `${auction.currentPlayerId}:${auction.currentPlayerIndex}:${auction.stateVersion ?? 0}`;
+    if (singlePlayerResolvingRef.current === activeLotKey) return;
+    singlePlayerResolvingRef.current = activeLotKey;
+    stopCountdown();
+
+    let cancelled = false;
+    void resolveRoomLotApi(normalizedCode)
+      .then((res) => {
+        if (cancelled) return;
+        setDbReconnectNotice(null);
+        setSessionPlayers(res.session.players.map(mapSessionPlayerToUiPlayer));
+        handleServerAuctionState(res.auction);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        singlePlayerResolvingRef.current = null;
+        const errCode = (err as { code?: string } | null)?.code;
+        if (errCode === 'TIMER_ACTIVE') {
+          void recoverSessionFromServer();
+          return;
+        }
+        if (isTransientApiError(err)) {
+          setDbReconnectNotice(
+            'Database temporarily unreachable. Syncing latest auction state...'
+          );
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    isMultiplayerHttpTimerActive,
+    auction?.currentPlayerId,
+    auction?.currentPlayerIndex,
+    auction?.stateVersion,
+    auction?.remainingSeconds,
+    normalizedCode,
+    playSound,
+    stopCountdown,
+    handleServerAuctionState,
+    recoverSessionFromServer,
+  ]);
 
   // =====================================================
   // SINGLE-PLAYER PERSISTENT TIMER LOOP
@@ -1446,7 +1596,46 @@ export function LiveAuctionControlRoom({
         const res = await emitPlaceBid(expectedAmount);
         setPendingUserBid(null);
         if (!res) {
-          handleSocketNoAck('placing your bid');
+          try {
+            const restRes = await placeRoomBidApi(
+              normalizedCode,
+              expectedAmount,
+              createBidRequestId()
+            );
+            if (
+              restRes.auction.status !== 'ACTIVE' ||
+              restRes.auction.currentPlayerId !== auction.currentPlayerId ||
+              sessionPlayers.length !== restRes.session.players.length
+            ) {
+              setSessionPlayers(
+                restRes.session.players.map(mapSessionPlayerToUiPlayer)
+              );
+            }
+            handleServerAuctionState(restRes.auction);
+            showBanner(
+              'success',
+              `Bid accepted! Leading at ${formatCrores(restRes.auction.currentBid ?? expectedAmount)}`
+            );
+          } catch (err) {
+            const msg =
+              err instanceof Error ? err.message : 'Unable to place bid.';
+            const errCode = (err as { code?: string } | null)?.code;
+            if (
+              errCode === 'STALE_BID' ||
+              errCode === 'TIMER_EXPIRED' ||
+              errCode === 'ALREADY_LEADING' ||
+              msg.toLowerCase().includes('bid updated')
+            ) {
+              void recoverSessionFromServer();
+            }
+            playSound(
+              errCode === 'INSUFFICIENT_PURSE' ||
+                msg.toLowerCase().includes('insufficient purse')
+                ? 'insufficient-purse'
+                : 'error'
+            );
+            showBanner('error', msg);
+          }
         } else if (!res.ok) {
           playSound(
             res.code === 'INSUFFICIENT_PURSE' ? 'insufficient-purse' : 'error'
@@ -1547,7 +1736,28 @@ export function LiveAuctionControlRoom({
       try {
         const res = await emitPassLot();
         if (!res) {
-          handleSocketNoAck('passing on this player');
+          try {
+            const restRes = await passRoomLotApi(normalizedCode);
+            if (
+              restRes.auction.status !== 'ACTIVE' ||
+              restRes.auction.currentPlayerId !== auction.currentPlayerId ||
+              sessionPlayers.length !== restRes.session.players.length
+            ) {
+              setSessionPlayers(
+                restRes.session.players.map(mapSessionPlayerToUiPlayer)
+              );
+            }
+            handleServerAuctionState(restRes.auction);
+            showBanner('info', 'You passed on the current player.');
+          } catch (err) {
+            playSound('error');
+            showBanner(
+              'error',
+              err instanceof Error
+                ? err.message
+                : 'Unable to pass on this player.'
+            );
+          }
         } else if (!res.ok) {
           playSound('error');
           showBanner('error', res.error);
@@ -1636,7 +1846,23 @@ export function LiveAuctionControlRoom({
       try {
         const res = await emitNextPlayer();
         if (!res) {
-          handleSocketNoAck('advancing to the next player');
+          try {
+            singlePlayerResolvingRef.current = null;
+            setOverlayDismissedLotId(null);
+            const restRes = await nextRoomPlayerApi(normalizedCode);
+            setSessionPlayers(
+              restRes.session.players.map(mapSessionPlayerToUiPlayer)
+            );
+            handleServerAuctionState(restRes.auction);
+          } catch (err) {
+            playSound('error');
+            showBanner(
+              'error',
+              err instanceof Error
+                ? err.message
+                : 'Unable to advance to next player.'
+            );
+          }
         } else if (!res.ok) {
           playSound('error');
           showBanner('error', res.error);
@@ -1829,7 +2055,23 @@ export function LiveAuctionControlRoom({
       try {
         const res = await emitReauction(true);
         if (!res) {
-          handleSocketNoAck('re-auctioning this player');
+          try {
+            singlePlayerResolvingRef.current = null;
+            setOverlayDismissedLotId(null);
+            const restRes = await reauctionRoomLotApi(normalizedCode, true);
+            setSessionPlayers(
+              restRes.session.players.map(mapSessionPlayerToUiPlayer)
+            );
+            handleServerAuctionState(restRes.auction);
+          } catch (err) {
+            playSound('error');
+            showBanner(
+              'error',
+              err instanceof Error
+                ? err.message
+                : 'Unable to re-auction player.'
+            );
+          }
         } else if (!res.ok) {
           playSound('error');
           showBanner('error', res.error);
@@ -1896,9 +2138,21 @@ export function LiveAuctionControlRoom({
           ? await emitResumeAuction()
           : await emitPauseAuction();
         if (!res) {
-          handleSocketNoAck(
-            wasPaused ? 'resuming the auction' : 'pausing the auction'
-          );
+          try {
+            const restRes = await pauseRoomAuctionApi(
+              normalizedCode,
+              !wasPaused
+            );
+            handleServerAuctionState(restRes.auction);
+          } catch (err) {
+            playSound('error');
+            showBanner(
+              'error',
+              err instanceof Error
+                ? err.message
+                : 'Unable to update pause state.'
+            );
+          }
         } else if (!res.ok) {
           playSound('error');
           showBanner('error', res.error);
@@ -3077,6 +3331,7 @@ export function LiveAuctionControlRoom({
         isSinglePlayer={isSinglePlayer}
         isHost={isHost}
         connectionStatus={connectionStatus}
+        isHttpSyncActive={isMultiplayerHttpSyncActive}
         aiDifficulty={auction.aiDifficulty ?? room?.aiDifficulty ?? null}
         aiOpponentCount={room?.aiOpponentCount ?? Math.max(0, auction.franchises.length - 1)}
         onlineCount={onlineCount}
@@ -3160,6 +3415,8 @@ export function LiveAuctionControlRoom({
                   ? 'bg-[#35C5E8]/15 text-[#35C5E8] border border-[#35C5E8]/40'
                   : connectionStatus === 'connected'
                   ? 'bg-[#B8F34A]/15 text-[#B8F34A] border border-[#B8F34A]/40'
+                  : sessionInitialized
+                  ? 'bg-[#35C5E8]/15 text-[#35C5E8] border border-[#35C5E8]/40'
                   : 'bg-[#FF5D68]/15 text-[#FF5D68] border border-[#FF5D68]/40'
               }`}
             >
@@ -3174,6 +3431,10 @@ export function LiveAuctionControlRoom({
               ) : connectionStatus === 'connected' ? (
                 <>
                   <Wifi className="w-3 h-3" /> LIVE
+                </>
+              ) : sessionInitialized ? (
+                <>
+                  <Wifi className="w-3 h-3" /> LIVE SYNC
                 </>
               ) : (
                 <>
@@ -3422,7 +3683,7 @@ export function LiveAuctionControlRoom({
                   : undefined
               }
               hasPassed={hasPassed}
-              isConnected={isSinglePlayer ? true : connectionStatus === 'connected'}
+              isConnected={isSinglePlayer || sessionInitialized || connectionStatus === 'connected'}
               isDemo={isDemo}
               isSinglePlayer={isSinglePlayer}
               isHost={isHost}

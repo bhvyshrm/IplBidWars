@@ -58,6 +58,7 @@ interface MobileAuctionArenaProps {
   isSinglePlayer: boolean;
   isHost: boolean;
   connectionStatus: SocketConnectionStatus;
+  isHttpSyncActive?: boolean;
   aiDifficulty?: string | null;
   aiOpponentCount: number;
   onlineCount: number;
@@ -105,6 +106,7 @@ export function MobileAuctionArena({
   isSinglePlayer,
   isHost,
   connectionStatus,
+  isHttpSyncActive = false,
   aiDifficulty,
   aiOpponentCount,
   onlineCount,
@@ -173,7 +175,8 @@ export function MobileAuctionArena({
     };
   }, []);
 
-  const isConnected = isSinglePlayer ? true : connectionStatus === 'connected';
+  const isConnected =
+    isSinglePlayer || isHttpSyncActive || connectionStatus === 'connected';
   const isLotActive = auction.status === 'ACTIVE';
   const isLeading =
     Boolean(userFranchise) && leadingFranchise?.id === userFranchise?.id;
@@ -345,6 +348,8 @@ export function MobileAuctionArena({
                   ? 'bg-[#35C5E8]/20 text-[#35C5E8]'
                   : connectionStatus === 'connected'
                   ? 'bg-[#B8F34A]/20 text-[#B8F34A]'
+                  : isHttpSyncActive
+                  ? 'bg-[#35C5E8]/20 text-[#35C5E8]'
                   : 'bg-[#FF5D68]/20 text-[#FF5D68]'
               }`}
             >
@@ -357,6 +362,10 @@ export function MobileAuctionArena({
               ) : connectionStatus === 'connected' ? (
                 <>
                   <Wifi className="w-2.5 h-2.5" /> LIVE
+                </>
+              ) : isHttpSyncActive ? (
+                <>
+                  <Wifi className="w-2.5 h-2.5" /> SYNC
                 </>
               ) : (
                 <>

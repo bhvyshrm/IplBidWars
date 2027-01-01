@@ -2762,7 +2762,8 @@ export async function passLotInSession(
 }
 
 export async function resolveCurrentLotInSession(
-  roomId: string
+  roomId: string,
+  options?: { requireTimerExpired?: boolean }
 ): Promise<DbAuctionResult> {
   return runDbOperation(
     (db) =>
@@ -2772,17 +2773,33 @@ export async function resolveCurrentLotInSession(
       return { ok: false, code: 'ROOM_NOT_FOUND', error: 'Room not found.' };
     }
 
-    const [session] = await tx
+    const [rawSession] = await tx
       .select()
       .from(auctionSessions)
       .where(eq(auctionSessions.roomId, roomId))
       .for('update');
 
-    if (!session) {
+    if (!rawSession) {
       return {
         ok: false,
         code: 'AUCTION_NOT_INITIALIZED',
         error: 'Auction session not found.',
+      };
+    }
+
+    const session = await reconcilePoolIntroInTx(tx, room, rawSession);
+
+    if (
+      options?.requireTimerExpired &&
+      session.status === 'active' &&
+      session.introPhase === 'none' &&
+      session.timerExpiresAt &&
+      Date.now() < session.timerExpiresAt.getTime() - 250
+    ) {
+      return {
+        ok: false,
+        code: 'TIMER_ACTIVE',
+        error: 'Auction timer is still running.',
       };
     }
 
