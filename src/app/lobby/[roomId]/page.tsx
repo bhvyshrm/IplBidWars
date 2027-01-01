@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, Suspense } from 'react';
+import React, { useState, useEffect, useCallback, useRef, Suspense } from 'react';
 import Link from 'next/link';
 import { useParams, useRouter, useSearchParams } from 'next/navigation';
 import { TopNavigation } from '@/components/layout/TopNavigation';
@@ -85,6 +85,7 @@ function WaitingLobbyContent() {
 
   const [copied, setCopied] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
+  const seenParticipantIdsRef = useRef<Set<string> | null>(null);
   const explicitTab = searchParams?.get('tab');
   const [activeTab, setActiveTab] = useState<'lobby' | 'franchises' | 'rules' | 'sets'>(
     explicitTab === 'franchises'
@@ -345,6 +346,27 @@ function WaitingLobbyContent() {
       window.clearInterval(intervalId);
     };
   }, [roomCode, currentParticipantId, connectionStatus, wasRemoved, handleRoomStarting]);
+
+  // Play ROOM_JOINED once whenever a genuinely new participant joins (Socket.IO or HTTP polling)
+  useEffect(() => {
+    if (!room || isSanitizedRoomPreview(room)) return;
+    const currentIds = new Set(room.participants.map((p) => p.id));
+    if (seenParticipantIdsRef.current === null) {
+      seenParticipantIdsRef.current = currentIds;
+      return;
+    }
+    let hasNewJoin = false;
+    for (const id of currentIds) {
+      if (!seenParticipantIdsRef.current.has(id) && id !== currentParticipantId) {
+        hasNewJoin = true;
+        break;
+      }
+    }
+    seenParticipantIdsRef.current = currentIds;
+    if (hasNewJoin) {
+      playSound('room-joined');
+    }
+  }, [room, currentParticipantId, playSound]);
 
   // Loading state
   if (isLoading) {
@@ -713,12 +735,12 @@ function WaitingLobbyContent() {
           playSound('error');
           setActionError(ack.error);
         } else {
-          playSound('button-click');
+          playSound(nextReady ? 'ready-check' : 'button-click');
         }
       } else {
         const res = await toggleReadyApi(room.code, nextReady);
         setRoom(res.room);
-        playSound('button-click');
+        playSound(nextReady ? 'ready-check' : 'button-click');
       }
     } catch (err) {
       playSound('error');

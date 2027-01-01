@@ -12,6 +12,13 @@ export type SoundEffectKey =
   | 'modal-open'
   | 'bid-placed'
   | 'higher-bid'
+  | 'mega-bid'
+  | 'outbid-alert'
+  | 'lot-pass'
+  | 'gavel-slam'
+  | 'pause-chime'
+  | 'resume-chime'
+  | 'ready-check'
   | 'countdown-tick'
   | 'countdown-urgent'
   | 'player-intro'
@@ -43,6 +50,13 @@ export const SOUND_PATHS: Record<SoundEffectKey, string> = {
   'modal-open': '/sounds/ui/MODAL_OPEN.wav',
   'bid-placed': '/sounds/auction/BID_PLACED.wav',
   'higher-bid': '/sounds/auction/HIGHER_BID.wav',
+  'mega-bid': '/sounds/auction/MEGA_BID.wav',
+  'outbid-alert': '/sounds/auction/OUTBID_ALERT.wav',
+  'lot-pass': '/sounds/auction/LOT_PASS.wav',
+  'gavel-slam': '/sounds/auction/GAVEL_SLAM.wav',
+  'pause-chime': '/sounds/auction/PAUSE_CHIME.wav',
+  'resume-chime': '/sounds/auction/RESUME_CHIME.wav',
+  'ready-check': '/sounds/game/READY_CHECK.wav',
   'countdown-tick': '/sounds/auction/COUNTDOWN_TICK.wav',
   'countdown-urgent': '/sounds/auction/COUNTDOWN_URGENT.wav',
   'player-intro': '/sounds/auction/PLAYER_INTRO.wav',
@@ -72,16 +86,62 @@ const DEFAULT_SETTINGS: AudioSettings = {
   sfxVolume: 0.65,
 };
 
+const DEFAULT_SFX_GAIN: Partial<Record<SoundEffectKey, number>> = {
+  'button-hover': 0.45,
+  'button-click': 0.72,
+  'page-transition': 0.55,
+  'lot-pass': 0.65,
+  'pause-chime': 0.78,
+  'resume-chime': 0.78,
+  'ready-check': 0.85,
+  'outbid-alert': 0.95,
+  'mega-bid': 0.96,
+  'gavel-slam': 1.0,
+};
+
+const SFX_COOLDOWN_MS: Partial<Record<SoundEffectKey, number>> = {
+  'button-hover': 90,
+  'button-click': 45,
+  'bid-placed': 110,
+  'higher-bid': 110,
+  'mega-bid': 450,
+  'outbid-alert': 320,
+  'lot-pass': 200,
+  'gavel-slam': 450,
+  'pause-chime': 350,
+  'resume-chime': 350,
+  'ready-check': 250,
+  'room-joined': 400,
+  'player-intro': 350,
+  'player-sold': 400,
+  'player-unsold': 400,
+  'set-completed': 600,
+  'victory': 600,
+};
+
+const DUCK_TRIGGER_SOUNDS = new Set<SoundEffectKey>([
+  'player-sold',
+  'gavel-slam',
+  'mega-bid',
+  'auction-start',
+  'victory',
+  'set-completed',
+]);
+
 class AudioManager {
   private static instance: AudioManager | null = null;
   private settings: AudioSettings = DEFAULT_SETTINGS;
   private currentMusicAudio: HTMLAudioElement | null = null;
   private currentMusicKey: MusicTrackKey | null = null;
   private musicFadeInterval: NodeJS.Timeout | null = null;
+  private duckTimeout: NodeJS.Timeout | null = null;
+  private duckRampInterval: NodeJS.Timeout | null = null;
+  private duckFactor: number = 1;
   private isUnlocked: boolean = false;
   private sfxPool: Map<SoundEffectKey, HTMLAudioElement[]> = new Map();
   private maxPoolSize = 3;
-  private lastHoverTime = 0;
+  private lastPlayedByKey: Map<SoundEffectKey, number> = new Map();
+  private lastCountdownKey: string | null = null;
   private activeCountdownAudio: HTMLAudioElement | null = null;
   private activeHighlightAudio: HTMLAudioElement | null = null;
   private lastHighlightKey: SoundEffectKey | null = null;
@@ -146,8 +206,8 @@ class AudioManager {
 
     // Apply immediate volume/mute update to background music
     if (this.currentMusicAudio) {
-      const effectiveVol = this.getEffectiveMusicVolume();
-      this.currentMusicAudio.volume = effectiveVol;
+      const effectiveVol = this.getEffectiveMusicVolume() * this.duckFactor;
+      this.currentMusicAudio.volume = Math.max(0, Math.min(1, effectiveVol));
       if (effectiveVol === 0 || this.settings.masterMuted || !this.settings.musicEnabled) {
         this.currentMusicAudio.pause();
       } else if (this.isUnlocked && this.currentMusicAudio.paused) {
@@ -184,23 +244,31 @@ class AudioManager {
       if (this.isUnlocked) return;
       this.isUnlocked = true;
 
-      // Resume suspended context or resume current music if waiting
+      // Resume suspended Web Audio context or music on first user gesture (iOS/Android/Desktop)
+      if (this.webAudioCtx && this.webAudioCtx.state === 'suspended') {
+        this.webAudioCtx.resume().catch(() => {});
+      }
       if (this.currentMusicAudio && this.currentMusicAudio.paused && !this.settings.masterMuted && this.settings.musicEnabled) {
         this.currentMusicAudio.play().catch(() => {});
       }
 
       window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('touchstart', unlock);
       window.removeEventListener('keydown', unlock);
       window.removeEventListener('click', unlock);
     };
 
     window.addEventListener('pointerdown', unlock, { once: true, passive: true });
+    window.addEventListener('touchstart', unlock, { once: true, passive: true });
     window.addEventListener('keydown', unlock, { once: true, passive: true });
     window.addEventListener('click', unlock, { once: true, passive: true });
   }
 
   public unlockAudio(): void {
     this.isUnlocked = true;
+    if (this.webAudioCtx && this.webAudioCtx.state === 'suspended') {
+      this.webAudioCtx.resume().catch(() => {});
+    }
     if (this.currentMusicAudio && this.currentMusicAudio.paused && !this.settings.masterMuted && this.settings.musicEnabled) {
       this.currentMusicAudio.play().catch(() => {});
     }
@@ -304,6 +372,8 @@ class AudioManager {
     const audioToStop = this.currentMusicAudio;
     this.currentMusicKey = null;
     this.currentMusicAudio = null;
+    this.clearDuckTimers();
+    this.duckFactor = 1;
 
     if (fadeDurationMs <= 0 || audioToStop.paused) {
       audioToStop.pause();
@@ -333,6 +403,80 @@ class AudioManager {
     return this.currentMusicKey;
   }
 
+  private clearDuckTimers(): void {
+    if (this.duckTimeout) {
+      clearTimeout(this.duckTimeout);
+      this.duckTimeout = null;
+    }
+    if (this.duckRampInterval) {
+      clearInterval(this.duckRampInterval);
+      this.duckRampInterval = null;
+    }
+  }
+
+  private rampDuckFactor(targetFactor: number, durationMs: number): void {
+    if (this.duckRampInterval) {
+      clearInterval(this.duckRampInterval);
+      this.duckRampInterval = null;
+    }
+    const startFactor = this.duckFactor;
+    const steps = Math.max(1, Math.round(durationMs / 35));
+    let step = 0;
+
+    this.duckRampInterval = setInterval(() => {
+      step++;
+      const t = Math.min(1, step / steps);
+      this.duckFactor = startFactor + (targetFactor - startFactor) * t;
+      if (this.currentMusicAudio && !this.currentMusicAudio.paused) {
+        this.currentMusicAudio.volume = Math.max(
+          0,
+          Math.min(1, this.getEffectiveMusicVolume() * this.duckFactor)
+        );
+      }
+      if (step >= steps && this.duckRampInterval) {
+        clearInterval(this.duckRampInterval);
+        this.duckRampInterval = null;
+      }
+    }, 35);
+  }
+
+  /**
+   * Smoothly ducks background music to ~40% during major auction stingers
+   * and eases it back to the user's configured music volume.
+   */
+  public duckMusic(targetFactor: number = 0.4, holdMs: number = 1200): void {
+    if (!this.currentMusicAudio || this.currentMusicAudio.paused) return;
+    if (this.getEffectiveMusicVolume() <= 0) return;
+
+    if (this.duckTimeout) {
+      clearTimeout(this.duckTimeout);
+      this.duckTimeout = null;
+    }
+    this.rampDuckFactor(Math.max(0.15, Math.min(1, targetFactor)), 140);
+    this.duckTimeout = setTimeout(() => {
+      this.duckTimeout = null;
+      this.rampDuckFactor(1, 450);
+    }, holdMs);
+  }
+
+  public resetCountdownDedupe(): void {
+    this.lastCountdownKey = null;
+  }
+
+  /**
+   * Guarantees COUNTDOWN_TICK / COUNTDOWN_URGENT fires at most once per integer second
+   * per lot (safe across 250ms UI ticks and 1000ms HTTP Live Sync polls).
+   */
+  public playCountdownTickForSecond(remainingSeconds: number, lotKey: string = 'default'): void {
+    if (typeof window === 'undefined' || !this.isUnlocked) return;
+    if (remainingSeconds <= 0) return;
+    const secInt = Math.ceil(remainingSeconds);
+    const key = `${lotKey}:${secInt}`;
+    if (this.lastCountdownKey === key) return;
+    this.lastCountdownKey = key;
+    this.playSound(secInt <= 3 ? 'countdown-urgent' : 'countdown-tick');
+  }
+
   // --- Sound Effects System ---
   public playSound(key: SoundEffectKey, options?: { volumeMultiplier?: number }): void {
     if (typeof window === 'undefined') return;
@@ -341,18 +485,25 @@ class AudioManager {
     const baseEffectiveVolume = this.getEffectiveSfxVolume();
     if (baseEffectiveVolume <= 0) return;
 
-    // Rate-limit button hover to prevent cacophony on mouse movements
-    if (key === 'button-hover') {
-      const now = Date.now();
-      if (now - this.lastHoverTime < 90) return;
-      this.lastHoverTime = now;
+    // Per-sound cooldown prevents stacking/clipping during rapid bids or HTTP polling
+    const cooldownMs = SFX_COOLDOWN_MS[key] ?? 0;
+    const now = Date.now();
+    if (cooldownMs > 0) {
+      const prevTime = this.lastPlayedByKey.get(key) ?? 0;
+      if (now - prevTime < cooldownMs) return;
     }
+    this.lastPlayedByKey.set(key, now);
 
     const src = SOUND_PATHS[key];
     if (!src) return;
 
+    const defaultGain = DEFAULT_SFX_GAIN[key] ?? 1;
     const multiplier = options?.volumeMultiplier ?? 1;
-    const finalVolume = Math.max(0, Math.min(1, baseEffectiveVolume * multiplier));
+    const finalVolume = Math.max(0, Math.min(1, baseEffectiveVolume * defaultGain * multiplier));
+
+    if (DUCK_TRIGGER_SOUNDS.has(key)) {
+      this.duckMusic(0.4, key === 'mega-bid' ? 1150 : 1300);
+    }
 
     // Special handling for countdown sounds: stop existing countdown sound before playing next
     if (key === 'countdown-tick' || key === 'countdown-urgent') {
@@ -378,7 +529,6 @@ class AudioManager {
       key === 'victory';
 
     if (isHighlightSound) {
-      const now = Date.now();
       if (this.lastHighlightKey === key && now - this.lastHighlightTime < 350) {
         return;
       }
@@ -606,6 +756,11 @@ class AudioManager {
       'modal-open',
       'bid-placed',
       'higher-bid',
+      'mega-bid',
+      'outbid-alert',
+      'lot-pass',
+      'gavel-slam',
+      'ready-check',
       'countdown-tick',
       'countdown-urgent',
     ];

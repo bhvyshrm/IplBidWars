@@ -18,6 +18,7 @@ export function AudioSettingsModal() {
     settings,
     updateSettings,
     playSound,
+    unlockAudio,
     isSettingsOpen,
     setIsSettingsOpen,
     toggleMute,
@@ -31,7 +32,8 @@ export function AudioSettingsModal() {
   };
 
   const handleTestSfx = () => {
-    playSound('bid-placed');
+    unlockAudio();
+    playSound('gavel-slam');
   };
 
   const handleResetDefaults = () => {
@@ -246,7 +248,7 @@ export function AudioSettingsModal() {
               className="arcade-btn arcade-btn-dark px-3 py-1 text-[11px] flex items-center gap-1.5 disabled:opacity-40"
             >
               <Zap className="w-3 h-3 text-[#35C5E8]" />
-              <span>TEST SOUND</span>
+              <span>Test SFX</span>
             </button>
           </div>
         </div>

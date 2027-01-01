@@ -26,6 +26,8 @@ interface AudioContextValue {
   startCrowdAmbience: () => void;
   stopCrowdAmbience: () => void;
   playBroadcastCountdownTick: (remaining: number) => void;
+  playCountdownTickForSecond: (remainingSeconds: number, lotKey?: string) => void;
+  resetCountdownDedupe: () => void;
   playOpeningAnnouncement: () => void;
   toggleMute: () => void;
   unlockAudio: () => void;
@@ -99,6 +101,17 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
     audioManager.playBroadcastCountdownTick(remaining);
   }, []);
 
+  const playCountdownTickForSecond = useCallback(
+    (remainingSeconds: number, lotKey?: string) => {
+      audioManager.playCountdownTickForSecond(remainingSeconds, lotKey);
+    },
+    []
+  );
+
+  const resetCountdownDedupe = useCallback(() => {
+    audioManager.resetCountdownDedupe();
+  }, []);
+
   const playOpeningAnnouncement = useCallback(() => {
     audioManager.playOpeningAnnouncement();
   }, []);
@@ -154,6 +167,8 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
         startCrowdAmbience,
         stopCrowdAmbience,
         playBroadcastCountdownTick,
+        playCountdownTickForSecond,
+        resetCountdownDedupe,
         playOpeningAnnouncement,
         toggleMute,
         unlockAudio,

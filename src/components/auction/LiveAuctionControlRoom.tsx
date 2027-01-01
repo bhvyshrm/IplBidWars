@@ -143,7 +143,23 @@ export function LiveAuctionControlRoom({
   const normalizedCode = initialRoomCode.toUpperCase().replace(/^#/, '');
   const router = useRouter();
 
-  const { playSound, stopCountdown, stopMusic } = useAudio();
+  const {
+    playSound,
+    playCountdownTickForSecond,
+    resetCountdownDedupe,
+    stopCountdown,
+    stopMusic,
+  } = useAudio();
+  const staggeredAudioTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (staggeredAudioTimerRef.current) {
+        clearTimeout(staggeredAudioTimerRef.current);
+        staggeredAudioTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Room & Multiplayer State (Live mode)
   const [room, setRoom] = useState<PublicRoomSnapshot | null>(null);
@@ -550,13 +566,41 @@ export function LiveAuctionControlRoom({
       const prev = prevStateRef.current;
 
       if (prev.playerId && prev.playerId !== next.currentPlayerId && next.status === 'ACTIVE') {
+        resetCountdownDedupe();
         setOverlayDismissedLotId(null);
         playSound('player-intro');
       }
 
       if (next.currentBid !== null && next.currentBid !== prev.bid) {
         stopCountdown();
-        if (next.leadingFranchiseId === myFranchiseId) {
+        resetCountdownDedupe();
+        const isSameLot = prev.playerId === next.currentPlayerId;
+        const wasOutbid =
+          Boolean(myFranchiseId) &&
+          isSameLot &&
+          prev.leadingId === myFranchiseId &&
+          next.leadingFranchiseId !== myFranchiseId;
+        const crossedMegaMilestone =
+          (prev.bid === null && next.currentBid >= 10) ||
+          (prev.bid !== null &&
+            isSameLot &&
+            ((prev.bid < 10 && next.currentBid >= 10) ||
+              (prev.bid < 15 && next.currentBid >= 15) ||
+              (prev.bid < 20 && next.currentBid >= 20)));
+
+        if (wasOutbid) {
+          playSound('outbid-alert');
+          if (crossedMegaMilestone) {
+            if (staggeredAudioTimerRef.current) {
+              clearTimeout(staggeredAudioTimerRef.current);
+            }
+            staggeredAudioTimerRef.current = setTimeout(() => {
+              playSound('mega-bid', { volumeMultiplier: 0.85 });
+            }, 220);
+          }
+        } else if (crossedMegaMilestone) {
+          playSound('mega-bid');
+        } else if (next.leadingFranchiseId === myFranchiseId) {
           playSound('bid-placed');
         } else {
           playSound('higher-bid');
@@ -564,12 +608,28 @@ export function LiveAuctionControlRoom({
       }
 
       if (prev.status !== next.status) {
+        if (staggeredAudioTimerRef.current) {
+          clearTimeout(staggeredAudioTimerRef.current);
+          staggeredAudioTimerRef.current = null;
+        }
         if (next.status === 'SOLD') {
           stopCountdown();
-          playSound('player-sold');
+          playSound('gavel-slam');
+          staggeredAudioTimerRef.current = setTimeout(() => {
+            playSound('player-sold');
+          }, 140);
         } else if (next.status === 'UNSOLD') {
           stopCountdown();
-          playSound('player-unsold');
+          playSound('gavel-slam');
+          staggeredAudioTimerRef.current = setTimeout(() => {
+            playSound('player-unsold');
+          }, 130);
+        } else if (next.status === 'PAUSED') {
+          stopCountdown();
+          playSound('pause-chime');
+        } else if (prev.status === 'PAUSED' && next.status === 'ACTIVE') {
+          resetCountdownDedupe();
+          playSound('resume-chime');
         } else if (next.status === 'SET_COMPLETED') {
           stopCountdown();
           playSound('set-completed');
@@ -586,7 +646,7 @@ export function LiveAuctionControlRoom({
         status: next.status,
       };
     },
-    [playSound, stopCountdown]
+    [playSound, resetCountdownDedupe, stopCountdown]
   );
 
   const handleServerAuctionState = useCallback(
@@ -748,15 +808,12 @@ export function LiveAuctionControlRoom({
         };
       });
 
-      if (tick.status === 'ACTIVE') {
-        if (tick.remainingSeconds > 5) {
-          playSound('countdown-tick');
-        } else if (tick.remainingSeconds > 0) {
-          playSound('countdown-urgent');
-        }
+      if (tick.status === 'ACTIVE' && tick.remainingSeconds > 0) {
+        const lotKey = prevStateRef.current.playerId ?? tick.roomId;
+        playCountdownTickForSecond(tick.remainingSeconds, lotKey);
       }
     },
-    [playSound]
+    [playCountdownTickForSecond]
   );
 
   const handleParticipantEvent = useCallback(
@@ -983,12 +1040,11 @@ export function LiveAuctionControlRoom({
   useEffect(() => {
     if (!isMultiplayerHttpTimerActive || !auction?.currentPlayerId) return;
 
-    if (auction.remainingSeconds > 3) {
-      playSound('countdown-tick');
-      return;
-    }
     if (auction.remainingSeconds > 0) {
-      playSound('countdown-urgent');
+      playCountdownTickForSecond(
+        auction.remainingSeconds,
+        `${auction.currentPlayerId}:${auction.currentPlayerIndex}`
+      );
       return;
     }
 
@@ -1030,7 +1086,7 @@ export function LiveAuctionControlRoom({
     auction?.stateVersion,
     auction?.remainingSeconds,
     normalizedCode,
-    playSound,
+    playCountdownTickForSecond,
     stopCountdown,
     handleServerAuctionState,
     recoverSessionFromServer,
@@ -1092,12 +1148,11 @@ export function LiveAuctionControlRoom({
   useEffect(() => {
     if (!isSinglePlayerTimerActive || !auction?.currentPlayerId) return;
 
-    if (auction.remainingSeconds > 3) {
-      playSound('countdown-tick');
-      return;
-    }
     if (auction.remainingSeconds > 0) {
-      playSound('countdown-urgent');
+      playCountdownTickForSecond(
+        auction.remainingSeconds,
+        `${auction.currentPlayerId}:${auction.currentPlayerIndex}`
+      );
       return;
     }
 
@@ -1156,6 +1211,7 @@ export function LiveAuctionControlRoom({
     auction?.remainingSeconds,
     normalizedCode,
     playSound,
+    playCountdownTickForSecond,
     stopCountdown,
     handleServerAuctionState,
     showBanner,
@@ -1718,6 +1774,7 @@ export function LiveAuctionControlRoom({
           setSessionPlayers(res.session.players.map(mapSessionPlayerToUiPlayer));
         }
         handleServerAuctionState(res.auction);
+        playSound('lot-pass');
         showBanner('info', 'You passed on the current player.');
       } catch (err) {
         playSound('error');
@@ -1748,6 +1805,7 @@ export function LiveAuctionControlRoom({
               );
             }
             handleServerAuctionState(restRes.auction);
+            playSound('lot-pass');
             showBanner('info', 'You passed on the current player.');
           } catch (err) {
             playSound('error');
@@ -1762,6 +1820,7 @@ export function LiveAuctionControlRoom({
           playSound('error');
           showBanner('error', res.error);
         } else {
+          playSound('lot-pass');
           showBanner('info', 'You passed on the current player.');
         }
       } finally {
@@ -1772,7 +1831,7 @@ export function LiveAuctionControlRoom({
 
     // Demo Mode pass
     if (!userFranchiseId || auction.leadingFranchiseId === userFranchiseId) return;
-    playSound('selection');
+    playSound('lot-pass');
     const player =
       sessionPlayers.find((p) => p.id === auction.currentPlayerId) ??
       sessionPlayers[auction.currentPlayerIndex];
