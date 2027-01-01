@@ -118,7 +118,12 @@ export function resetDbPool(): void {
     globalForDb.__iplBidWarsPool = undefined;
     globalForDb.__iplBidWarsPoolUrl = undefined;
     globalForDb.__iplBidWarsDb = undefined;
-    void stalePool.end().catch(() => {});
+    // Defer closing the replaced pool so concurrent in-flight transactions do not
+    // fail with "Cannot use a pool after calling end on the pool".
+    const drainTimer = setTimeout(() => {
+      void stalePool.end().catch(() => {});
+    }, 15_000);
+    drainTimer.unref?.();
   }
 }
 
@@ -154,6 +159,14 @@ export function getDb(): AppDatabase {
     idleTimeoutMillis: globalForDb.__iplBidWarsPersistentPool ? 30_000 : 5_000,
     connectionTimeoutMillis: DB_CONNECTION_TIMEOUT_MS,
     allowExitOnIdle: true,
+  });
+  pool.on('connect', (client: { on: (event: string, listener: (err: unknown) => void) => unknown }) => {
+    client.on('error', (err: unknown) => {
+      console.warn(
+        '[db] Neon client connection error (will reset/retry):',
+        err instanceof Error ? err.message : 'Connection error'
+      );
+    });
   });
   pool.on('error', (err: unknown) => {
     console.error(
@@ -198,7 +211,13 @@ export async function runDbOperationWithMeta<T>(
           (info.classification.isWebSocketErrorEvent ||
             info.classification.pgCode === '57P01' ||
             info.classification.pgCode === '08006' ||
-            info.classification.pgCode === '08003')
+            info.classification.pgCode === '08003' ||
+            info.classification.sanitizedDetail
+              .toLowerCase()
+              .includes('not queryable') ||
+            info.classification.sanitizedDetail
+              .toLowerCase()
+              .includes('connection terminated'))
         ) {
           resetDbPool();
         }

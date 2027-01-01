@@ -350,6 +350,9 @@ export function classifyDbError(err: unknown): DbErrorClassification {
     combinedLower.includes('fetch failed') ||
     combinedLower.includes('error connecting to database') ||
     combinedLower.includes('connection terminated') ||
+    combinedLower.includes('client has encountered a connection error') ||
+    combinedLower.includes('cannot use a pool after calling end') ||
+    combinedLower.includes('not queryable') ||
     combinedLower.includes('socket hang up') ||
     combinedLower.includes('control plane request failed') ||
     combinedLower.includes('timed out') ||

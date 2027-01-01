@@ -887,9 +887,9 @@ function WaitingLobbyContent() {
       icon: <RefreshCw className="w-3.5 h-3.5 animate-spin" />,
     },
     reconnecting: {
-      label: 'RECONNECTING...',
-      color: 'bg-[#FFC94A]/15 border-[#FFC94A]/40 text-[#FFC94A]',
-      icon: <RefreshCw className="w-3.5 h-3.5 animate-spin" />,
+      label: 'LIVE HTTP SYNC',
+      color: 'bg-[#35C5E8]/15 border-[#35C5E8]/40 text-[#35C5E8]',
+      icon: <Wifi className="w-3.5 h-3.5" />,
     },
     disconnected: {
       label: 'LIVE HTTP SYNC',

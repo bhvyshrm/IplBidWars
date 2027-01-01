@@ -62,6 +62,7 @@ function extractErrorInfo(err: unknown): ExtractedErrorInfo {
       constraint?: unknown;
       table?: unknown;
       column?: unknown;
+      type?: unknown;
     };
   };
 
@@ -99,7 +100,11 @@ function extractErrorInfo(err: unknown): ExtractedErrorInfo {
       ? rec.cause.column
       : undefined;
   const isWebSocketErrorEvent =
-    rec.type === 'error' && !(err instanceof Error);
+    (rec.type === 'error' && !(err instanceof Error)) ||
+    (rec.cause !== null &&
+      typeof rec.cause === 'object' &&
+      rec.cause.type === 'error' &&
+      !(rec.cause instanceof Error));
 
   return {
     message,
@@ -133,7 +138,8 @@ function classifyInfrastructureError(
     return {
       status: 503,
       code: 'SERVER_CONFIG_ERROR',
-      error: 'Server session secret is not configured.',
+      error:
+        'Server session secret is not configured. Set SESSION_SECRET (16+ characters) in your deployment environment variables and redeploy.',
     };
   }
 

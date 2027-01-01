@@ -379,25 +379,16 @@ describe('Phase 17 — Storage Endpoint Hardening, UI No-Ack Resilience & Real D
         }
       }
 
-      // Verify LiveAuctionControlRoom routes all socket !res paths through handleSocketNoAck
+      // Verify LiveAuctionControlRoom falls back to authoritative REST APIs on all socket !res paths
       const controlRoomSrc = fs.readFileSync(
         path.join(rootDir, 'src/components/auction/LiveAuctionControlRoom.tsx'),
         'utf8'
       );
-      expect(controlRoomSrc).toContain('const handleSocketNoAck = useCallback');
-      expect(controlRoomSrc).toContain("handleSocketNoAck('placing your bid')");
-      expect(controlRoomSrc).toContain(
-        "handleSocketNoAck('passing on this player')"
-      );
-      expect(controlRoomSrc).toContain(
-        "handleSocketNoAck('advancing to the next player')"
-      );
-      expect(controlRoomSrc).toContain(
-        "handleSocketNoAck('re-auctioning this player')"
-      );
-      expect(controlRoomSrc).toContain(
-        "handleSocketNoAck(\n            wasPaused ? 'resuming the auction' : 'pausing the auction'"
-      );
+      expect(controlRoomSrc).toContain('await placeRoomBidApi(');
+      expect(controlRoomSrc).toContain('await passRoomLotApi(');
+      expect(controlRoomSrc).toContain('await nextRoomPlayerApi(');
+      expect(controlRoomSrc).toContain('await reauctionRoomLotApi(');
+      expect(controlRoomSrc).toContain('await pauseRoomAuctionApi(');
     });
 
     it('derives accurate results standings, records, unsold pool, and switched-franchise squads from real snapshots', () => {

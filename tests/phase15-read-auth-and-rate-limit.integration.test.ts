@@ -635,8 +635,8 @@ describe('Phase 15 (IBW-009 & IBW-010) — Read-Endpoint Auth & Rate-Limit Harde
         )
       );
 
-      // 4. GET /api/rooms/[code]/auction (60/min IP)
-      await expectEventuallyRateLimited(61, () =>
+      // 4. GET /api/rooms/[code]/auction (300/min IP, 90/min per participant for 1s HTTP Live Sync)
+      await expectEventuallyRateLimited(91, () =>
         getRoomAuctionRoute(
           new NextRequest(
             `http://localhost:3000/api/rooms/${host.room.code}/auction`,

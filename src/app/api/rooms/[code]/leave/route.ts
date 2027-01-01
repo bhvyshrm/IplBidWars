@@ -8,6 +8,7 @@ import { emitInternalRoomEvent } from '@/lib/realtime/internal-emit';
 import {
   getSessionTokenFromRequest,
   handleApiError,
+  isRequestHttps,
 } from '@/lib/api/route-helpers';
 import {
   enforceRequestKeyRateLimit,
@@ -48,7 +49,7 @@ export async function POST(
       roomClosed: result.roomClosed,
       room: result.room,
     });
-    clearRoomSessionCookie(response, code);
+    clearRoomSessionCookie(response, code, isRequestHttps(request));
     return response;
   } catch (err) {
     return handleApiError(err);

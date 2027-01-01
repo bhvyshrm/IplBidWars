@@ -13,7 +13,8 @@ export async function GET(
   context: { params: Promise<{ code: string }> }
 ) {
   try {
-    enforceRequestRateLimit(request, 'room-read', 60, 60_000);
+    // Supports 1.5s HTTP Live Sync lobby polling for multiple players behind a shared NAT IP
+    enforceRequestRateLimit(request, 'room-read', 300, 60_000);
     const { code } = await context.params;
     const sessionToken = getSessionTokenFromRequest(request, code);
     const result = await getRoomByCode(code, sessionToken);

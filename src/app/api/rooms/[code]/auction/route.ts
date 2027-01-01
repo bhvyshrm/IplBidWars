@@ -8,17 +8,30 @@ import {
   getSessionTokenFromRequest,
   handleApiError,
 } from '@/lib/api/route-helpers';
-import { enforceRequestRateLimit } from '@/lib/api/rate-limit';
+import {
+  enforceRequestKeyRateLimit,
+  enforceRequestRateLimit,
+} from '@/lib/api/rate-limit';
 
 export async function GET(
   request: NextRequest,
   context: { params: Promise<{ code: string }> }
 ) {
   try {
-    enforceRequestRateLimit(request, 'room-auction-read', 60, 60_000);
+    // Supports 1s HTTP Live Sync polling for multiple players behind a shared NAT IP
+    enforceRequestRateLimit(request, 'room-auction-read', 300, 60_000);
     const { code } = await context.params;
     const sessionToken = getSessionTokenFromRequest(request, code);
-    const { room } = await authenticateRoomParticipant(code, sessionToken);
+    const { room, participant } = await authenticateRoomParticipant(
+      code,
+      sessionToken
+    );
+    enforceRequestKeyRateLimit(
+      `room-auction-read:${room.code}:${participant.id}`,
+      90,
+      60_000,
+      'Too many auction sync requests. Please wait a moment before trying again.'
+    );
 
     let result = await getAuctionSessionByRoomCode(code);
     if (
