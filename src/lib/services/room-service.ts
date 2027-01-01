@@ -593,12 +593,26 @@ export async function verifyParticipantMembershipById(
 ): Promise<{ room: RoomRow; participant: ParticipantRow }> {
   return runDbOperation(
     async (db) => {
-      const [room] = await db.select().from(rooms).where(eq(rooms.id, roomId));
-      if (!room) {
+      const [row] = await db
+        .select({
+          room: rooms,
+          participant: participants,
+        })
+        .from(rooms)
+        .leftJoin(
+          participants,
+          and(
+            eq(participants.roomId, rooms.id),
+            eq(participants.id, participantId)
+          )
+        )
+        .where(eq(rooms.id, roomId));
+
+      if (!row?.room) {
         throw new RoomServiceError('ROOM_NOT_FOUND', 'Room not found.', 404);
       }
 
-      if (room.gameMode === 'single_player') {
+      if (row.room.gameMode === 'single_player') {
         throw new RoomServiceError(
           'SINGLE_PLAYER_ROOM',
           'Single-player sessions cannot be accessed through multiplayer sockets.',
@@ -606,14 +620,7 @@ export async function verifyParticipantMembershipById(
         );
       }
 
-      const [participant] = await db
-        .select()
-        .from(participants)
-        .where(
-          and(eq(participants.id, participantId), eq(participants.roomId, roomId))
-        );
-
-      if (!participant) {
+      if (!row.participant) {
         throw new RoomServiceError(
           'UNAUTHORIZED',
           'Participant is not a member of this room.',
@@ -621,7 +628,7 @@ export async function verifyParticipantMembershipById(
         );
       }
 
-      if (participant.participantStatus === 'left') {
+      if (row.participant.participantStatus === 'left') {
         throw new RoomServiceError(
           'FORBIDDEN',
           'You have left this auction room and can no longer access it.',
@@ -629,7 +636,7 @@ export async function verifyParticipantMembershipById(
         );
       }
 
-      return { room, participant };
+      return { room: row.room, participant: row.participant };
     },
     { operationName: 'verify-participant-membership' }
   );

@@ -78,6 +78,7 @@ interface InternalRoomAuction {
   catalog: Player[];
   catalogById: Map<string, Player>;
   interval: ReturnType<typeof setInterval> | null;
+  isTicking: boolean;
 }
 
 export function createInitialFranchisesFromRoom(
@@ -363,6 +364,7 @@ export class AuctionEngineManager {
       catalog,
       catalogById,
       interval: null,
+      isTicking: false,
     };
     this.rooms.set(room.id, entry);
     this.startTimerLoop(room.id);
@@ -1452,6 +1454,18 @@ export class AuctionEngineManager {
 
     if (nextSeconds === 0) {
       return this.withRoomLock(roomId, async () => {
+        // Re-check authoritative wall-clock expiry inside the lock so a bid
+        // that just committed isn't overwritten or falsely resolved.
+        const lockedExpiresAtMs = entry.state.timerExpiresAt
+          ? Date.parse(entry.state.timerExpiresAt)
+          : NaN;
+        if (!Number.isNaN(lockedExpiresAtMs) && Date.now() < lockedExpiresAtMs) {
+          entry.state.remainingSeconds = Math.max(
+            1,
+            Math.ceil((lockedExpiresAtMs - Date.now()) / 1000)
+          );
+          return { ticked: false, resolved: false, state: entry.state };
+        }
         if (entry.state.status !== 'ACTIVE' || entry.state.remainingSeconds > 0) {
           return { ticked: false, resolved: false, state: entry.state };
         }
@@ -1652,6 +1666,8 @@ export class AuctionEngineManager {
     if (!entry || entry.interval) return;
 
     entry.interval = setInterval(async () => {
+      if (entry.isTicking) return;
+      entry.isTicking = true;
       try {
         const result = await this.tickRoom(roomId);
         if (!result || !result.ticked) return;
@@ -1666,6 +1682,8 @@ export class AuctionEngineManager {
         }
       } catch (err) {
         console.error(`[auction-timer] Room ${roomId} tick failed:`, err);
+      } finally {
+        entry.isTicking = false;
       }
     }, 1000);
   }

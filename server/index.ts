@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
+import { configurePersistentDbPool } from '@/db';
 import { createRoomSocketServer } from './create-socket-server';
 
 // Load local env files when running standalone without external env injection
@@ -10,6 +11,8 @@ for (const envFile of ['.env', '.env.local']) {
     process.loadEnvFile(fullPath);
   }
 }
+
+configurePersistentDbPool();
 
 const port = Number(process.env.SOCKET_PORT || process.env.PORT || 4000);
 const httpServer = http.createServer();

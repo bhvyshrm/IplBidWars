@@ -49,12 +49,35 @@ test.describe('Multiplayer Real-Time Socket.IO E2E Flow', () => {
       const hostPage = await hostContext.newPage();
       const guestPage = await guestContext.newPage();
 
+      // Track runtime errors across both browser contexts
+      const runtimeErrors: string[] = [];
+      const attachErrorListeners = (page: typeof hostPage, label: string) => {
+        page.on('pageerror', (err) => {
+          runtimeErrors.push(`[${label} pageerror] ${err.message}`);
+        });
+        page.on('console', (msg) => {
+          if (msg.type() === 'error') {
+            runtimeErrors.push(`[${label} console.error] ${msg.text()}`);
+          }
+        });
+        page.on('response', (res) => {
+          if (res.status() >= 500) {
+            runtimeErrors.push(
+              `[${label} HTTP ${res.status()}] ${res.url()}`
+            );
+          }
+        });
+      };
+      attachErrorListeners(hostPage, 'host');
+      attachErrorListeners(guestPage, 'guest');
+
       // 1. Host creates room and pre-selects CSK
       await hostPage.goto('/rooms?tab=create');
       await hostPage.getByPlaceholder('e.g. AuctioneerPro').fill('HostE2E');
       await hostPage
         .getByPlaceholder('e.g. Premier Clash 2026')
         .fill('Playwright Derby');
+      await hostPage.getByRole('button', { name: '30s', exact: true }).click();
       await hostPage.getByRole('button', { name: /CSK/i }).first().click();
       await hostPage
         .getByRole('button', {
@@ -147,9 +170,16 @@ test.describe('Multiplayer Real-Time Socket.IO E2E Flow', () => {
         .first();
       await expect(guestReadyBtn).toBeEnabled({ timeout: 15_000 });
       await guestReadyBtn.click();
-      await expect(guestPage.locator('body')).toContainText(/2\/2 MANAGERS READY|READY FOR AUCTION \(LOCKED IN\)|NOT READY/i, {
-        timeout: 25_000,
-      });
+      await Promise.all([
+        expect(guestPage.locator('body')).toContainText(
+          /2\/2 MANAGERS READY|All participants ready \(2\/2\)/i,
+          { timeout: 25_000 }
+        ),
+        expect(hostPage.locator('body')).toContainText(
+          /2\/2 MANAGERS READY|All participants ready \(2\/2\)/i,
+          { timeout: 25_000 }
+        ),
+      ]);
 
       // 3. Host starts auction from Lobby
       const hostStartBtn = hostPage.getByTestId('host-start-auction-btn');
@@ -194,25 +224,177 @@ test.describe('Multiplayer Real-Time Socket.IO E2E Flow', () => {
         await hostBriefingBtn.click();
       }
 
-      // Wait until both host and guest reach live bidding
+      // Wait until both host and guest reach live bidding on Lot #1
       await Promise.all([
         expect(hostBidBtn).toBeVisible({ timeout: 45_000 }),
         expect(guestBidBtn).toBeVisible({ timeout: 45_000 }),
         expect(hostBidBtn).toBeEnabled({ timeout: 45_000 }),
+        expect(hostPage.locator('body')).toContainText(/LOT 1 OF \d+/i, {
+          timeout: 45_000,
+        }),
+        expect(guestPage.locator('body')).toContainText(/LOT 1 OF \d+/i, {
+          timeout: 45_000,
+        }),
       ]);
 
-      // 4. Host places opening bid -> Guest sees CSK leading in real time
-      await hostBidBtn.click();
-      await expect(guestPage.locator('body')).toContainText(/CSK/i, {
-        timeout: 15_000,
-      });
-      await expect(guestBidBtn).toBeEnabled({ timeout: 15_000 });
+      // 4. Host places opening bid -> both browsers see CSK leading and updated next bid in real time
+      const cskScoreboardOnHost = hostPage
+        .locator('button')
+        .filter({ hasText: /CSK\s*•\s*HostE2E/i })
+        .first();
+      const cskScoreboardOnGuest = guestPage
+        .locator('button')
+        .filter({ hasText: /CSK\s*•\s*HostE2E/i })
+        .first();
+      const miScoreboardOnHost = hostPage
+        .locator('button')
+        .filter({ hasText: /MI\s*•\s*GuestE2E/i })
+        .first();
+      const miScoreboardOnGuest = guestPage
+        .locator('button')
+        .filter({ hasText: /MI\s*•\s*GuestE2E/i })
+        .first();
 
-      // 5. Guest places counter-bid -> Host sees MI leading in real time
+      const openingBidText = (await hostBidBtn.innerText()).trim();
+      await hostBidBtn.click();
+      await Promise.all([
+        expect(cskScoreboardOnHost).toContainText(/LEADING/i, {
+          timeout: 20_000,
+        }),
+        expect(cskScoreboardOnGuest).toContainText(/LEADING/i, {
+          timeout: 20_000,
+        }),
+        expect(guestBidBtn).toBeEnabled({ timeout: 20_000 }),
+        expect(guestBidBtn).not.toHaveText(openingBidText, {
+          timeout: 20_000,
+        }),
+      ]);
+
+      // 5. Guest places counter-bid -> both browsers see MI leading and updated bid in real time
+      const counterBidText = (await guestBidBtn.innerText()).trim();
       await guestBidBtn.click();
-      await expect(hostPage.locator('body')).toContainText(/MI/i, {
+      await Promise.all([
+        expect(miScoreboardOnHost).toContainText(/LEADING/i, {
+          timeout: 20_000,
+        }),
+        expect(miScoreboardOnGuest).toContainText(/LEADING/i, {
+          timeout: 20_000,
+        }),
+        expect(hostBidBtn).not.toHaveText(counterBidText, {
+          timeout: 20_000,
+        }),
+      ]);
+
+      // 6. Pause & Resume sync across both browsers
+      const hostPauseBtn = hostPage.getByTitle('Pause Auction');
+      await expect(hostPauseBtn).toBeVisible({ timeout: 10_000 });
+      await hostPauseBtn.click();
+
+      const hostResumeBtn = hostPage.getByTitle('Resume Auction');
+      await Promise.all([
+        expect(hostResumeBtn).toBeVisible({ timeout: 15_000 }),
+        expect(hostPage.locator('body')).toContainText(/PAUSED/i, {
+          timeout: 15_000,
+        }),
+        expect(guestPage.locator('body')).toContainText(/PAUSED/i, {
+          timeout: 15_000,
+        }),
+      ]);
+
+      await hostResumeBtn.click();
+      await Promise.all([
+        expect(hostPauseBtn).toBeVisible({ timeout: 15_000 }),
+        expect(hostPage.locator('body')).toContainText(/ON THE BLOCK/i, {
+          timeout: 15_000,
+        }),
+        expect(guestPage.locator('body')).toContainText(/ON THE BLOCK/i, {
+          timeout: 15_000,
+        }),
+      ]);
+
+      // 7. Host passes while Guest (MI) leads -> Lot #1 resolves to SOLD on both screens
+      const hostPassBtn = hostPage
+        .getByRole('button', { name: /PASS \/ SKIP/i })
+        .first();
+      await expect(hostPassBtn).toBeEnabled({ timeout: 15_000 });
+      await hostPassBtn.click();
+
+      const hostSoldOverlay = hostPage.getByTestId('sold-spotlight-overlay');
+      const guestSoldOverlay = guestPage.getByTestId('sold-spotlight-overlay');
+      await Promise.all([
+        expect(hostSoldOverlay).toBeVisible({ timeout: 20_000 }),
+        expect(guestSoldOverlay).toBeVisible({ timeout: 20_000 }),
+        expect(hostSoldOverlay).toContainText(/SOLD!/i, { timeout: 20_000 }),
+        expect(guestSoldOverlay).toContainText(/SOLD!/i, { timeout: 20_000 }),
+      ]);
+
+      // Verify deducted purse matches on both screens and is less than starting ₹100 Cr
+      const hostSoldPurseText = await hostPage
+        .getByTestId('sold-spotlight-purse')
+        .innerText();
+      const guestSoldPurseText = await guestPage
+        .getByTestId('sold-spotlight-purse')
+        .innerText();
+      expect(hostSoldPurseText).toMatch(/MI Purse Left/i);
+      expect(guestSoldPurseText).toEqual(hostSoldPurseText);
+      expect(hostSoldPurseText).not.toContain('₹100 Cr');
+      const purseMatch = hostSoldPurseText.match(/₹[\d.]+\s*(?:Cr|L)/i);
+      expect(purseMatch, `Expected formatted purse in "${hostSoldPurseText}"`).not.toBeNull();
+      const expectedMiPurse = purseMatch![0];
+
+      // 8. Advance to Lot #2 (auto-advance via Next Player after 5s spotlight, or click fallback button if shown)
+      await Promise.all([
+        expect(hostPage.locator('body')).toContainText(/LOT 2 OF \d+/i, {
+          timeout: 30_000,
+        }),
+        expect(guestPage.locator('body')).toContainText(/LOT 2 OF \d+/i, {
+          timeout: 30_000,
+        }),
+      ]);
+
+      // Verify MI squad count (1/25) and deducted purse on both screens
+      await Promise.all([
+        expect(miScoreboardOnHost).toContainText(/1\/25/, { timeout: 15_000 }),
+        expect(miScoreboardOnHost).toContainText(expectedMiPurse, {
+          timeout: 15_000,
+        }),
+        expect(guestPage.getByTestId('my-franchise-panel')).toContainText(
+          /1\s*\/\s*25/,
+          { timeout: 15_000 }
+        ),
+        expect(guestPage.getByTestId('my-franchise-panel')).toContainText(
+          expectedMiPurse,
+          { timeout: 15_000 }
+        ),
+      ]);
+
+      // 9. Mid-auction browser reload sync on Guest
+      await guestPage.reload({ waitUntil: 'domcontentloaded' });
+      await expect(guestPage).toHaveURL(new RegExp(`/auction/${roomCode}`), {
         timeout: 15_000,
       });
+      await Promise.all([
+        expect(guestPage.locator('body')).toContainText(/LOT 2 OF \d+/i, {
+          timeout: 25_000,
+        }),
+        expect(guestPage.getByTestId('my-franchise-panel')).toContainText(
+          /1\s*\/\s*25/,
+          { timeout: 25_000 }
+        ),
+        expect(guestPage.getByTestId('my-franchise-panel')).toContainText(
+          expectedMiPurse,
+          { timeout: 25_000 }
+        ),
+        expect(guestPage.getByTestId('desktop-bid-btn')).toBeVisible({
+          timeout: 25_000,
+        }),
+      ]);
+
+      // 10. Runtime error audit (0 console.error, 0 pageerror, 0 HTTP 5xx)
+      expect(
+        runtimeErrors,
+        `Unexpected browser/network errors:\n${runtimeErrors.join('\n')}`
+      ).toEqual([]);
     } finally {
       await hostContext.close();
       await guestContext.close();

@@ -156,6 +156,7 @@ export function extractDbErrorDetails(err: unknown): {
       code?: unknown;
       status?: unknown;
       statusCode?: unknown;
+      type?: unknown;
     };
   };
 
@@ -184,7 +185,12 @@ export function extractDbErrorDetails(err: unknown): {
       ? rec.cause.statusCode
       : null;
 
-  const isWebSocketErrorEvent = rec.type === 'error' && !(err instanceof Error);
+  const isWebSocketErrorEvent =
+    (rec.type === 'error' && !(err instanceof Error)) ||
+    (rec.cause !== null &&
+      typeof rec.cause === 'object' &&
+      rec.cause.type === 'error' &&
+      !(rec.cause instanceof Error));
 
   return {
     message,

@@ -35,6 +35,11 @@ export default defineConfig({
           url: 'http://127.0.0.1:4000/health',
           reuseExistingServer: !process.env.CI,
           timeout: 30_000,
+          env: {
+            CORS_ORIGIN:
+              process.env.CORS_ORIGIN ||
+              'http://127.0.0.1:3000,http://localhost:3000',
+          },
         },
         {
           command: 'npm run start -- -H 127.0.0.1 -p 3000',

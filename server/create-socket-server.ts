@@ -591,12 +591,15 @@ export function createRoomSocketServer(
     }
   }
 
-  io.on('connection', async (socket) => {
+  io.on('connection', (socket) => {
     const { roomId, participantId, roomCode } = socket.data;
     const channel = getRoomChannel(roomId);
     const key = presenceKey(roomId, participantId);
 
-    await socket.join(channel);
+    // Join room synchronously (in-memory adapter resolves immediately) and register
+    // all event handlers BEFORE any async DB await so early client emits (room:sync,
+    // room:acknowledge_rules, auction:place_bid, disconnect) are never dropped.
+    const joinPromise = Promise.resolve(socket.join(channel));
 
     let socketsForUser = activeSockets.get(key);
     const wasOffline = !socketsForUser || socketsForUser.size === 0;
@@ -607,45 +610,6 @@ export function createRoomSocketServer(
     socketsForUser.add(socket.id);
     // Cancel any pending host-disconnect transfer immediately if the host reconnected
     cancelHostDisconnectTimer(roomId, participantId);
-
-    try {
-      const updatedRoom = await setParticipantPresence(roomId, participantId, true);
-      if (updatedRoom) {
-        socket.emit('room:state', { room: updatedRoom });
-        socket.to(channel).emit('participant:presence', {
-          participantId,
-          isOnline: true,
-          room: updatedRoom,
-        });
-
-        if (
-          updatedRoom.status === 'starting' ||
-          updatedRoom.status === 'completed'
-        ) {
-          const session = await getAuctionSessionByRoomId(roomId);
-          const auction = auctionEngine.ensureRoomAuction(updatedRoom, session);
-          if (wasOffline) {
-            const p = updatedRoom.participants.find(
-              (item) => item.id === participantId
-            );
-            if (p) {
-              auctionEngine.recordParticipantEvent(
-                roomId,
-                'PARTICIPANT_RECONNECTED',
-                p.displayName,
-                p.selectedFranchise
-              );
-            }
-          }
-          socket.emit('auction:state', { auction });
-          if (wasOffline) {
-            socket.to(channel).emit('auction:state', { auction });
-          }
-        }
-      }
-    } catch (err) {
-      console.error('[socket] Presence connect update failed:', err);
-    }
 
     socket.on('room:sync', async (ack) => {
       await runAction(socket, ack, async () => {
@@ -1088,6 +1052,74 @@ export function createRoomSocketServer(
         console.error('[socket] Presence disconnect update failed:', err);
       }
     });
+
+    // Mark participant online and broadcast initial state asynchronously after handlers are bound
+    void (async () => {
+      try {
+        await joinPromise;
+        if (
+          isClosing ||
+          socket.disconnected ||
+          !activeSockets.get(key)?.has(socket.id)
+        ) {
+          return;
+        }
+        const updatedRoom = await setParticipantPresence(
+          roomId,
+          participantId,
+          true
+        );
+        if (
+          !updatedRoom ||
+          isClosing ||
+          socket.disconnected ||
+          !activeSockets.get(key)?.has(socket.id)
+        ) {
+          return;
+        }
+
+        socket.emit('room:state', { room: updatedRoom });
+        socket.to(channel).emit('participant:presence', {
+          participantId,
+          isOnline: true,
+          room: updatedRoom,
+        });
+
+        if (
+          updatedRoom.status === 'starting' ||
+          updatedRoom.status === 'completed'
+        ) {
+          const session = await getAuctionSessionByRoomId(roomId);
+          if (
+            isClosing ||
+            socket.disconnected ||
+            !activeSockets.get(key)?.has(socket.id)
+          ) {
+            return;
+          }
+          const auction = auctionEngine.ensureRoomAuction(updatedRoom, session);
+          if (wasOffline) {
+            const p = updatedRoom.participants.find(
+              (item) => item.id === participantId
+            );
+            if (p) {
+              auctionEngine.recordParticipantEvent(
+                roomId,
+                'PARTICIPANT_RECONNECTED',
+                p.displayName,
+                p.selectedFranchise
+              );
+            }
+          }
+          socket.emit('auction:state', { auction });
+          if (wasOffline) {
+            socket.to(channel).emit('auction:state', { auction });
+          }
+        }
+      } catch (err) {
+        console.error('[socket] Presence connect update failed:', err);
+      }
+    })();
   });
 
   return io;

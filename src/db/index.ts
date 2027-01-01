@@ -20,6 +20,7 @@ const globalForDb = globalThis as unknown as {
   __iplBidWarsDb?: AppDatabase;
   __iplBidWarsTestDb?: AppDatabase | null;
   __iplBidWarsTransportConfigured?: boolean;
+  __iplBidWarsPersistentPool?: boolean;
 };
 
 function createBoundedFetch(): typeof fetch {
@@ -67,9 +68,10 @@ function createBoundedFetch(): typeof fetch {
 }
 
 function configureNeonTransport(): void {
-  // Route single non-transactional queries via stateless HTTP fetch so read endpoints
-  // avoid WebSocket setup overhead or stale frozen-container sockets in serverless.
-  neonConfig.poolQueryViaFetch = true;
+  // Route single non-transactional queries via stateless HTTP fetch in serverless
+  // environments to avoid WebSocket setup overhead / stale frozen sockets, while
+  // letting the persistent Socket.IO server reuse a warm pooled WebSocket connection.
+  neonConfig.poolQueryViaFetch = !globalForDb.__iplBidWarsPersistentPool;
   if (!globalForDb.__iplBidWarsTransportConfigured) {
     neonConfig.fetchFunction = createBoundedFetch();
     globalForDb.__iplBidWarsTransportConfigured = true;
@@ -94,6 +96,17 @@ function configureNeonTransport(): void {
   } catch {
     // No fallback WebSocket constructor available; Neon fetch queries still work.
   }
+}
+
+/**
+ * Switches Neon Pool transport to persistent WebSocket pooling for long-running
+ * server processes (e.g. `server/index.ts`), avoiding per-query HTTP round-trip
+ * overhead while preserving automatic pool reset on transient socket errors.
+ */
+export function configurePersistentDbPool(): void {
+  globalForDb.__iplBidWarsPersistentPool = true;
+  neonConfig.poolQueryViaFetch = false;
+  resetDbPool();
 }
 
 /**
@@ -138,7 +151,7 @@ export function getDb(): AppDatabase {
   const pool = new Pool({
     connectionString,
     max: 5,
-    idleTimeoutMillis: 5_000,
+    idleTimeoutMillis: globalForDb.__iplBidWarsPersistentPool ? 30_000 : 5_000,
     connectionTimeoutMillis: DB_CONNECTION_TIMEOUT_MS,
     allowExitOnIdle: true,
   });
