@@ -1,26 +1,18 @@
-'use client';
+import { redirect } from 'next/navigation';
 
-import React, { Suspense } from 'react';
-import { useSearchParams } from 'next/navigation';
-import { LiveAuctionControlRoom } from '@/components/auction/LiveAuctionControlRoom';
-
-function DemoAuctionContent() {
-  const searchParams = useSearchParams();
-  const initialSetCode = searchParams?.get('set')?.toUpperCase() || undefined;
-
-  return (
-    <LiveAuctionControlRoom
-      initialRoomCode="BID2026"
-      mode="demo"
-      initialSetCode={initialSetCode}
-    />
-  );
+interface DemoAuctionPageProps {
+  searchParams: Promise<{ set?: string | string[] }>;
 }
 
-export default function DemoAuctionPage() {
-  return (
-    <Suspense fallback={<div className="min-h-screen bg-[#081529]" />}>
-      <DemoAuctionContent />
-    </Suspense>
-  );
+export default async function DemoAuctionPage({
+  searchParams,
+}: DemoAuctionPageProps) {
+  const params = await searchParams;
+  const rawSet = Array.isArray(params?.set) ? params.set[0] : params?.set;
+  const cleanSet = rawSet?.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+  if (cleanSet) {
+    redirect(`/single-player?set=${encodeURIComponent(cleanSet)}`);
+  }
+  redirect('/single-player');
 }

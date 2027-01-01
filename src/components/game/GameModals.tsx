@@ -393,33 +393,33 @@ export function SetupRoomModal({ isOpen, onClose }: SetupRoomModalProps) {
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 animate-in fade-in duration-200">
       <div className="fixed inset-0 bg-[#071B35]/90 backdrop-blur-md" onClick={handleClose} />
 
-      <div className="relative w-full sm:max-w-2xl game-card-elevated rounded-t-3xl sm:rounded-3xl p-5 sm:p-7 z-10 text-left border-t-2 sm:border-2 border-[#B8F34A]/60 shadow-[0_20px_70px_rgba(0,0,0,0.9)] max-h-[92dvh] overflow-y-auto pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+      <div className="relative w-full sm:max-w-2xl game-card-elevated rounded-t-3xl sm:rounded-3xl p-6 sm:p-8 z-10 text-left border-t-2 sm:border-2 border-[#B8F34A]/60 shadow-[0_20px_70px_rgba(0,0,0,0.9)] max-h-[92dvh] overflow-y-auto pb-[max(1.5rem,env(safe-area-inset-bottom))]">
         {/* Close Button */}
         <button
           type="button"
           onClick={handleClose}
           onMouseEnter={handleHover}
-          className="absolute top-4 right-4 w-9 h-9 rounded-xl bg-[#071B35] border border-white/20 flex items-center justify-center text-white/70 hover:text-white hover:border-[#FF8138] transition-colors cursor-pointer"
+          className="absolute top-5 right-5 w-9 h-9 rounded-xl bg-[#071B35] border border-white/20 flex items-center justify-center text-white/70 hover:text-white hover:border-[#FF8138] transition-colors cursor-pointer"
         >
           <X className="w-5 h-5" />
         </button>
 
         {/* Modal Header */}
-        <div className="flex items-center gap-2 mb-1">
+        <div className="flex items-center gap-2 mb-1.5">
           <span className="w-2.5 h-2.5 rounded-full bg-[#B8F34A] animate-ping" />
           <span className="font-game text-xs font-black tracking-widest text-[#B8F34A] uppercase">
             MULTIPLAYER SETUP
           </span>
         </div>
-        <h3 className="font-display text-4xl sm:text-5xl text-white tracking-wide uppercase leading-none mb-1">
+        <h3 className="font-display text-4xl sm:text-5xl text-white tracking-wide uppercase leading-none mb-2">
           CREATE OR JOIN ROOM
         </h3>
-        <p className="text-xs sm:text-sm text-[#35C5E8] font-medium mb-4">
+        <p className="text-xs sm:text-sm text-[#35C5E8] font-medium mb-6 leading-relaxed">
           Enter your username, join the lobby, review player sets &amp; auction rules, and launch when ready.
         </p>
 
         {/* Mode Toggle (Create vs Join) */}
-        <div className="grid grid-cols-2 gap-2 p-1.5 bg-[#071B35] rounded-2xl border border-white/15 mb-4">
+        <div className="grid grid-cols-2 gap-2 p-1.5 bg-[#071B35] rounded-2xl border border-white/15 mb-6">
           <button
             type="button"
             onClick={() => handleToggleMode('create')}
@@ -458,12 +458,12 @@ export function SetupRoomModal({ isOpen, onClose }: SetupRoomModalProps) {
           </div>
         )}
 
-        <form onSubmit={handleEnterLobby} className="space-y-4">
+        <form onSubmit={handleEnterLobby} className="space-y-5">
           {/* Form Inputs Grid */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {/* Player Tag */}
             <div>
-              <label className="block font-game text-[11px] font-black uppercase text-white/70 mb-1 tracking-wider">
+              <label className="block font-game text-[11px] font-black uppercase text-white/70 mb-1.5 tracking-wider">
                 YOUR USERNAME
               </label>
               <input
@@ -527,7 +527,7 @@ export function SetupRoomModal({ isOpen, onClose }: SetupRoomModalProps) {
                 </span>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 max-h-48 overflow-y-auto p-1 bg-[#071B35]/70 rounded-2xl border border-white/15">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 max-h-52 overflow-y-auto p-2 bg-[#071B35]/70 rounded-2xl border border-white/15">
                 {FRANCHISE_CATALOG.map((f) => {
                   const isSelected = f.id === selectedFranchiseId;
                   return (
@@ -593,7 +593,7 @@ export function SetupRoomModal({ isOpen, onClose }: SetupRoomModalProps) {
           </button>
         </form>
 
-        <div className="mt-4 pt-3 border-t border-white/10 flex flex-wrap items-center justify-between gap-2 text-xs font-game text-white/60">
+        <div className="mt-6 pt-4 border-t border-white/10 flex flex-wrap items-center justify-between gap-3 text-xs font-game text-white/60">
           <Link
             href="/rooms"
             onClick={onClose}
@@ -602,11 +602,11 @@ export function SetupRoomModal({ isOpen, onClose }: SetupRoomModalProps) {
             Advanced Room Settings →
           </Link>
           <Link
-            href="/auction/demo"
+            href="/single-player"
             onClick={onClose}
             className="text-[#FFC94A] hover:underline font-bold"
           >
-            Practice Solo Demo →
+            Play vs AI →
           </Link>
         </div>
       </div>

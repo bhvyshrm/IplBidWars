@@ -162,13 +162,13 @@ export default function HomePage() {
       {/* ===================================================== */}
       {/* MOBILE & TABLET PORTRAIT HOME (< lg)                  */}
       {/* ===================================================== */}
-      <main className="lg:hidden relative z-10 flex-1 w-full max-w-xl md:max-w-2xl mx-auto px-3.5 xs:px-4 py-4 flex flex-col justify-between gap-4">
+      <main className="lg:hidden relative z-10 flex-1 w-full max-w-xl md:max-w-2xl mx-auto px-4 xs:px-5 py-6 flex flex-col justify-between gap-6">
         {/* Hero Block */}
         <section
           aria-label="Game Hero"
-          className="text-center flex flex-col items-center pt-1"
+          className="text-center flex flex-col items-center pt-2"
         >
-          <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-[#071B35]/90 border border-[#B8F34A]/50 mb-2">
+          <div className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-[#071B35]/90 border border-[#B8F34A]/50 mb-3">
             <span className="w-2 h-2 rounded-full bg-[#B8F34A] animate-pulse" />
             <span className="font-game font-black text-[10px] xs:text-[11px] tracking-[0.18em] text-[#B8F34A] uppercase">
               BUILD. BID. DOMINATE.
@@ -179,11 +179,11 @@ export default function HomePage() {
             IPL BID <span className="text-[#B8F34A]">WARS</span>
           </h1>
 
-          <p className="text-xs sm:text-sm text-white/80 font-medium mt-1.5 max-w-xs sm:max-w-md">
+          <p className="text-xs sm:text-sm text-white/80 font-medium mt-2.5 max-w-xs sm:max-w-md leading-relaxed">
             Build your dream squad through strategic bidding.
           </p>
 
-          <div className="my-2 w-full">
+          <div className="my-3.5 w-full">
             <HeroAuctionIllustration compact />
           </div>
 
@@ -192,7 +192,7 @@ export default function HomePage() {
             type="button"
             onClick={handlePlayNow}
             data-testid="mobile-play-now-btn"
-            className="arcade-btn arcade-btn-green w-full min-h-[52px] py-3.5 px-6 text-base xs:text-lg tracking-wider flex items-center justify-center gap-2.5 shadow-[0_6px_0_#5E9911,0_14px_28px_rgba(184,243,74,0.35)]"
+            className="arcade-btn arcade-btn-green w-full min-h-[54px] py-3.5 px-6 text-base xs:text-lg tracking-wider flex items-center justify-center gap-2.5 shadow-[0_6px_0_#5E9911,0_14px_28px_rgba(184,243,74,0.35)]"
           >
             <Play className="w-5 h-5 fill-[#071B35] text-[#071B35]" />
             <span>PLAY NOW</span>
@@ -200,7 +200,7 @@ export default function HomePage() {
         </section>
 
         {/* Two Vertically Stacked Game Modes (2-col on md tablet) */}
-        <section aria-label="Game Modes" className="grid grid-cols-1 md:grid-cols-2 gap-2.5 md:gap-3.5">
+        <section aria-label="Game Modes" className="grid grid-cols-1 md:grid-cols-2 gap-3.5 md:gap-4">
           <Link
             href="/single-player"
             onClick={() => {
@@ -296,14 +296,14 @@ export default function HomePage() {
       {/* ===================================================== */}
       {/* DESKTOP HOME LAYOUT (lg+)                             */}
       {/* ===================================================== */}
-      <main className="hidden lg:flex relative z-10 flex-1 w-full max-w-6xl mx-auto px-8 py-8 flex-col justify-center gap-7">
-        {/* Structured Main Hero: Left Copy + CTA, Right Original Illustration */}
+      <main className="hidden lg:flex relative z-10 flex-1 w-full max-w-6xl mx-auto px-8 py-12 flex-col justify-center gap-10">
+        {/* Structured Main Hero: Left Copy + Two Clear Primary CTAs, Right Original Illustration */}
         <section
           aria-label="Desktop Hero"
-          className="grid grid-cols-12 gap-8 items-center"
+          className="grid grid-cols-12 gap-10 items-center"
         >
-          <div className="col-span-7 space-y-4 text-left">
-            <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-[#071B35]/90 border border-[#B8F34A]/50">
+          <div className="col-span-7 space-y-5 text-left">
+            <div className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-[#071B35]/90 border border-[#B8F34A]/50">
               <span className="w-2 h-2 rounded-full bg-[#B8F34A] animate-pulse" />
               <span className="font-game font-black text-xs tracking-[0.22em] text-[#B8F34A] uppercase">
                 BUILD. BID. DOMINATE.
@@ -318,27 +318,29 @@ export default function HomePage() {
               Build your dream squad through strategic bidding. Manage a ₹100 Cr purse, outwit rival franchises, and dominate the hammer.
             </p>
 
-            <div className="flex items-center gap-3 pt-1">
+            <div className="flex flex-wrap items-center gap-4 pt-2">
               <button
                 type="button"
-                onClick={handlePlayNow}
+                onClick={handleOpenFriendsSetup}
                 data-testid="desktop-play-now-btn"
-                className="arcade-btn arcade-btn-green px-8 py-4 text-lg tracking-wider flex items-center gap-2.5 shadow-[0_7px_0_#5E9911,0_16px_32px_rgba(184,243,74,0.4)]"
+                className="arcade-btn arcade-btn-green px-8 py-4 text-base xl:text-lg tracking-wider flex items-center gap-2.5 shadow-[0_7px_0_#5E9911,0_16px_32px_rgba(184,243,74,0.4)]"
               >
-                <Play className="w-5 h-5 fill-[#071B35] text-[#071B35]" />
-                <span>PLAY NOW</span>
+                <Users className="w-5 h-5 text-[#071B35]" />
+                <span>PLAY MULTIPLAYER</span>
                 <ArrowRight className="w-5 h-5 text-[#071B35]" />
               </button>
 
               <Link
-                href="/auction/demo"
+                href="/single-player"
                 onClick={() => {
                   unlockAudio();
                   playSound('button-click');
+                  playMusic('main-menu');
                 }}
-                className="arcade-btn arcade-btn-dark px-5 py-4 text-sm text-[#35C5E8] border-[#35C5E8]/40 hover:border-[#35C5E8]"
+                className="arcade-btn arcade-btn-orange px-7 py-4 text-base xl:text-lg tracking-wider flex items-center gap-2.5"
               >
-                SOLO PRACTICE DEMO
+                <Bot className="w-5 h-5 text-[#071B35]" />
+                <span>PLAY VS AI</span>
               </Link>
             </div>
           </div>
@@ -351,10 +353,10 @@ export default function HomePage() {
         {/* Game Mode Section: Two Distinct Cards */}
         <section
           aria-label="Game Mode Selection"
-          className="grid grid-cols-2 gap-5"
+          className="grid grid-cols-2 gap-6"
         >
           {/* A. PLAY AGAINST COMPUTER */}
-          <div className="game-card-elevated p-6 border-2 border-[#FF8138]/55 flex flex-col justify-between gap-4 hover:border-[#FF8138] transition-colors">
+          <div className="game-card-elevated p-7 border-2 border-[#FF8138]/55 flex flex-col justify-between gap-5 hover:border-[#FF8138] transition-colors">
             <div className="flex items-start justify-between gap-4">
               <div className="flex items-center gap-3.5">
                 <div className="w-12 h-12 rounded-2xl bg-[#FF8138]/18 border border-[#FF8138]/50 flex items-center justify-center shrink-0">
@@ -394,7 +396,7 @@ export default function HomePage() {
           </div>
 
           {/* B. PLAY WITH FRIENDS */}
-          <div className="game-card-elevated p-6 border-2 border-[#35C5E8]/55 flex flex-col justify-between gap-4 hover:border-[#35C5E8] transition-colors">
+          <div className="game-card-elevated p-7 border-2 border-[#35C5E8]/55 flex flex-col justify-between gap-5 hover:border-[#35C5E8] transition-colors">
             <div className="flex items-start justify-between gap-4">
               <div className="flex items-center gap-3.5">
                 <div className="w-12 h-12 rounded-2xl bg-[#35C5E8]/18 border border-[#35C5E8]/50 flex items-center justify-center shrink-0">
@@ -447,7 +449,7 @@ export default function HomePage() {
         {/* Additional Options Bar */}
         <section
           aria-label="Additional Options"
-          className="flex flex-wrap items-center justify-center gap-3 pt-1"
+          className="flex flex-wrap items-center justify-center gap-3.5 pt-2"
         >
           <button
             type="button"
@@ -572,30 +574,6 @@ export default function HomePage() {
             </div>
             <ArrowRight className="w-5 h-5 text-[#35C5E8] shrink-0" />
           </button>
-
-          <Link
-            href="/auction/demo"
-            onClick={() => {
-              playSound('button-click');
-              setShowPlayChooser(false);
-            }}
-            className="flex items-center justify-between gap-3 p-3.5 rounded-2xl bg-[#0B1E38]/70 border border-white/15 hover:border-[#B8F34A]/50 transition-all"
-          >
-            <div className="flex items-center gap-3">
-              <div className="w-9 h-9 rounded-xl bg-[#B8F34A]/15 border border-[#B8F34A]/40 flex items-center justify-center shrink-0">
-                <Gavel className="w-4 h-4 text-[#B8F34A]" />
-              </div>
-              <div>
-                <h3 className="font-game font-bold text-xs text-white uppercase">
-                  Quick Interactive Demo
-                </h3>
-                <p className="text-[11px] text-white/60">
-                  Practice bidding mechanics solo
-                </p>
-              </div>
-            </div>
-            <ArrowRight className="w-4 h-4 text-[#B8F34A] shrink-0" />
-          </Link>
         </div>
       </BottomSheet>
 

@@ -58,7 +58,7 @@ export function WelcomeStep({
   const diffMeta = DIFFICULTY_MODE_DETAILS[diffKey] ?? DIFFICULTY_MODE_DETAILS.medium;
 
   const auctionModeShort = isDemo
-    ? 'Practice Demo'
+    ? 'Play vs AI'
     : isSinglePlayer
     ? 'Solo Career'
     : 'Live Multiplayer';

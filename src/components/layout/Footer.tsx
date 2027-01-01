@@ -39,10 +39,10 @@ export function Footer() {
               About
             </Link>
             <Link href="/rooms" className="hover:text-[#C7F36B] transition-colors">
-              Rooms Lobby
+              Multiplayer
             </Link>
-            <Link href="/auction/demo" className="text-[#FF9F43] hover:text-[#C7F36B] transition-colors">
-              Demo Auction
+            <Link href="/single-player" className="text-[#FF9F43] hover:text-[#C7F36B] transition-colors">
+              Play vs AI
             </Link>
             <Link href="/admin/players" className="hover:text-[#C7F36B] transition-colors">
               Player Pool

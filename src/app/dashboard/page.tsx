@@ -315,20 +315,6 @@ export default function DashboardPage() {
             </div>
 
             <div className="bg-[#101520] border border-[#1E2838] rounded-2xl p-5">
-              <h3 className="text-base font-bold text-white mb-1">
-                Interactive Practice Demo
-              </h3>
-              <p className="text-xs text-slate-400 mb-4 leading-relaxed">
-                Explore bidding controls locally without creating a room.
-              </p>
-              <Link href="/auction/demo">
-                <Button fullWidth size="sm" variant="outline">
-                  Launch Practice Demo
-                </Button>
-              </Link>
-            </div>
-
-            <div className="bg-[#101520] border border-[#1E2838] rounded-2xl p-5">
               <div className="flex items-center gap-2 mb-1">
                 <Layers className="w-4 h-4 text-[#CCFF00]" />
                 <h3 className="text-base font-bold text-white">

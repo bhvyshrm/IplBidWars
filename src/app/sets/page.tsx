@@ -63,7 +63,7 @@ function SetsPageContent() {
     if (roomCode) {
       router.push(`/auction/${roomCode}`);
     } else {
-      router.push(`/auction/demo?set=${encodeURIComponent(setCode)}`);
+      router.push(`/single-player?set=${encodeURIComponent(setCode)}`);
     }
   };
 

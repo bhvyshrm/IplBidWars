@@ -3,7 +3,7 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Gavel, Menu, X, Sparkles, Swords, Layers } from 'lucide-react';
+import { Gavel, Menu, X, Sparkles, Bot, Layers } from 'lucide-react';
 import { Button } from '@/components/ui/Button';
 import { AudioControlPill } from '@/components/audio/AudioControlPill';
 
@@ -12,7 +12,7 @@ interface TopNavigationProps {
   showDemoBadge?: boolean;
 }
 
-export function TopNavigation({ showDemoBadge = true }: TopNavigationProps) {
+export function TopNavigation({}: TopNavigationProps) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const pathname = usePathname();
 
@@ -31,11 +31,6 @@ export function TopNavigation({ showDemoBadge = true }: TopNavigationProps) {
               <span className="font-black tracking-tight text-[#F8FAFC] text-base sm:text-lg group-hover:text-[#C7F36B] transition-colors uppercase">
                 IPL BID WARS
               </span>
-              {showDemoBadge && (
-                <span className="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-[#C7F36B]/15 text-[#C7F36B] border border-[#C7F36B]/30 tracking-wider uppercase hidden sm:inline-block">
-                  DEMO
-                </span>
-              )}
             </div>
             <p className="text-[9px] uppercase tracking-widest text-[#929BAA] font-mono font-bold leading-none hidden sm:block">
               BUILD. BID. DOMINATE.
@@ -80,16 +75,16 @@ export function TopNavigation({ showDemoBadge = true }: TopNavigationProps) {
               pathname?.startsWith('/rooms') ? 'text-[#C7F36B]' : 'text-[#929BAA] hover:text-[#F8FAFC]'
             }`}
           >
-            <span>Rooms</span>
+            <span>Multiplayer</span>
           </Link>
           <Link
-            href="/auction/demo"
+            href="/single-player"
             className={`text-xs font-bold tracking-wider uppercase transition-colors flex items-center gap-1.5 ${
-              pathname === '/auction/demo' ? 'text-[#C7F36B]' : 'text-[#929BAA] hover:text-[#F8FAFC]'
+              pathname?.startsWith('/single-player') ? 'text-[#C7F36B]' : 'text-[#929BAA] hover:text-[#F8FAFC]'
             }`}
           >
-            <Swords className="w-3.5 h-3.5 text-[#FF9F43]" />
-            <span>Practice Demo</span>
+            <Bot className="w-3.5 h-3.5 text-[#FF9F43]" />
+            <span>Play vs AI</span>
           </Link>
         </nav>
 
@@ -173,16 +168,16 @@ export function TopNavigation({ showDemoBadge = true }: TopNavigationProps) {
               pathname?.startsWith('/rooms') ? 'text-[#C7F36B]' : 'text-[#F8FAFC] hover:text-[#C7F36B]'
             }`}
           >
-            Lobby & Rooms
+            Multiplayer
           </Link>
           <Link
-            href="/auction/demo"
+            href="/single-player"
             onClick={() => setMobileMenuOpen(false)}
             className={`block py-2 text-sm font-bold uppercase tracking-wider transition-colors ${
-              pathname?.startsWith('/auction') ? 'text-[#C7F36B]' : 'text-[#F8FAFC] hover:text-[#C7F36B]'
+              pathname?.startsWith('/single-player') ? 'text-[#C7F36B]' : 'text-[#F8FAFC] hover:text-[#C7F36B]'
             }`}
           >
-            Live Auction Demo
+            Play vs AI
           </Link>
 
           <div className="pt-2 border-t border-[#242D3D]">

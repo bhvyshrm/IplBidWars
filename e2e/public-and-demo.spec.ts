@@ -57,57 +57,17 @@ test.describe('Public Pages & Interactive Demo Flow', () => {
     await expect(page.getByPlaceholder('Enter room code')).toBeVisible();
   });
 
-  test('/auction/demo completes onboarding, enters live bidding, and updates bid in DOM', async ({
+  test('/auction/demo redirects cleanly to /single-player (preserving optional ?set=)', async ({
     page,
   }) => {
     await page.goto('/auction/demo');
+    await expect(page).toHaveURL(/\/single-player$/, { timeout: 15_000 });
+    await expect(page.getByRole('heading').first()).toBeVisible();
+    await expect(page.locator('body')).toContainText(/AI|Franchise/i);
 
-    // Demo onboarding: username, franchise, rules checkbox, ready button
-    await page
-      .getByPlaceholder('Enter your display username')
-      .fill('DemoTester');
-    await page.getByRole('button', { name: /CSK/i }).first().click();
-    await page
-      .getByLabel(/I have read and understood the auction rules\./i)
-      .check();
-    await page.getByRole('button', { name: /READY FOR AUCTION/i }).click();
-
-    // Skip pre-auction onboarding briefing (if shown) and start pool countdown (if shown)
-    const skipTutorialBtn = page.getByTestId('header-skip-tutorial-btn');
-    const briefingBtn = page.getByTestId('start-pool-auction-btn');
-    const bidBtn = page.getByTestId('desktop-bid-btn');
-
-    await Promise.race([
-      skipTutorialBtn.waitFor({ state: 'visible', timeout: 15_000 }),
-      briefingBtn.waitFor({ state: 'visible', timeout: 15_000 }),
-      bidBtn.waitFor({ state: 'visible', timeout: 15_000 }),
-    ]);
-
-    if (await skipTutorialBtn.isVisible().catch(() => false)) {
-      await skipTutorialBtn.click();
-    }
-
-    const readyStartBtn = page.getByTestId('ready-start-auction-btn');
-    if (await readyStartBtn.isVisible({ timeout: 3_000 }).catch(() => false)) {
-      await readyStartBtn.click();
-    }
-
-    if (await briefingBtn.isVisible({ timeout: 3_000 }).catch(() => false)) {
-      await briefingBtn.click();
-    }
-
-    // Wait for countdown overlay to finish and live bidding button to become enabled
-    await expect(bidBtn).toBeVisible({ timeout: 20_000 });
-    await expect(bidBtn).toBeEnabled({ timeout: 20_000 });
-
-    const beforeText = await bidBtn.innerText();
-    await bidBtn.click();
-
-    // Verify bid acceptance updates DOM (banner or leading indicator or button state change)
-    await expect(page.locator('body')).toContainText(/Bid accepted|CSK/i, {
-      timeout: 10_000,
+    await page.goto('/auction/demo?set=MQ');
+    await expect(page).toHaveURL(/\/single-player\?set=MQ$/, {
+      timeout: 15_000,
     });
-    const afterText = await bidBtn.innerText();
-    expect(afterText).not.toBe(beforeText);
   });
 });

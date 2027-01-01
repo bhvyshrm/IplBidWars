@@ -20,7 +20,6 @@ import {
   Coins,
   Gavel,
   Loader2,
-  RotateCcw,
   Search,
   Shield,
   Sparkles,
@@ -186,12 +185,7 @@ function SquadManagementContent() {
               </Link>
               <Link href="/single-player">
                 <Button size="sm" variant="secondary" leftIcon={<Bot className="w-4 h-4 text-sky-400" />}>
-                  Solo AI Arena
-                </Button>
-              </Link>
-              <Link href="/auction/demo">
-                <Button size="sm" variant="outline" leftIcon={<RotateCcw className="w-4 h-4 text-[#CCFF00]" />}>
-                  Practice Demo
+                  Play vs AI
                 </Button>
               </Link>
             </div>

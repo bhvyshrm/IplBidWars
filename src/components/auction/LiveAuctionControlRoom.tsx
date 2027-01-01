@@ -2611,10 +2611,10 @@ export function LiveAuctionControlRoom({
               {isSinglePlayer ? 'START NEW SOLO AUCTION' : 'FIND OR CREATE ROOM'}
             </Link>
             <Link
-              href="/auction/demo"
+              href="/single-player"
               className="arcade-btn arcade-btn-dark w-full py-3 text-sm flex items-center justify-center"
             >
-              TRY INTERACTIVE DEMO
+              PLAY VS AI
             </Link>
           </div>
         </div>
@@ -2713,7 +2713,7 @@ export function LiveAuctionControlRoom({
               <div className="flex items-center gap-2 mb-1">
                 <BookOpen className="w-4 h-4 text-[#FFC94A]" />
                 <span className="font-game text-xs font-black tracking-widest text-[#FFC94A] uppercase">
-                  SOLO PRACTICE DEMO • PRE-AUCTION BRIEFING
+                  PRE-AUCTION BRIEFING
                 </span>
               </div>
               <h1 className="font-display text-3xl sm:text-5xl text-white uppercase tracking-wide leading-none">
