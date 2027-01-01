@@ -83,14 +83,11 @@ export function GameUnsoldOverlay({
       data-testid="unsold-spotlight-overlay"
       className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 pt-10 sm:pt-12 landscape:p-3 landscape:pt-6 overflow-y-auto bg-[#071B35]/88 backdrop-blur-md animate-in fade-in duration-200 select-none"
     >
-      <div className="relative w-full max-w-md landscape:max-w-xl game-card p-5 sm:p-7 landscape:p-4 text-center border-4 border-[#FF5D68] shadow-[0_20px_80px_rgba(255,93,104,0.4)] z-10 flex flex-col items-center">
-        <div className="absolute -top-7 sm:-top-8 landscape:-top-5 z-30 animate-unsold-slam pointer-events-none">
-          <div className="px-6 py-1.5 sm:py-2 landscape:px-4 landscape:py-1 rounded-2xl bg-[#FF5D68] border-4 border-white shadow-[0_8px_25px_rgba(0,0,0,0.8)] transform rotate-12">
-            <span
-              className="font-display text-4xl sm:text-5xl landscape:text-3xl text-white font-black tracking-widest uppercase drop-shadow"
-              style={{ WebkitTextStroke: '1.5px #7F1D1D' }}
-            >
-              UNSOLD!
+      <div className="relative w-full max-w-md landscape:max-w-xl game-card p-5 sm:p-7 landscape:p-4 text-center border-2 border-slate-400/55 shadow-[0_20px_70px_rgba(15,23,42,0.85)] z-10 flex flex-col items-center animate-lot-enter">
+        <div className="absolute -top-7 sm:-top-8 landscape:-top-5 z-30 animate-stamp-slam pointer-events-none">
+          <div className="px-6 py-1.5 sm:py-2 landscape:px-4 landscape:py-1 rounded-2xl bg-slate-700/95 border-4 border-slate-300/80 shadow-[0_8px_25px_rgba(0,0,0,0.75)]">
+            <span className="font-display text-4xl sm:text-5xl landscape:text-3xl text-slate-100 font-black tracking-widest uppercase drop-shadow">
+              UNSOLD
             </span>
           </div>
         </div>

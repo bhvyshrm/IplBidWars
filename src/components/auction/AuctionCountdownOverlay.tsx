@@ -231,6 +231,13 @@ export function AuctionCountdownOverlay({
             } space-y-3 sm:space-y-4 landscape:space-y-2 w-full max-w-lg mx-auto`}
           >
             <div>
+              {!reducedMotion && (
+                <div
+                  key="go-ring"
+                  aria-hidden="true"
+                  className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-56 h-56 sm:w-80 sm:h-80 rounded-full border-4 border-[#B8F34A]/65 animate-countdown-ring"
+                />
+              )}
               <p className="font-game font-black text-xs sm:text-sm uppercase tracking-[0.26em] text-[#FFC94A]">
                 ALL FRANCHISES LOCKED IN
               </p>

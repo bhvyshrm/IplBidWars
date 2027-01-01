@@ -115,7 +115,7 @@ export function GameActivitySidebar({
               Waiting for the first bid...
             </div>
           ) : (
-            activity.slice(0, 30).map((evt) => {
+            activity.slice(0, 30).map((evt, evtIdx) => {
               const franchise = evt.franchiseId
                 ? franchises.find((f) => f.id === evt.franchiseId)
                 : undefined;
@@ -139,6 +139,8 @@ export function GameActivitySidebar({
                 <div
                   key={evt.id}
                   className={`p-3 rounded-xl border text-left transition-colors ${
+                    evtIdx === 0 ? 'animate-feed-slide-in ' : ''
+                  }${
                     isLatestBid && franchise
                       ? 'bg-[#0C213E] border-2'
                       : isLatestBid
@@ -168,8 +170,8 @@ export function GameActivitySidebar({
                       : undefined
                   }
                 >
-                  <div className="flex items-center justify-between gap-2 mb-1">
-                    <div className="flex items-center gap-1.5 min-w-0">
+                  <div className="flex items-start justify-between gap-2 mb-1.5">
+                    <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                       {franchise && (
                         <FranchiseBadge
                           shortName={franchise.shortName}
@@ -179,46 +181,35 @@ export function GameActivitySidebar({
                           size="xs"
                         />
                       )}
-                      <span className="font-game font-black text-xs text-white truncate">
+                      <span className="font-game font-black text-xs text-white truncate max-w-[110px]">
                         {evt.actorName || franchise?.managerName || franchise?.shortName || 'AUCTIONEER'}
                       </span>
                       {(evt.isAi || franchise?.isAi) ? (
-                        <span className="text-[8px] font-game font-black uppercase px-1 py-0.2 rounded bg-[#FF8138] text-[#071B35] shrink-0">
+                        <span className="text-[8px] font-game font-black uppercase px-1.5 py-0.5 rounded bg-[#FF8138] text-[#071B35] shrink-0 leading-none">
                           AI {evt.type === 'PASS' ? 'PASS' : evt.type === 'BID' ? 'BID' : ''}
                         </span>
                       ) : evt.type === 'BID' ? (
-                        <span className="text-[8px] font-game font-black uppercase px-1 py-0.2 rounded bg-[#35C5E8] text-[#071B35] shrink-0">
-                          HUMAN BID
+                        <span className="text-[8px] font-game font-black uppercase px-1.5 py-0.5 rounded bg-[#35C5E8] text-[#071B35] shrink-0 leading-none">
+                          BID
                         </span>
                       ) : null}
-                      {franchise && (
-                        <span
-                          className="text-[9px] font-game font-black px-1.5 py-0.2 rounded shrink-0"
-                          style={{
-                            backgroundColor: franchise.primaryColor,
-                            color: franchise.textColor,
-                          }}
-                        >
-                          {franchise.shortName}
-                        </span>
-                      )}
                       {isLatestBid && (
-                        <span className="text-[8px] font-game font-black uppercase px-1.5 py-0.2 rounded bg-[#B8F34A] text-[#071B35]">
+                        <span className="text-[8px] font-game font-black uppercase px-1.5 py-0.5 rounded bg-[#B8F34A] text-[#071B35] shrink-0 leading-none">
                           HIGHEST
                         </span>
                       )}
                       {evt.metadata?.milestoneCrores && (
-                        <span className="text-[8px] font-game font-black uppercase px-1.5 py-0.2 rounded bg-[#FFC94A] text-[#071B35]">
+                        <span className="text-[8px] font-game font-black uppercase px-1.5 py-0.5 rounded bg-[#FFC94A] text-[#071B35] shrink-0 leading-none">
                           ₹{evt.metadata.milestoneCrores}CR+
                         </span>
                       )}
                       {evt.metadata?.isBiddingWar && !evt.metadata?.milestoneCrores && (
-                        <span className="text-[8px] font-game font-black uppercase px-1.5 py-0.2 rounded bg-[#FF5D68]/30 text-[#FF9CA3] border border-[#FF5D68]/50">
+                        <span className="text-[8px] font-game font-black uppercase px-1.5 py-0.5 rounded bg-[#FF5D68]/30 text-[#FF9CA3] border border-[#FF5D68]/50 shrink-0 leading-none">
                           WAR
                         </span>
                       )}
                     </div>
-                    <span className="font-numbers text-[10px] text-white/50 shrink-0">
+                    <span className="font-numbers text-[10px] text-white/50 shrink-0 whitespace-nowrap pt-0.5">
                       {evt.sequenceInLot ? `#${evt.sequenceInLot} • ` : ''}
                       {evt.timestamp}
                     </span>

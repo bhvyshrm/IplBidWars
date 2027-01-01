@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import type { AuctionFranchiseState } from '@/lib/realtime/auction-types';
 import { FranchiseBadge } from '@/components/game/FranchiseBadge';
 import { formatCrores } from '@/lib/utils';
@@ -22,6 +22,47 @@ export function GameFranchiseBar({
   aiPendingFranchiseId,
   onInspectFranchise,
 }: GameFranchiseBarProps) {
+  const prevPursesRef = useRef<Record<string, number>>({});
+  const hasMountedRef = useRef(false);
+  const [flashingPurseIds, setFlashingPurseIds] = useState<Record<string, number>>({});
+
+  useEffect(() => {
+    const nextMap: Record<string, number> = {};
+    const changed: string[] = [];
+
+    for (const f of franchises) {
+      nextMap[f.id] = f.purse;
+      if (hasMountedRef.current) {
+        const prev = prevPursesRef.current[f.id];
+        if (typeof prev === 'number' && f.purse !== prev) {
+          changed.push(f.id);
+        }
+      }
+    }
+
+    prevPursesRef.current = nextMap;
+    hasMountedRef.current = true;
+
+    if (changed.length > 0) {
+      const stamp = Date.now();
+      setFlashingPurseIds((curr) => {
+        const updated = { ...curr };
+        for (const id of changed) updated[id] = stamp;
+        return updated;
+      });
+      const timer = setTimeout(() => {
+        setFlashingPurseIds((curr) => {
+          const updated = { ...curr };
+          for (const id of changed) {
+            if (updated[id] === stamp) delete updated[id];
+          }
+          return updated;
+        });
+      }, 900);
+      return () => clearTimeout(timer);
+    }
+  }, [franchises]);
+
   return (
     <div className="w-full bg-[#06152A]/95 border-y border-white/10 backdrop-blur-md px-3 sm:px-5 py-2.5 overflow-x-auto no-scrollbar">
       <div className="max-w-7xl mx-auto flex items-center gap-2.5 sm:gap-3 min-w-max">
@@ -40,6 +81,7 @@ export function GameFranchiseBar({
           const remainingSlots = Math.max(0, f.totalSlots - f.slotsFilled);
           const originalPurse =
             f.initialPurse ?? Number((f.purse + f.spent).toFixed(2));
+          const purseFlashStamp = flashingPurseIds[f.id];
 
           return (
             <button
@@ -47,9 +89,9 @@ export function GameFranchiseBar({
               type="button"
               onClick={() => onInspectFranchise?.(f.id)}
               title={`${f.name} (${f.shortName})${f.managerName ? ` • ${f.managerName}` : ''} — Start: ${formatCrores(originalPurse)} | Spent: ${formatCrores(f.spent)} | Remaining: ${formatCrores(f.purse)} | Bought: ${f.slotsFilled} (${remainingSlots} left)`}
-              className={`relative overflow-hidden flex items-center gap-2.5 px-3 sm:px-3.5 py-2 rounded-xl transition-all select-none border text-left cursor-pointer shrink-0 ${
+              className={`relative overflow-hidden flex items-center gap-2.5 px-3 sm:px-3.5 py-2 rounded-xl transition-all duration-200 select-none border text-left cursor-pointer shrink-0 ${
                 isLeading
-                  ? 'bg-[#12294A] border-2'
+                  ? 'bg-[#12294A] border-2 scale-[1.02]'
                   : isUser
                   ? 'bg-[#0F2442] border-2'
                   : hasPassed
@@ -69,6 +111,14 @@ export function GameFranchiseBar({
                   : undefined,
               }}
             >
+              {isLeading && (
+                <span
+                  key={`lead-ring-${f.id}-${f.purse}`}
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 rounded-xl border-2 animate-team-flash"
+                  style={{ borderColor: f.primaryColor }}
+                />
+              )}
               <span
                 aria-hidden="true"
                 className="absolute top-0 inset-x-0 h-[3px]"
@@ -139,7 +189,12 @@ export function GameFranchiseBar({
                 </div>
 
                 <div className="flex items-center gap-2 text-[11px] font-numbers leading-tight mt-0.5">
-                  <span className="font-black text-[#B8F34A]">
+                  <span
+                    key={purseFlashStamp ? `pf-${purseFlashStamp}` : `p-${f.purse}`}
+                    className={`font-black text-[#B8F34A] inline-block ${
+                      purseFlashStamp ? 'animate-purse-flash' : ''
+                    }`}
+                  >
                     {formatCrores(f.purse)}
                   </span>
                   <span className="text-white/70 text-[10px] font-bold">

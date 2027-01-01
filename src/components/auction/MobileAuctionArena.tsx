@@ -150,14 +150,34 @@ export function MobileAuctionArena({
   const [landscapeFeedTab, setLandscapeFeedTab] = useState<'feed' | 'upcoming'>('feed');
   const [showRotateTip, setShowRotateTip] = useState(true);
   const [flashKey, setFlashKey] = useState(0);
+  const [teamFlashKey, setTeamFlashKey] = useState(0);
+  const [acceptedPulseKey, setAcceptedPulseKey] = useState(0);
   const [bidCooldownActive, setBidCooldownActive] = useState(false);
   const bidCooldownTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prevBidRef = useRef<number | null>(null);
+  const prevLeadingRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (auction.currentBid !== null) {
+    if (auction.currentBid !== null && auction.currentBid !== prevBidRef.current) {
       setFlashKey((k) => k + 1);
+      setTeamFlashKey((k) => k + 1);
     }
-  }, [auction.currentBid]);
+    const nowLeadingId = leadingFranchise?.id ?? null;
+    if (nowLeadingId && nowLeadingId !== prevLeadingRef.current) {
+      setTeamFlashKey((k) => k + 1);
+    }
+    if (
+      userFranchise &&
+      nowLeadingId === userFranchise.id &&
+      auction.currentBid !== null &&
+      !isPendingBid &&
+      (prevLeadingRef.current !== userFranchise.id || prevBidRef.current !== auction.currentBid)
+    ) {
+      setAcceptedPulseKey((k) => k + 1);
+    }
+    prevBidRef.current = auction.currentBid;
+    prevLeadingRef.current = nowLeadingId;
+  }, [auction.currentBid, leadingFranchise?.id, userFranchise, isPendingBid]);
 
   useEffect(() => {
     setBidCooldownActive(false);
@@ -467,7 +487,7 @@ export function MobileAuctionArena({
         <section
           aria-label="Current Player on the Block"
           key={activePlayer.id}
-          className="relative rounded-2xl border border-[#35C5E8]/40 bg-gradient-to-b from-[#0E2442] via-[#091930] to-[#061224] p-4 shadow-[0_12px_32px_rgba(0,0,0,0.65)] animate-player-reveal"
+          className="relative rounded-2xl border border-[#35C5E8]/40 bg-gradient-to-b from-[#0E2442] via-[#091930] to-[#061224] p-4 shadow-[0_12px_32px_rgba(0,0,0,0.65)] animate-lot-enter"
         >
           {/* Meta Chips Row */}
           <div className="flex items-center justify-between gap-2 mb-3">
@@ -605,15 +625,26 @@ export function MobileAuctionArena({
         {/* D. CURRENT BID & TIMER HUD PANEL */}
         <section
           aria-label="Current Bid Status"
-          className={`rounded-2xl p-4 border-2 transition-colors ${
+          className={`relative overflow-hidden rounded-2xl p-4 border-2 transition-colors ${
             isCritical
-              ? 'bg-[#FF5D68]/12 border-[#FF5D68]'
+              ? 'bg-[#FF5D68]/12 border-[#FF5D68] animate-timer-critical'
               : isUrgent
-              ? 'bg-[#FF8138]/12 border-[#FF8138]'
+              ? 'bg-[#FF8138]/12 border-[#FF8138] animate-timer-urgent'
               : 'bg-[#071B35]/95 border-[#35C5E8]/35'
           }`}
         >
-          <div className="flex items-center justify-between gap-3.5">
+          {teamFlashKey > 0 && leadingFranchise && auction.currentBid !== null && (
+            <div
+              key={`mob-team-flash-${teamFlashKey}`}
+              aria-hidden="true"
+              className="absolute inset-0 rounded-2xl border-2 pointer-events-none animate-team-flash"
+              style={{
+                borderColor: leadingFranchise.primaryColor,
+                background: `radial-gradient(circle at left center, ${leadingFranchise.primaryColor}35 0%, transparent 70%)`,
+              }}
+            />
+          )}
+          <div className="relative z-10 flex items-center justify-between gap-3.5">
             {/* Left: Current Bid + Highest Bidder */}
             <div className="min-w-0 flex-1">
               <span className="font-game font-black text-[10px] uppercase tracking-wider text-white/60 block">
@@ -624,9 +655,9 @@ export function MobileAuctionArena({
               <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 mt-0.5">
                 <span
                   key={flashKey}
-                  className={`font-numbers font-black text-2xl xs:text-3xl leading-none whitespace-nowrap ${
+                  className={`font-numbers font-black text-2xl xs:text-3xl leading-none whitespace-nowrap inline-block ${
                     auction.currentBid !== null
-                      ? 'text-[#B8F34A] animate-bid-flash'
+                      ? 'text-[#B8F34A] animate-bid-pop'
                       : 'text-white/80'
                   }`}
                 >
@@ -775,7 +806,7 @@ export function MobileAuctionArena({
                     key={evt.id}
                     className={`px-2.5 py-1.5 rounded-xl flex items-center justify-between gap-2 text-[11px] ${
                       isLatest
-                        ? 'bg-[#102542] border border-[#35C5E8]/40 text-white font-bold'
+                        ? 'bg-[#102542] border border-[#35C5E8]/40 text-white font-bold animate-feed-slide-in'
                         : 'bg-[#0B1A30]/70 text-white/70'
                     }`}
                   >
@@ -942,19 +973,27 @@ export function MobileAuctionArena({
 
         {/* Primary BID + PASS Row */}
         <div className="flex items-stretch gap-2.5">
-          <button
-            type="button"
-            disabled={!canBid}
-            onClick={handleSafePlaceBid}
-            data-testid="mobile-bid-btn"
-            className={`arcade-btn touch-manipulation select-none flex-1 min-h-[56px] px-4 text-base sm:text-lg flex items-center justify-center gap-2 tracking-wide transition-transform duration-75 ${
-              isPendingBid
-                ? 'bg-[#FFC94A]/20 text-[#FFC94A] border-2 border-[#FFC94A] cursor-wait'
-                : canBid
-                ? 'arcade-btn-green active:scale-[0.98]'
-                : 'bg-[#101C32] text-white/40 border-white/15 shadow-none cursor-not-allowed active:transform-none'
-            }`}
-          >
+          <div className="relative flex-1 flex">
+            {acceptedPulseKey > 0 && isLeading && !isPendingBid && isLotActive && (
+              <span
+                key={`mob-accepted-ring-${acceptedPulseKey}`}
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 rounded-2xl border-2 border-[#B8F34A] animate-bid-accepted-ring"
+              />
+            )}
+            <button
+              type="button"
+              disabled={!canBid}
+              onClick={handleSafePlaceBid}
+              data-testid="mobile-bid-btn"
+              className={`arcade-btn touch-manipulation select-none flex-1 min-h-[56px] px-4 text-base sm:text-lg flex items-center justify-center gap-2 tracking-wide transition-transform duration-100 ${
+                isPendingBid
+                  ? 'bg-[#FFC94A]/20 text-[#FFC94A] border-2 border-[#FFC94A] cursor-wait'
+                  : canBid
+                  ? 'arcade-btn-green hover:-translate-y-0.5 active:scale-[0.97]'
+                  : 'bg-[#101C32] text-white/40 border-white/15 shadow-none cursor-not-allowed active:transform-none'
+              }`}
+            >
             {isPendingBid ? (
               <Loader2 className="w-5 h-5 animate-spin shrink-0" />
             ) : (
@@ -970,6 +1009,7 @@ export function MobileAuctionArena({
                 : `BID ${formatCrores(auction.nextValidBid)}`}
             </span>
           </button>
+          </div>
 
           <button
             type="button"

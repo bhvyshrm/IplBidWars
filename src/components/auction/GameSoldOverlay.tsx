@@ -79,22 +79,67 @@ export function GameSoldOverlay({
     Math.min(100, (remainingMs / SOLD_SPOTLIGHT_DURATION_MS) * 100)
   );
 
+  const confettiPieces = useMemo(() => {
+    const palette = [
+      winningFranchise.primaryColor,
+      winningFranchise.secondaryColor,
+      '#B8F34A',
+      '#FFC94A',
+      '#35C5E8',
+    ];
+    return Array.from({ length: 16 }, (_, idx) => {
+      const angle = (idx / 16) * Math.PI * 2;
+      const dist = 120 + (idx % 3) * 48;
+      return {
+        id: idx,
+        color: palette[idx % palette.length],
+        x: `${Math.round(Math.cos(angle) * dist)}px`,
+        y: `${Math.round(Math.sin(angle) * dist - 20)}px`,
+        rot: `${(idx % 2 === 0 ? 1 : -1) * (180 + (idx * 23) % 180)}deg`,
+        delay: `${(idx % 4) * 0.04}s`,
+        size: idx % 3 === 0 ? 'w-2.5 h-2.5 rounded-full' : 'w-3 h-1.5 rounded-sm',
+      };
+    });
+  }, [winningFranchise.primaryColor, winningFranchise.secondaryColor]);
+
   return (
     <div
       data-testid="sold-spotlight-overlay"
       className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 pt-10 sm:pt-12 landscape:p-3 landscape:pt-6 overflow-y-auto bg-[#071B35]/88 backdrop-blur-md animate-in fade-in duration-200 select-none"
     >
+      {/* Lightweight one-shot celebratory confetti burst (never blocks clicks) */}
       <div
-        className="relative w-full max-w-lg landscape:max-w-2xl game-card-elevated p-5 sm:p-7 landscape:p-4 text-center border-4 z-10 flex flex-col items-center"
+        aria-hidden="true"
+        className="pointer-events-none fixed inset-0 flex items-center justify-center overflow-hidden z-20"
+      >
+        {confettiPieces.map((piece) => (
+          <span
+            key={piece.id}
+            className={`absolute ${piece.size} animate-confetti-burst`}
+            style={
+              {
+                backgroundColor: piece.color,
+                '--burst-x': piece.x,
+                '--burst-y': piece.y,
+                '--burst-rot': piece.rot,
+                '--burst-delay': piece.delay,
+              } as React.CSSProperties
+            }
+          />
+        ))}
+      </div>
+
+      <div
+        className="relative w-full max-w-lg landscape:max-w-2xl game-card-elevated p-5 sm:p-7 landscape:p-4 text-center border-4 z-10 flex flex-col items-center animate-lot-enter"
         style={{
           borderColor: winningFranchise.primaryColor,
           boxShadow: `0 20px 80px ${winningFranchise.primaryColor}66`,
         }}
       >
         {/* Animated Rubber Stamp */}
-        <div className="absolute -top-7 sm:-top-9 landscape:-top-5 z-30 animate-sold-slam pointer-events-none">
+        <div className="absolute -top-7 sm:-top-9 landscape:-top-5 z-30 animate-stamp-slam pointer-events-none">
           <div
-            className="px-6 py-1.5 sm:py-2 landscape:px-4 landscape:py-1 rounded-2xl border-4 shadow-[0_8px_25px_rgba(0,0,0,0.8)] transform -rotate-12"
+            className="px-6 py-1.5 sm:py-2 landscape:px-4 landscape:py-1 rounded-2xl border-4 shadow-[0_8px_25px_rgba(0,0,0,0.8)]"
             style={{
               backgroundColor: winningFranchise.primaryColor,
               borderColor: winningFranchise.secondaryColor,
@@ -157,8 +202,11 @@ export function GameSoldOverlay({
           {/* Right / Bottom: Franchise, Final Price, Remaining Purse & Highlight */}
           <div className="flex-1 flex flex-col gap-2.5 landscape:gap-2">
             <div
-              className="w-full bg-[#071B35] border-2 rounded-2xl p-3.5 sm:p-4 landscape:p-3 flex items-center justify-between gap-3"
-              style={{ borderColor: winningFranchise.secondaryColor }}
+              className="w-full bg-[#071B35] border-2 rounded-2xl p-3.5 sm:p-4 landscape:p-3 flex items-center justify-between gap-3 animate-lot-enter"
+              style={{
+                borderColor: winningFranchise.secondaryColor,
+                animationDelay: '110ms',
+              }}
             >
               <div className="flex items-center gap-2.5 min-w-0">
                 <FranchiseBadge
@@ -195,7 +243,10 @@ export function GameSoldOverlay({
             </div>
 
             {/* Updated Remaining Purse + Player Highlights */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-left">
+            <div
+              className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-left animate-lot-enter"
+              style={{ animationDelay: '200ms' }}
+            >
               <div
                 data-testid="sold-spotlight-purse"
                 className="rounded-xl bg-[#0B1E38] border border-white/15 px-3 py-2 flex items-center justify-between gap-2"

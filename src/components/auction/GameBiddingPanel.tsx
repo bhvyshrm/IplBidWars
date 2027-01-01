@@ -92,7 +92,11 @@ export function GameBiddingPanel({
 }: GameBiddingPanelProps) {
   const { playSound } = useAudio();
   const [bidCooldownActive, setBidCooldownActive] = useState(false);
+  const [bidPopKey, setBidPopKey] = useState(0);
+  const [acceptedPulseKey, setAcceptedPulseKey] = useState(0);
   const cooldownRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const prevBidRef = useRef<number | null>(null);
+  const prevLeadingRef = useRef<string | null>(null);
 
   useEffect(() => {
     setBidCooldownActive(false);
@@ -101,6 +105,24 @@ export function GameBiddingPanel({
       cooldownRef.current = null;
     }
   }, [currentBid, nextValidBid, player.id]);
+
+  useEffect(() => {
+    if (currentBid !== null && currentBid !== prevBidRef.current) {
+      setBidPopKey((k) => k + 1);
+    }
+    const nowLeadingId = leadingFranchise?.id ?? null;
+    if (
+      userFranchise &&
+      nowLeadingId === userFranchise.id &&
+      currentBid !== null &&
+      !isPendingBid &&
+      (prevLeadingRef.current !== userFranchise.id || prevBidRef.current !== currentBid)
+    ) {
+      setAcceptedPulseKey((k) => k + 1);
+    }
+    prevBidRef.current = currentBid;
+    prevLeadingRef.current = nowLeadingId;
+  }, [currentBid, leadingFranchise?.id, userFranchise, isPendingBid]);
 
   useEffect(() => {
     return () => {
@@ -207,7 +229,10 @@ export function GameBiddingPanel({
             <span className="font-game font-bold text-[10px] uppercase tracking-wider text-white/55 block">
               HIGHEST BID
             </span>
-            <span className="font-numbers font-black text-2xl sm:text-3xl text-[#B8F34A] leading-tight">
+            <span
+              key={`bp-bid-${bidPopKey}`}
+              className="font-numbers font-black text-2xl sm:text-3xl text-[#B8F34A] leading-tight inline-block animate-bid-pop"
+            >
               {currentBid !== null ? formatCrores(currentBid) : '—'}
             </span>
             <span className="font-game text-xs text-white/80 block truncate mt-0.5">
@@ -239,11 +264,11 @@ export function GameBiddingPanel({
 
         {/* Countdown Timer — Large & High-Contrast */}
         <div
-          className={`rounded-2xl p-3.5 border-2 flex flex-col justify-between ${
+          className={`rounded-2xl p-3.5 border-2 flex flex-col justify-between transition-colors ${
             isCritical
-              ? 'bg-[#FF5D68]/18 border-[#FF5D68]'
+              ? 'bg-[#FF5D68]/18 border-[#FF5D68] animate-timer-critical'
               : isUrgent
-              ? 'bg-[#FF8138]/16 border-[#FF8138]'
+              ? 'bg-[#FF8138]/16 border-[#FF8138] animate-timer-urgent'
               : 'bg-[#071B35]/95 border-[#35C5E8]/35'
           }`}
         >
@@ -378,22 +403,30 @@ export function GameBiddingPanel({
       {/* 3. Large Primary Controls: Separated BID & PASS to prevent misclicks */}
       <div className="grid grid-cols-1 sm:grid-cols-12 gap-3.5 sm:gap-5 items-start">
         <div className="sm:col-span-8">
-          <button
-            type="button"
-            disabled={!canBid}
-            onClick={handleSafePlaceBid}
-            onMouseEnter={() => {
-              if (canBid) playSound('button-hover');
-            }}
-            data-testid="desktop-bid-btn"
-            className={`arcade-btn touch-manipulation select-none w-full min-h-[60px] py-4 px-6 text-lg sm:text-xl flex items-center justify-center gap-3 tracking-wide transition-transform duration-75 ${
-              isPendingBid
-                ? 'bg-[#FFC94A]/20 text-[#FFC94A] border-2 border-[#FFC94A] shadow-[0_0_20px_rgba(255,201,74,0.3)] cursor-wait'
-                : canBid
-                ? 'arcade-btn-green active:scale-[0.98]'
-                : 'bg-[#101C32] text-white/45 border-white/15 shadow-none cursor-not-allowed active:transform-none'
-            }`}
-          >
+          <div className="relative">
+            {acceptedPulseKey > 0 && isLeading && !isPendingBid && isLotActive && (
+              <span
+                key={`accepted-ring-${acceptedPulseKey}`}
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 rounded-2xl border-2 border-[#B8F34A] animate-bid-accepted-ring"
+              />
+            )}
+            <button
+              type="button"
+              disabled={!canBid}
+              onClick={handleSafePlaceBid}
+              onMouseEnter={() => {
+                if (canBid) playSound('button-hover');
+              }}
+              data-testid="desktop-bid-btn"
+              className={`arcade-btn touch-manipulation select-none w-full min-h-[60px] py-4 px-6 text-lg sm:text-xl flex items-center justify-center gap-3 tracking-wide transition-transform duration-100 ${
+                isPendingBid
+                  ? 'bg-[#FFC94A]/20 text-[#FFC94A] border-2 border-[#FFC94A] shadow-[0_0_20px_rgba(255,201,74,0.3)] cursor-wait'
+                  : canBid
+                  ? 'arcade-btn-green hover:-translate-y-0.5 active:scale-[0.97]'
+                  : 'bg-[#101C32] text-white/45 border-white/15 shadow-none cursor-not-allowed active:transform-none'
+              }`}
+            >
             {isPendingBid ? (
               <Loader2 className="w-5 h-5 animate-spin shrink-0" />
             ) : !isDemo && !isSinglePlayer && !isConnected ? (
@@ -415,6 +448,7 @@ export function GameBiddingPanel({
                 : `PLACE BID ${formatCrores(nextValidBid)}`}
             </span>
           </button>
+          </div>
           {bidDisabledReason && (
             <p className="text-xs font-game text-center sm:text-left text-[#FFC94A]/90 mt-2">
               {bidDisabledReason}

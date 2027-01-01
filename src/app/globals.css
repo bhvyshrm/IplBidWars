@@ -575,6 +575,187 @@ select:focus-visible {
   animation: biddingBeginSlam 0.5s cubic-bezier(0.18, 0.89, 0.32, 1.28) forwards;
 }
 
+/* =================================================== */
+/* Phase 26: GPU-Accelerated Auction Micro-Interactions */
+/* =================================================== */
+
+@keyframes bid-pop {
+  0% {
+    transform: scale(1);
+  }
+  38% {
+    transform: scale(1.12);
+  }
+  72% {
+    transform: scale(0.97);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+.animate-bid-pop {
+  animation: bid-pop 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform;
+}
+
+@keyframes team-flash {
+  0% {
+    opacity: 0.85;
+    transform: scale(0.985);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.045);
+  }
+}
+
+.animate-team-flash {
+  animation: team-flash 0.55s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+@keyframes timer-urgent {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.02);
+    opacity: 0.9;
+  }
+}
+
+.animate-timer-urgent {
+  animation: timer-urgent 0.9s ease-in-out infinite;
+  box-shadow: 0 0 22px rgba(255, 129, 56, 0.45);
+  will-change: transform, opacity;
+}
+
+@keyframes timer-critical {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.035);
+    opacity: 0.88;
+  }
+}
+
+.animate-timer-critical {
+  animation: timer-critical 0.5s ease-in-out infinite;
+  box-shadow: 0 0 30px rgba(255, 93, 104, 0.65);
+  will-change: transform, opacity;
+}
+
+@keyframes lot-enter {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.98);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.animate-lot-enter {
+  animation: lot-enter 0.38s cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+@keyframes stamp-slam {
+  0% {
+    opacity: 0;
+    transform: scale(1.6) rotate(-8deg);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(0.96) rotate(-2deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(-3deg);
+  }
+}
+
+.animate-stamp-slam {
+  animation: stamp-slam 0.42s cubic-bezier(0.18, 0.89, 0.32, 1.28) both;
+  will-change: transform, opacity;
+}
+
+@keyframes feed-slide-in {
+  0% {
+    opacity: 0;
+    transform: translate3d(-10px, -6px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.animate-feed-slide-in {
+  animation: feed-slide-in 0.28s cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+@keyframes purse-flash {
+  0% {
+    transform: scale(1);
+    color: #FFFFFF;
+  }
+  35% {
+    transform: scale(1.16);
+    color: #FFC94A;
+  }
+  100% {
+    transform: scale(1);
+    color: #B8F34A;
+  }
+}
+
+.animate-purse-flash {
+  animation: purse-flash 0.75s cubic-bezier(0.22, 1, 0.36, 1) both;
+  will-change: transform;
+}
+
+@keyframes bid-accepted-ring {
+  0% {
+    opacity: 0.9;
+    transform: scale(0.98);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.06);
+  }
+}
+
+.animate-bid-accepted-ring {
+  animation: bid-accepted-ring 0.48s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  will-change: transform, opacity;
+}
+
+@keyframes confetti-burst {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 0, 0) scale(0.5) rotate(0deg);
+  }
+  15% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--burst-x, 80px), var(--burst-y, -90px), 0) scale(1) rotate(var(--burst-rot, 240deg));
+  }
+}
+
+.animate-confetti-burst {
+  animation: confetti-burst 1.05s cubic-bezier(0.12, 0.85, 0.25, 1) var(--burst-delay, 0s) both;
+  will-change: transform, opacity;
+}
+
 /* Respect reduced motion preferences */
 @media (prefers-reduced-motion: reduce) {
   *,
@@ -584,5 +765,19 @@ select:focus-visible {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+
+  .animate-timer-urgent,
+  .animate-timer-critical,
+  .animate-bid-pop,
+  .animate-team-flash,
+  .animate-lot-enter,
+  .animate-stamp-slam,
+  .animate-feed-slide-in,
+  .animate-purse-flash,
+  .animate-bid-accepted-ring,
+  .animate-confetti-burst {
+    animation: none !important;
+    transform: none !important;
   }
 }

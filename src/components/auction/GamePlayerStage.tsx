@@ -53,14 +53,26 @@ export function GamePlayerStage({
   isLoading = false,
 }: GamePlayerStageProps) {
   const [flashKey, setFlashKey] = useState(0);
+  const [teamFlashKey, setTeamFlashKey] = useState(0);
   const [showRevealBadge, setShowRevealBadge] = useState(false);
   const prevPlayerIdRef = useRef<string | null>(null);
+  const prevBidderRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (currentBid !== null) {
       setFlashKey((prev) => prev + 1);
+      setTeamFlashKey((prev) => prev + 1);
     }
   }, [currentBid]);
+
+  const leadingId = leadingFranchise?.id ?? null;
+
+  useEffect(() => {
+    if (leadingId && prevBidderRef.current !== leadingId) {
+      setTeamFlashKey((prev) => prev + 1);
+    }
+    prevBidderRef.current = leadingId;
+  }, [leadingId]);
 
   const playerId = player?.id ?? null;
 
@@ -137,7 +149,26 @@ export function GamePlayerStage({
       className="relative w-full overflow-hidden rounded-3xl border border-[#35C5E8]/35 bg-gradient-to-b from-[#0D213D]/95 via-[#08172D]/95 to-[#050F1F] shadow-[0_16px_45px_rgba(0,0,0,0.65)] p-4 sm:p-5"
     >
       {/* Subtle Stadium Spotlight Glow */}
-      <div className="absolute -top-24 left-1/2 -translate-x-1/2 w-[480px] h-56 bg-[#35C5E8]/12 blur-[85px] rounded-full pointer-events-none" />
+      <div
+        className="absolute -top-24 left-1/2 -translate-x-1/2 w-[480px] h-56 blur-[85px] rounded-full pointer-events-none transition-colors duration-300"
+        style={{
+          backgroundColor:
+            currentBid !== null && leadingFranchise
+              ? `${leadingFranchise.primaryColor}24`
+              : 'rgba(53,197,232,0.12)',
+        }}
+      />
+      {teamFlashKey > 0 && leadingFranchise && currentBid !== null && (
+        <div
+          key={`stage-flash-${teamFlashKey}`}
+          aria-hidden="true"
+          className="absolute inset-0 rounded-3xl border-2 pointer-events-none animate-team-flash"
+          style={{
+            borderColor: leadingFranchise.primaryColor,
+            boxShadow: `inset 0 0 42px ${leadingFranchise.primaryColor}45`,
+          }}
+        />
+      )}
 
       {/* Top Meta Row — clean & uncluttered */}
       <div className="relative z-10 flex flex-wrap items-center justify-between gap-2.5 pb-3.5 mb-4 border-b border-white/10">
@@ -200,7 +231,7 @@ export function GamePlayerStage({
       {/* Main Player Hero Content */}
       <div
         key={player.id}
-        className="relative z-10 flex flex-col md:flex-row items-center md:items-stretch gap-5 sm:gap-6 animate-player-reveal"
+        className="relative z-10 flex flex-col md:flex-row items-center md:items-stretch gap-5 sm:gap-6 animate-lot-enter"
       >
         {/* Left: Cartoon Portrait Card */}
         <div
@@ -322,7 +353,7 @@ export function GamePlayerStage({
         <div className="w-full md:w-60 shrink-0 flex flex-col gap-2.5">
           {/* Current Bid & Highest Bidder */}
           <div
-            className={`flex-1 rounded-2xl p-4 border-2 flex flex-col justify-center items-center text-center transition-colors min-h-[124px] ${
+            className={`relative flex-1 rounded-2xl p-4 border-2 flex flex-col justify-center items-center text-center transition-colors min-h-[124px] overflow-hidden ${
               currentBid !== null
                 ? 'bg-gradient-to-b from-[#0E2647] to-[#071B35]'
                 : 'bg-[#071B35]/85 border-white/12'
@@ -336,14 +367,25 @@ export function GamePlayerStage({
                 : undefined
             }
           >
-            <span className="font-game font-black text-[11px] uppercase tracking-wider text-[#B8F34A] mb-1">
+            {teamFlashKey > 0 && leadingFranchise && currentBid !== null && (
+              <div
+                key={`bid-card-flash-${teamFlashKey}`}
+                aria-hidden="true"
+                className="absolute inset-0 rounded-2xl border-2 pointer-events-none animate-team-flash"
+                style={{
+                  borderColor: leadingFranchise.primaryColor,
+                  background: `radial-gradient(circle at center, ${leadingFranchise.primaryColor}38 0%, transparent 72%)`,
+                }}
+              />
+            )}
+            <span className="relative z-10 font-game font-black text-[11px] uppercase tracking-wider text-[#B8F34A] mb-1">
               {currentBid !== null ? 'CURRENT BID' : 'OPENING BID'}
             </span>
             <span
               key={flashKey}
-              className={`font-numbers font-black leading-none ${
+              className={`relative z-10 font-numbers font-black leading-none inline-block ${
                 currentBid !== null
-                  ? 'text-3xl sm:text-4xl text-[#B8F34A] animate-bid-flash'
+                  ? 'text-3xl sm:text-4xl text-[#B8F34A] animate-bid-pop'
                   : 'text-2xl text-white/75'
               }`}
             >
