@@ -4,6 +4,7 @@ import React, { useId } from 'react';
 
 interface HeroAuctionIllustrationProps {
   compact?: boolean;
+  className?: string;
 }
 
 /**
@@ -12,13 +13,15 @@ interface HeroAuctionIllustrationProps {
  */
 export function HeroAuctionIllustration({
   compact = false,
+  className,
 }: HeroAuctionIllustrationProps) {
   const uid = useId().replace(/:/g, '');
 
   return (
     <div
       className={`relative w-full mx-auto select-none pointer-events-none ${
-        compact ? 'max-w-[270px] h-[126px]' : 'max-w-[440px] h-[270px]'
+        className ??
+        (compact ? 'max-w-[270px] h-[126px]' : 'max-w-[440px] h-[270px]')
       }`}
       aria-hidden="true"
     >

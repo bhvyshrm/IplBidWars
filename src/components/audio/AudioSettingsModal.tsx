@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect } from 'react';
 import {
   X,
   Volume2,
@@ -23,6 +23,18 @@ export function AudioSettingsModal() {
     setIsSettingsOpen,
     toggleMute,
   } = useAudio();
+
+  useEffect(() => {
+    if (!isSettingsOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        playSound('button-click');
+        setIsSettingsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isSettingsOpen, playSound, setIsSettingsOpen]);
 
   if (!isSettingsOpen) return null;
 
@@ -48,19 +60,26 @@ export function AudioSettingsModal() {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 animate-in fade-in duration-200 select-none">
+    <div
+      className="fixed inset-0 z-[75] flex items-center justify-center p-4 animate-in fade-in duration-200 select-none"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Audio Settings"
+    >
       {/* Backdrop */}
       <div
-        className="fixed inset-0 bg-[#071B35]/85 backdrop-blur-md"
+        className="fixed inset-0 bg-[#050E1D]/85 backdrop-blur-md"
         onClick={handleClose}
       />
 
       {/* Modal Dialog */}
-      <div className="relative w-full max-w-md game-card-elevated p-6 z-10 text-left border-2 border-[#35C5E8]/60 shadow-[0_20px_70px_rgba(0,0,0,0.85)]">
+      <div className="relative w-full max-w-md game-card-elevated p-6 z-10 text-left border-2 border-[#38BDF8]/45 shadow-[0_20px_70px_rgba(0,0,0,0.85)]">
         {/* Close Button */}
         <button
+          type="button"
           onClick={handleClose}
-          className="absolute top-4 right-4 w-8 h-8 rounded-xl bg-[#071B35] border border-white/20 flex items-center justify-center text-white/70 hover:text-white hover:border-[#FF8138] transition-colors cursor-pointer"
+          aria-label="Close Audio Settings"
+          className="absolute top-4 right-4 w-9 h-9 rounded-xl bg-white/[0.04] border border-white/15 flex items-center justify-center text-slate-300 hover:text-white hover:bg-white/[0.1] hover:border-white/25 transition-colors cursor-pointer"
         >
           <X className="w-4 h-4" />
         </button>
@@ -254,17 +273,19 @@ export function AudioSettingsModal() {
         </div>
 
         {/* Footer Actions */}
-        <div className="flex items-center justify-between pt-2 border-t border-white/15">
+        <div className="flex items-center justify-between pt-3 border-t border-white/15">
           <button
+            type="button"
             onClick={handleResetDefaults}
-            className="flex items-center gap-1.5 text-xs text-white/50 hover:text-white transition-colors"
+            className="stadium-btn-tier3 gap-1.5"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             <span>Reset Defaults</span>
           </button>
           <button
+            type="button"
             onClick={handleClose}
-            className="arcade-btn arcade-btn-green px-5 py-2 text-xs font-black uppercase tracking-wider"
+            className="stadium-btn-tier1 !min-h-[40px] px-5 py-2 text-xs"
           >
             DONE
           </button>

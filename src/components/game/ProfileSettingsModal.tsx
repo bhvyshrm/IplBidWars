@@ -142,11 +142,11 @@ export function ProfileSettingsModal({
 
           <button
             type="submit"
-            className="arcade-btn arcade-btn-green w-full py-3 text-xs sm:text-sm min-h-[46px] flex items-center justify-center gap-2"
+            className="stadium-btn-tier1 !min-h-[48px] w-full py-2.5 text-xs sm:text-sm gap-2"
           >
             {savedNotice ? (
               <>
-                <Check className="w-4 h-4 text-[#071B35]" />
+                <Check className="w-4 h-4 text-[#070E1A]" />
                 <span>PROFILE SAVED</span>
               </>
             ) : (
@@ -157,24 +157,24 @@ export function ProfileSettingsModal({
 
         {/* Audio Quick Controls */}
         <div className="pt-3 border-t border-white/12 space-y-2.5">
-          <span className="block font-game text-[11px] font-black uppercase text-white/65 tracking-wider">
+          <span className="block font-game text-[11px] font-black uppercase text-slate-300/75 tracking-wider">
             AUDIO &amp; GAME EXTRAS
           </span>
           <div className="grid grid-cols-2 gap-2.5">
             <button
               type="button"
               onClick={() => toggleMute()}
-              className="arcade-btn arcade-btn-dark py-2.5 px-3 text-xs min-h-[44px] flex items-center justify-center gap-2"
+              className="stadium-btn-tier3 !h-10 w-full gap-2"
             >
               {isMuted ? (
                 <>
                   <VolumeX className="w-4 h-4 text-[#FF5D68]" />
-                  <span>UNMUTE SOUND</span>
+                  <span>Unmute Sound</span>
                 </>
               ) : (
                 <>
-                  <Volume2 className="w-4 h-4 text-[#B8F34A]" />
-                  <span>MUTE SOUND</span>
+                  <Volume2 className="w-4 h-4 text-[#C7F36B]" />
+                  <span>Mute Sound</span>
                 </>
               )}
             </button>
@@ -186,10 +186,10 @@ export function ProfileSettingsModal({
                 onClose();
                 setIsSettingsOpen(true);
               }}
-              className="arcade-btn arcade-btn-dark py-2.5 px-3 text-xs min-h-[44px] flex items-center justify-center gap-2 text-[#35C5E8]"
+              className="stadium-btn-tier3 !h-10 w-full gap-2"
             >
-              <Sliders className="w-4 h-4" />
-              <span>SOUND MIXER</span>
+              <Sliders className="w-4 h-4 text-[#38BDF8]" />
+              <span>Sound Mixer</span>
             </button>
           </div>
 
@@ -201,10 +201,10 @@ export function ProfileSettingsModal({
                 onClose();
                 onOpenFranchiseGuide();
               }}
-              className="arcade-btn arcade-btn-dark w-full py-2.5 px-3 text-xs min-h-[44px] flex items-center justify-center gap-2 text-[#FFC94A]"
+              className="stadium-btn-tier3 !h-10 w-full gap-2"
             >
-              <Shield className="w-4 h-4" />
-              <span>VIEW FRANCHISE GUIDE</span>
+              <Shield className="w-4 h-4 text-[#C7F36B]" />
+              <span>View Franchise Guide</span>
             </button>
           )}
         </div>

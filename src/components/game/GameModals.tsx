@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -33,6 +33,18 @@ interface HowToPlayModalProps {
 
 export function HowToPlayModal({ isOpen, onClose, onOpenPlayNow }: HowToPlayModalProps) {
   const { playSound, unlockAudio } = useAudio();
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        playSound('button-click');
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose, playSound]);
 
   if (!isOpen) return null;
 
@@ -84,15 +96,22 @@ export function HowToPlayModal({ isOpen, onClose, onOpenPlayNow }: HowToPlayModa
   ];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 animate-in fade-in duration-200">
-      <div className="fixed inset-0 bg-[#071B35]/85 backdrop-blur-md" onClick={handleClose} />
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 animate-in fade-in duration-200"
+      role="dialog"
+      aria-modal="true"
+      aria-label="How to Play"
+    >
+      <div className="fixed inset-0 bg-[#050E1D]/85 backdrop-blur-md" onClick={handleClose} />
 
-      <div className="relative w-full sm:max-w-xl game-card-elevated rounded-t-3xl sm:rounded-3xl p-5 sm:p-8 z-10 text-left border-t-2 sm:border-2 border-[#35C5E8]/60 shadow-[0_20px_60px_rgba(0,0,0,0.85)] max-h-[90dvh] overflow-y-auto pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+      <div className="relative w-full sm:max-w-xl game-card-elevated rounded-t-3xl sm:rounded-3xl p-5 sm:p-7 z-10 text-left border-t-2 sm:border-2 border-[#38BDF8]/45 shadow-[0_20px_60px_rgba(0,0,0,0.85)] max-h-[90dvh] overflow-y-auto pb-[max(1.25rem,env(safe-area-inset-bottom))]">
         {/* Close Button */}
         <button
+          type="button"
           onClick={handleClose}
           onMouseEnter={handleHover}
-          className="absolute top-4 right-4 w-9 h-9 rounded-xl bg-[#071B35] border border-white/20 flex items-center justify-center text-white/70 hover:text-white hover:border-[#FF8138] transition-colors cursor-pointer"
+          aria-label="Close How to Play"
+          className="absolute top-4 right-4 w-9 h-9 rounded-xl bg-white/[0.04] border border-white/15 flex items-center justify-center text-slate-300 hover:text-white hover:bg-white/[0.1] hover:border-white/25 transition-colors cursor-pointer"
         >
           <X className="w-5 h-5" />
         </button>
@@ -139,11 +158,12 @@ export function HowToPlayModal({ isOpen, onClose, onOpenPlayNow }: HowToPlayModa
 
         {/* Footer CTA */}
         <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-4 border-t border-white/15">
-          <span className="text-xs text-white/50 font-medium">Ready to test your bidding instinct?</span>
+          <span className="text-xs text-slate-300/80 font-medium">Ready to test your bidding instinct?</span>
           <button
+            type="button"
             onClick={handleOpenPlay}
             onMouseEnter={handleHover}
-            className="arcade-btn arcade-btn-green px-6 py-2.5 text-sm w-full sm:w-auto"
+            className="stadium-btn-tier1 !min-h-[48px] px-6 py-2.5 text-sm w-full sm:w-auto"
           >
             LET&apos;S PLAY NOW!
           </button>
@@ -163,6 +183,18 @@ interface GameRulesModalProps {
 
 export function GameRulesModal({ isOpen, onClose }: GameRulesModalProps) {
   const { playSound } = useAudio();
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        playSound('button-click');
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose, playSound]);
 
   if (!isOpen) return null;
 
@@ -215,15 +247,22 @@ export function GameRulesModal({ isOpen, onClose }: GameRulesModalProps) {
   ];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 animate-in fade-in duration-200">
-      <div className="fixed inset-0 bg-[#071B35]/85 backdrop-blur-md" onClick={handleClose} />
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 animate-in fade-in duration-200"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Auction Rules"
+    >
+      <div className="fixed inset-0 bg-[#050E1D]/85 backdrop-blur-md" onClick={handleClose} />
 
-      <div className="relative w-full sm:max-w-2xl game-card-elevated rounded-t-3xl sm:rounded-3xl p-5 sm:p-8 z-10 text-left border-t-2 sm:border-2 border-[#FFC94A]/60 shadow-[0_20px_60px_rgba(0,0,0,0.85)] max-h-[90dvh] overflow-y-auto pb-[max(1.25rem,env(safe-area-inset-bottom))]">
+      <div className="relative w-full sm:max-w-2xl game-card-elevated rounded-t-3xl sm:rounded-3xl p-5 sm:p-7 z-10 text-left border-t-2 sm:border-2 border-[#38BDF8]/45 shadow-[0_20px_60px_rgba(0,0,0,0.85)] max-h-[90dvh] overflow-y-auto pb-[max(1.25rem,env(safe-area-inset-bottom))]">
         {/* Close Button */}
         <button
+          type="button"
           onClick={handleClose}
           onMouseEnter={handleHover}
-          className="absolute top-4 right-4 w-9 h-9 rounded-xl bg-[#071B35] border border-white/20 flex items-center justify-center text-white/70 hover:text-white hover:border-[#FF8138] transition-colors cursor-pointer"
+          aria-label="Close Auction Rules"
+          className="absolute top-4 right-4 w-9 h-9 rounded-xl bg-white/[0.04] border border-white/15 flex items-center justify-center text-slate-300 hover:text-white hover:bg-white/[0.1] hover:border-white/25 transition-colors cursor-pointer"
         >
           <X className="w-5 h-5" />
         </button>
@@ -276,11 +315,12 @@ export function GameRulesModal({ isOpen, onClose }: GameRulesModalProps) {
 
         <div className="flex justify-end">
           <button
+            type="button"
             onClick={handleClose}
             onMouseEnter={handleHover}
-            className="arcade-btn arcade-btn-dark px-6 py-2 text-xs uppercase"
+            className="stadium-btn-tier3 px-5 uppercase"
           >
-            GOT IT, CLOSE RULES
+            Got It, Close Rules
           </button>
         </div>
       </div>
@@ -294,12 +334,34 @@ export function GameRulesModal({ isOpen, onClose }: GameRulesModalProps) {
 interface SetupRoomModalProps {
   isOpen: boolean;
   onClose: () => void;
+  initialMode?: 'create' | 'join';
 }
 
-export function SetupRoomModal({ isOpen, onClose }: SetupRoomModalProps) {
+export function SetupRoomModal({
+  isOpen,
+  onClose,
+  initialMode = 'create',
+}: SetupRoomModalProps) {
+  if (!isOpen) return null;
+  return (
+    <SetupRoomModalContent
+      key={initialMode}
+      onClose={onClose}
+      initialMode={initialMode}
+    />
+  );
+}
+
+function SetupRoomModalContent({
+  onClose,
+  initialMode,
+}: {
+  onClose: () => void;
+  initialMode: 'create' | 'join';
+}) {
   const router = useRouter();
   const { playSound, unlockAudio } = useAudio();
-  const [mode, setMode] = useState<'create' | 'join'>('create');
+  const [mode, setMode] = useState<'create' | 'join'>(initialMode);
   const [playerName, setPlayerName] = useState('');
   const [roomName, setRoomName] = useState('Premier Clash 2026');
   const [roomCode, setRoomCode] = useState('');
@@ -307,7 +369,16 @@ export function SetupRoomModal({ isOpen, onClose }: SetupRoomModalProps) {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  if (!isOpen) return null;
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isSubmitting) {
+        playSound('button-click');
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isSubmitting, onClose, playSound]);
 
   const handleClose = () => {
     if (isSubmitting) return;
@@ -390,44 +461,53 @@ export function SetupRoomModal({ isOpen, onClose }: SetupRoomModalProps) {
   const selectedFranchise = getFranchiseById(selectedFranchiseId);
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 animate-in fade-in duration-200">
-      <div className="fixed inset-0 bg-[#071B35]/90 backdrop-blur-md" onClick={handleClose} />
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 animate-in fade-in duration-200"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Create or Join Room"
+      data-testid="setup-room-modal"
+    >
+      <div className="fixed inset-0 bg-[#050E1D]/90 backdrop-blur-md" onClick={handleClose} />
 
-      <div className="relative w-full sm:max-w-2xl game-card-elevated rounded-t-3xl sm:rounded-3xl p-6 sm:p-8 z-10 text-left border-t-2 sm:border-2 border-[#B8F34A]/60 shadow-[0_20px_70px_rgba(0,0,0,0.9)] max-h-[92dvh] overflow-y-auto pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+      <div className="relative w-full sm:max-w-2xl game-card-elevated rounded-t-3xl sm:rounded-3xl p-5 sm:p-7 z-10 text-left border-t-2 sm:border-2 border-[#C7F36B]/50 shadow-[0_20px_70px_rgba(0,0,0,0.9)] max-h-[92dvh] overflow-y-auto pb-[max(1.5rem,env(safe-area-inset-bottom))]">
         {/* Close Button */}
         <button
           type="button"
           onClick={handleClose}
           onMouseEnter={handleHover}
-          className="absolute top-5 right-5 w-9 h-9 rounded-xl bg-[#071B35] border border-white/20 flex items-center justify-center text-white/70 hover:text-white hover:border-[#FF8138] transition-colors cursor-pointer"
+          aria-label="Close Create or Join Room"
+          className="absolute top-4 right-4 sm:top-5 sm:right-5 w-9 h-9 rounded-xl bg-white/[0.04] border border-white/15 flex items-center justify-center text-slate-300 hover:text-white hover:bg-white/[0.1] hover:border-white/25 transition-colors cursor-pointer"
         >
           <X className="w-5 h-5" />
         </button>
 
         {/* Modal Header */}
         <div className="flex items-center gap-2 mb-1.5">
-          <span className="w-2.5 h-2.5 rounded-full bg-[#B8F34A] animate-ping" />
-          <span className="font-game text-xs font-black tracking-widest text-[#B8F34A] uppercase">
+          <span className="w-2 h-2 rounded-full bg-[#C7F36B] animate-pulse" />
+          <span className="font-game text-xs font-black tracking-widest text-[#C7F36B] uppercase">
             MULTIPLAYER SETUP
           </span>
         </div>
         <h3 className="font-display text-4xl sm:text-5xl text-white tracking-wide uppercase leading-none mb-2">
           CREATE OR JOIN ROOM
         </h3>
-        <p className="text-xs sm:text-sm text-[#35C5E8] font-medium mb-6 leading-relaxed">
+        <p className="text-xs sm:text-sm text-[#38BDF8] font-medium mb-5 leading-relaxed">
           Enter your username, join the lobby, review player sets &amp; auction rules, and launch when ready.
         </p>
 
         {/* Mode Toggle (Create vs Join) */}
-        <div className="grid grid-cols-2 gap-2 p-1.5 bg-[#071B35] rounded-2xl border border-white/15 mb-6">
+        <div className="grid grid-cols-2 gap-2 p-1.5 bg-[#071426] rounded-2xl border border-white/12 mb-5">
           <button
             type="button"
             onClick={() => handleToggleMode('create')}
             onMouseEnter={handleHover}
-            className={`py-2 px-3 rounded-xl font-game font-black text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-2 cursor-pointer ${
+            aria-pressed={mode === 'create'}
+            data-testid="setup-mode-create"
+            className={`py-2.5 px-3 rounded-xl font-game font-black text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-2 cursor-pointer border ${
               mode === 'create'
-                ? 'bg-gradient-to-r from-[#B8F34A] to-[#90DF1E] text-[#071B35] shadow-md'
-                : 'text-white/60 hover:text-white'
+                ? 'bg-[#C7F36B] text-[#070E1A] border-[#DCF996] shadow-[0_6px_18px_rgba(199,243,107,0.28)]'
+                : 'text-slate-300 border-transparent hover:text-white hover:bg-white/[0.05]'
             }`}
           >
             <Gamepad2 className="w-4 h-4" />
@@ -437,10 +517,12 @@ export function SetupRoomModal({ isOpen, onClose }: SetupRoomModalProps) {
             type="button"
             onClick={() => handleToggleMode('join')}
             onMouseEnter={handleHover}
-            className={`py-2 px-3 rounded-xl font-game font-black text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-2 cursor-pointer ${
+            aria-pressed={mode === 'join'}
+            data-testid="setup-mode-join"
+            className={`py-2.5 px-3 rounded-xl font-game font-black text-xs uppercase tracking-wider transition-all flex items-center justify-center gap-2 cursor-pointer border ${
               mode === 'join'
-                ? 'bg-gradient-to-r from-[#35C5E8] to-[#15A2C5] text-[#071B35] shadow-md'
-                : 'text-white/60 hover:text-white'
+                ? 'bg-[#0F1E36] text-[#F8FAFC] border-[#38BDF8]/70 shadow-[0_6px_18px_rgba(56,189,248,0.22)]'
+                : 'text-slate-300 border-transparent hover:text-white hover:bg-white/[0.05]'
             }`}
           >
             <Users className="w-4 h-4" />
@@ -574,37 +656,37 @@ export function SetupRoomModal({ isOpen, onClose }: SetupRoomModalProps) {
             type="submit"
             disabled={isSubmitting}
             onMouseEnter={handleHover}
-            className="arcade-btn arcade-btn-green w-full py-3.5 text-base sm:text-lg flex items-center justify-center gap-3 tracking-wider shadow-[0_6px_0_#5E9911,0_12px_28px_rgba(184,243,74,0.45)] cursor-pointer disabled:opacity-60"
+            className="stadium-btn-tier1 w-full text-sm sm:text-base flex items-center justify-center gap-2.5"
           >
             {isSubmitting ? (
               <>
-                <Loader2 className="w-5 h-5 text-[#071B35] animate-spin" />
+                <Loader2 className="w-5 h-5 text-[#070E1A] animate-spin" />
                 <span>{mode === 'create' ? 'CREATING ROOM...' : 'JOINING ROOM...'}</span>
               </>
             ) : (
               <>
-                <Gavel className="w-5 h-5 text-[#071B35]" />
+                <Gavel className="w-5 h-5 text-[#070E1A]" />
                 <span>
                   {mode === 'create' ? 'CREATE ROOM & ENTER LOBBY' : 'JOIN LOBBY'}
                 </span>
-                <ArrowRight className="w-5 h-5 text-[#071B35]" />
+                <ArrowRight className="w-5 h-5 text-[#070E1A]" />
               </>
             )}
           </button>
         </form>
 
-        <div className="mt-6 pt-4 border-t border-white/10 flex flex-wrap items-center justify-between gap-3 text-xs font-game text-white/60">
+        <div className="mt-5 pt-4 border-t border-white/10 flex flex-wrap items-center justify-between gap-2.5">
           <Link
             href="/rooms"
             onClick={onClose}
-            className="text-[#35C5E8] hover:underline font-bold"
+            className="stadium-btn-tier3"
           >
             Advanced Room Settings →
           </Link>
           <Link
             href="/single-player"
             onClick={onClose}
-            className="text-[#FFC94A] hover:underline font-bold"
+            className="stadium-btn-tier3"
           >
             Play vs AI →
           </Link>

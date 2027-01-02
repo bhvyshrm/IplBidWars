@@ -5,9 +5,16 @@ import React from 'react';
 interface StadiumIllustrationProps {
   showCrowd?: boolean;
   showPitch?: boolean;
+  showTowers?: boolean;
+  showFloatingDecor?: boolean;
 }
 
-export function StadiumIllustration({ showCrowd = true, showPitch = true }: StadiumIllustrationProps) {
+export function StadiumIllustration({
+  showCrowd = true,
+  showPitch = true,
+  showTowers = true,
+  showFloatingDecor = true,
+}: StadiumIllustrationProps) {
   return (
     <div className="absolute inset-0 overflow-hidden pointer-events-none select-none z-0">
       {/* 1. Deep Night Sky Gradient */}
@@ -18,35 +25,39 @@ export function StadiumIllustration({ showCrowd = true, showPitch = true }: Stad
       <div className="absolute -top-10 -right-20 w-[600px] h-[800px] floodlight-cone-right animate-beam-right opacity-60" />
 
       {/* 3. Floodlight Towers (SVG) */}
-      {/* Left Tower */}
-      <div className="absolute top-2 left-4 sm:left-12 opacity-85">
-        <svg width="80" height="90" viewBox="0 0 80 90" fill="none">
-          {/* Steel truss tower */}
-          <path d="M30 90 L38 25 L42 25 L50 90 Z" fill="#1C2F4D" stroke="#35C5E8" strokeWidth="1" />
-          <path d="M34 55 L46 55 M36 70 L44 70 M32 40 L48 40" stroke="#35C5E8" strokeWidth="1" opacity="0.6" />
-          {/* Floodlight bank */}
-          <rect x="20" y="10" width="40" height="18" rx="4" fill="#071B35" stroke="#FFC94A" strokeWidth="2" />
-          {/* Glowing bulbs */}
-          <circle cx="28" cy="19" r="4" fill="#FFFFFF" className="animate-pulse" />
-          <circle cx="40" cy="19" r="4" fill="#FFFFFF" className="animate-pulse" />
-          <circle cx="52" cy="19" r="4" fill="#FFFFFF" className="animate-pulse" />
-          {/* Outer glow flare */}
-          <ellipse cx="40" cy="19" rx="35" ry="16" fill="#35C5E8" opacity="0.25" />
-        </svg>
-      </div>
+      {showTowers && (
+        <>
+          {/* Left Tower */}
+          <div className="absolute top-2 left-4 sm:left-12 opacity-85">
+            <svg width="80" height="90" viewBox="0 0 80 90" fill="none">
+              {/* Steel truss tower */}
+              <path d="M30 90 L38 25 L42 25 L50 90 Z" fill="#1C2F4D" stroke="#35C5E8" strokeWidth="1" />
+              <path d="M34 55 L46 55 M36 70 L44 70 M32 40 L48 40" stroke="#35C5E8" strokeWidth="1" opacity="0.6" />
+              {/* Floodlight bank */}
+              <rect x="20" y="10" width="40" height="18" rx="4" fill="#071B35" stroke="#FFC94A" strokeWidth="2" />
+              {/* Glowing bulbs */}
+              <circle cx="28" cy="19" r="4" fill="#FFFFFF" className="animate-pulse" />
+              <circle cx="40" cy="19" r="4" fill="#FFFFFF" className="animate-pulse" />
+              <circle cx="52" cy="19" r="4" fill="#FFFFFF" className="animate-pulse" />
+              {/* Outer glow flare */}
+              <ellipse cx="40" cy="19" rx="35" ry="16" fill="#35C5E8" opacity="0.25" />
+            </svg>
+          </div>
 
-      {/* Right Tower */}
-      <div className="absolute top-2 right-4 sm:right-12 opacity-85">
-        <svg width="80" height="90" viewBox="0 0 80 90" fill="none">
-          <path d="M30 90 L38 25 L42 25 L50 90 Z" fill="#1C2F4D" stroke="#35C5E8" strokeWidth="1" />
-          <path d="M34 55 L46 55 M36 70 L44 70 M32 40 L48 40" stroke="#35C5E8" strokeWidth="1" opacity="0.6" />
-          <rect x="20" y="10" width="40" height="18" rx="4" fill="#071B35" stroke="#B8F34A" strokeWidth="2" />
-          <circle cx="28" cy="19" r="4" fill="#FFFFFF" className="animate-pulse" />
-          <circle cx="40" cy="19" r="4" fill="#FFFFFF" className="animate-pulse" />
-          <circle cx="52" cy="19" r="4" fill="#FFFFFF" className="animate-pulse" />
-          <ellipse cx="40" cy="19" rx="35" ry="16" fill="#B8F34A" opacity="0.25" />
-        </svg>
-      </div>
+          {/* Right Tower */}
+          <div className="absolute top-2 right-4 sm:right-12 opacity-85">
+            <svg width="80" height="90" viewBox="0 0 80 90" fill="none">
+              <path d="M30 90 L38 25 L42 25 L50 90 Z" fill="#1C2F4D" stroke="#35C5E8" strokeWidth="1" />
+              <path d="M34 55 L46 55 M36 70 L44 70 M32 40 L48 40" stroke="#35C5E8" strokeWidth="1" opacity="0.6" />
+              <rect x="20" y="10" width="40" height="18" rx="4" fill="#071B35" stroke="#B8F34A" strokeWidth="2" />
+              <circle cx="28" cy="19" r="4" fill="#FFFFFF" className="animate-pulse" />
+              <circle cx="40" cy="19" r="4" fill="#FFFFFF" className="animate-pulse" />
+              <circle cx="52" cy="19" r="4" fill="#FFFFFF" className="animate-pulse" />
+              <ellipse cx="40" cy="19" rx="35" ry="16" fill="#B8F34A" opacity="0.25" />
+            </svg>
+          </div>
+        </>
+      )}
 
       {/* 4. Stadium Tier Stands & Cheering Audience */}
       {showCrowd && (
@@ -128,16 +139,20 @@ export function StadiumIllustration({ showCrowd = true, showPitch = true }: Stad
       )}
 
       {/* Subtle floating cricket decor: balls and stars */}
-      <div className="absolute top-1/4 left-10 sm:left-24 animate-float-bob opacity-40">
-        <div className="w-7 h-7 rounded-full bg-[#FF8138] border-2 border-white/60 shadow-[0_0_12px_#FF8138] flex items-center justify-center">
-          <div className="w-5 h-0.5 bg-white/70 rotate-45" />
-        </div>
-      </div>
-      <div className="absolute top-1/3 right-12 sm:right-28 animate-float-bob opacity-40" style={{ animationDelay: '1.5s' }}>
-        <div className="w-8 h-8 rounded-full bg-[#B8F34A] border-2 border-white/60 shadow-[0_0_15px_#B8F34A] flex items-center justify-center">
-          <span className="font-game font-black text-[10px] text-[#071B35]">XI</span>
-        </div>
-      </div>
+      {showFloatingDecor && (
+        <>
+          <div className="absolute top-1/4 left-10 sm:left-24 animate-float-bob opacity-40">
+            <div className="w-7 h-7 rounded-full bg-[#FF8138] border-2 border-white/60 shadow-[0_0_12px_#FF8138] flex items-center justify-center">
+              <div className="w-5 h-0.5 bg-white/70 rotate-45" />
+            </div>
+          </div>
+          <div className="absolute top-1/3 right-12 sm:right-28 animate-float-bob opacity-40" style={{ animationDelay: '1.5s' }}>
+            <div className="w-8 h-8 rounded-full bg-[#B8F34A] border-2 border-white/60 shadow-[0_0_15px_#B8F34A] flex items-center justify-center">
+              <span className="font-game font-black text-[10px] text-[#071B35]">XI</span>
+            </div>
+          </div>
+        </>
+      )}
     </div>
   );
 }
