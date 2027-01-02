@@ -10,6 +10,7 @@ import { StadiumIllustration } from '@/components/game/StadiumIllustration';
 import { RoomSettingsModal } from '@/components/lobby/RoomSettingsModal';
 import { PreAuctionRulesScreen } from '@/components/lobby/PreAuctionRulesScreen';
 import { HostPreAuctionPanel } from '@/components/lobby/HostPreAuctionPanel';
+import { MultiplayerAiFillPanel } from '@/components/lobby/MultiplayerAiFillPanel';
 import { SetOverviewBrowser } from '@/components/sets/SetOverviewBrowser';
 import { FRANCHISE_CATALOG, getFranchiseById, type FranchiseMetadata } from '@/lib/franchises';
 import { isRulesVersionCurrent } from '@/lib/auction-rules';
@@ -22,6 +23,7 @@ import type {
 } from '@/lib/set-overview';
 import {
   acknowledgeRulesApi,
+  configureRoomAiFillApi,
   fetchRoomApi,
   fetchSocketTokenApi,
   isSanitizedRoomPreview,
@@ -37,8 +39,12 @@ import {
 import { saveAuctionLaunchContext } from '@/lib/room-store';
 import { useRoomSocket } from '@/lib/realtime/use-room-socket';
 import type { PublicParticipant, PublicRoomSnapshot } from '@/lib/services/room-service';
-import type { UpdateRoomSettingsInput } from '@/lib/validation/rooms';
+import type {
+  ConfigureAiFillInput,
+  UpdateRoomSettingsInput,
+} from '@/lib/validation/rooms';
 import {
+  Bot,
   Users,
   Copy,
   Link2,
@@ -130,6 +136,7 @@ function WaitingLobbyContent() {
   const [isSavingSettings, setIsSavingSettings] = useState(false);
   const [isLeaving, setIsLeaving] = useState(false);
   const [removingId, setRemovingId] = useState<string | null>(null);
+  const [isConfiguringAi, setIsConfiguringAi] = useState(false);
 
   // Modals
   const [showSettingsModal, setShowSettingsModal] = useState(false);
@@ -449,9 +456,15 @@ function WaitingLobbyContent() {
     const participantCount = isPreview
       ? room.participantCount
       : room.participants.length;
+    const humanCount = isPreview
+      ? room.humanParticipantCount ?? participantCount
+      : room.participants.filter((p) => !p.isAi).length;
+    const previewAiCount = isPreview
+      ? room.aiOpponentCount ?? 0
+      : room.participants.filter((p) => p.isAi).length;
     const isJoinBlocked =
       room.status !== 'waiting' ||
-      participantCount >= room.maxParticipants;
+      humanCount >= room.maxParticipants;
 
     const handleDirectJoin = async (e: React.FormEvent) => {
       e.preventDefault();
@@ -504,7 +517,9 @@ function WaitingLobbyContent() {
               {isPreview ? 'MULTIPLAYER AUCTION LOBBY' : room.name}
             </h1>
             <p className="text-xs text-white/70 mb-5">
-              {participantCount}/{room.maxParticipants} managers currently in lobby
+              {previewAiCount > 0
+                ? `${humanCount} human${humanCount === 1 ? '' : 's'} + ${previewAiCount} AI (${room.maxParticipants} max — joining replaces an AI team)`
+                : `${participantCount}/${room.maxParticipants} managers currently in lobby`}
               {!isPreview ? ` • Purse ₹${room.purse} Cr` : ''}
             </p>
 
@@ -755,7 +770,11 @@ function WaitingLobbyContent() {
   const handleSelectFranchise = async (franchise: FranchiseMetadata) => {
     if (pendingFranchiseId) return;
     const existingClaim = claimedFranchiseMap.get(franchise.id);
-    if (existingClaim && existingClaim.id !== currentParticipant.id) {
+    if (
+      existingClaim &&
+      existingClaim.id !== currentParticipant.id &&
+      !existingClaim.isAi
+    ) {
       playSound('error');
       setActionError(
         `${franchise.name} is already claimed by ${existingClaim.displayName}.`
@@ -790,6 +809,27 @@ function WaitingLobbyContent() {
       );
     } finally {
       setPendingFranchiseId(null);
+    }
+  };
+
+  const handleConfigureAiFill = async (payload: ConfigureAiFillInput) => {
+    if (!isHost || isConfiguringAi) return;
+    unlockAudio();
+    setActionError(null);
+    setIsConfiguringAi(true);
+    try {
+      const res = await configureRoomAiFillApi(room.code, payload);
+      setRoom(res.room);
+      playSound('selection');
+    } catch (err) {
+      playSound('error');
+      setActionError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to update Computer (AI) teams.'
+      );
+    } finally {
+      setIsConfiguringAi(false);
     }
   };
 
@@ -1353,6 +1393,14 @@ function WaitingLobbyContent() {
                   )}
                 </div>
 
+                {/* Host Computer (AI) Fill Controls / Guest Status Summary */}
+                <MultiplayerAiFillPanel
+                  room={room}
+                  isHost={isHost}
+                  isUpdating={isConfiguringAi}
+                  onConfigure={handleConfigureAiFill}
+                />
+
                 {/* Structured Live Participant & Team Table */}
                 <div className="game-card overflow-hidden border border-white/10 bg-[#071B35]/70">
                   <div className="overflow-x-auto">
@@ -1381,9 +1429,17 @@ function WaitingLobbyContent() {
                                   <span className="font-black text-white">
                                     {p.displayName}
                                   </span>
-                                  {p.isHost && (
+                                  {p.isHost && !p.isAi && (
                                     <span className="px-1.5 py-0.5 rounded bg-[#FFC94A] text-[#071B35] text-[9px] font-black leading-none">
                                       HOST
+                                    </span>
+                                  )}
+                                  {p.isAi && (
+                                    <span className="px-1.5 py-0.5 rounded bg-[#38BDF8]/18 border border-[#38BDF8]/45 text-[#38BDF8] text-[9px] font-black leading-none inline-flex items-center gap-0.5">
+                                      <Bot className="w-2.5 h-2.5" />
+                                      <span>
+                                        AI{p.aiDifficulty ? ` • ${p.aiDifficulty.toUpperCase()}` : ''}
+                                      </span>
                                     </span>
                                   )}
                                   {p.id === currentParticipant.id && (
@@ -1509,13 +1565,24 @@ function WaitingLobbyContent() {
                                 <span className="font-game font-black text-sm text-white truncate max-w-[130px]">
                                   {p.displayName}
                                 </span>
-                                {p.isHost && (
+                                {p.isHost && !p.isAi && (
                                   <span
                                     title="Room Host"
                                     className="px-1.5 py-0.5 rounded bg-[#FFC94A] text-[#071B35] text-[9px] font-game font-bold flex items-center gap-0.5"
                                   >
                                     <Crown className="w-2.5 h-2.5" />
                                     <span>HOST</span>
+                                  </span>
+                                )}
+                                {p.isAi && (
+                                  <span
+                                    title={`Computer Manager (${(p.aiDifficulty ?? 'medium').toUpperCase()})`}
+                                    className="px-1.5 py-0.5 rounded bg-[#38BDF8]/18 border border-[#38BDF8]/45 text-[#38BDF8] text-[9px] font-game font-black flex items-center gap-0.5"
+                                  >
+                                    <Bot className="w-2.5 h-2.5" />
+                                    <span>
+                                      AI{p.aiDifficulty ? ` • ${p.aiDifficulty.toUpperCase()}` : ''}
+                                    </span>
                                   </span>
                                 )}
                                 {isCurrent && (
@@ -1556,18 +1623,28 @@ function WaitingLobbyContent() {
                         <div className="flex items-center justify-between pt-2.5 border-t border-white/10 text-[10px] font-game gap-2 flex-wrap">
                           <span
                             className={`inline-flex items-center gap-1.5 ${
-                              p.isOnline ? 'text-[#B8F34A]' : 'text-[#FFC94A]'
+                              p.isAi
+                                ? 'text-[#38BDF8]'
+                                : p.isOnline
+                                ? 'text-[#B8F34A]'
+                                : 'text-[#FFC94A]'
                             }`}
                           >
                             <span
                               className={`w-2 h-2 rounded-full ${
-                                p.isOnline
+                                p.isAi
+                                  ? 'bg-[#38BDF8]'
+                                  : p.isOnline
                                   ? 'bg-[#B8F34A] animate-pulse'
                                   : 'bg-[#FFC94A]'
                               }`}
                             />
                             <span>
-                              {p.isOnline ? 'ONLINE' : 'DISCONNECTED (CAN RECONNECT)'}
+                              {p.isAi
+                                ? 'CPU AUTO-READY'
+                                : p.isOnline
+                                ? 'ONLINE'
+                                : 'DISCONNECTED (CAN RECONNECT)'}
                             </span>
                           </span>
 
@@ -1605,7 +1682,8 @@ function WaitingLobbyContent() {
                   {/* Open Slots — compact invite cards instead of stacking up to 9 empty boxes */}
                   {(() => {
                     const openCount = Math.max(0, room.maxParticipants - totalCount);
-                    if (openCount === 0) return null;
+                    const aiCount = room.participants.filter((p) => p.isAi).length;
+                    if (openCount === 0 && aiCount === 0) return null;
                     return (
                       <div className="game-card p-5 border border-dashed border-white/15 bg-[#071B35]/35 flex flex-col sm:flex-row sm:items-center justify-between gap-4 sm:col-span-2">
                         <div className="flex items-center gap-3">
@@ -1614,10 +1692,20 @@ function WaitingLobbyContent() {
                           </div>
                           <div>
                             <span className="font-game font-black text-xs text-white/75 uppercase block">
-                              {openCount} {openCount === 1 ? 'OPEN SLOT' : 'OPEN SLOTS'} REMAINING
+                              {openCount > 0
+                                ? `${openCount} ${openCount === 1 ? 'OPEN SLOT' : 'OPEN SLOTS'} REMAINING`
+                                : `${aiCount} AI ${aiCount === 1 ? 'SLOT' : 'SLOTS'} OPEN FOR FRIENDS`}
                             </span>
                             <span className="text-[11px] font-game text-white/45 block mt-0.5">
-                              Share invite code <strong className="text-[#FFC94A] font-numbers">#{room.code}</strong> or copy the lobby link to invite friends.
+                              {openCount > 0 ? (
+                                <>
+                                  Share invite code <strong className="text-[#FFC94A] font-numbers">#{room.code}</strong> or fill remaining teams with Computer (AI).
+                                </>
+                              ) : (
+                                <>
+                                  Share <strong className="text-[#FFC94A] font-numbers">#{room.code}</strong> — invited friends automatically replace an AI bot.
+                                </>
+                              )}
                             </span>
                           </div>
                         </div>
@@ -1977,9 +2065,16 @@ function WaitingLobbyContent() {
               {FRANCHISE_CATALOG.map((f) => {
                 const claimedParticipant = claimedFranchiseMap.get(f.id);
                 const isSelected = f.id === currentParticipant.selectedFranchise;
-                const isClaimedByOther =
-                  !!claimedParticipant &&
-                  claimedParticipant.id !== currentParticipant.id;
+                const isClaimedByAi = Boolean(
+                  claimedParticipant &&
+                    claimedParticipant.isAi &&
+                    claimedParticipant.id !== currentParticipant.id
+                );
+                const isClaimedByHuman = Boolean(
+                  claimedParticipant &&
+                    !claimedParticipant.isAi &&
+                    claimedParticipant.id !== currentParticipant.id
+                );
                 const isPending = pendingFranchiseId === f.id;
 
                 return (
@@ -1988,8 +2083,10 @@ function WaitingLobbyContent() {
                     className={`game-card p-5 sm:p-6 border-2 transition-all flex flex-col justify-between relative overflow-hidden ${
                       isSelected
                         ? 'bg-[#071B35] shadow-[0_0_25px_rgba(184,243,74,0.28)]'
-                        : isClaimedByOther
+                        : isClaimedByHuman
                         ? 'border-white/10 opacity-65 bg-[#071B35]/60'
+                        : isClaimedByAi
+                        ? 'border-[#38BDF8]/40 hover:border-[#38BDF8] bg-[#071B35]/85'
                         : 'border-white/15 hover:border-white/40 bg-[#071B35]'
                     }`}
                     style={
@@ -2033,7 +2130,12 @@ function WaitingLobbyContent() {
                           <span className="px-2 py-0.5 rounded-full bg-[#B8F34A] text-[#071B35] text-[10px] font-game font-black shrink-0">
                             SELECTED
                           </span>
-                        ) : isClaimedByOther ? (
+                        ) : isClaimedByAi ? (
+                          <span className="px-2 py-0.5 rounded-full bg-[#38BDF8]/18 border border-[#38BDF8]/45 text-[#38BDF8] text-[9px] font-game font-bold flex items-center gap-1 shrink-0">
+                            <Bot className="w-2.5 h-2.5" />
+                            <span>AI SLOT</span>
+                          </span>
+                        ) : isClaimedByHuman ? (
                           <span className="px-2 py-0.5 rounded-full bg-[#FF5D68]/20 border border-[#FF5D68]/40 text-[#FF5D68] text-[9px] font-game font-bold flex items-center gap-1 shrink-0">
                             <Lock className="w-2.5 h-2.5" />
                             <span>SELECTED</span>
@@ -2089,14 +2191,16 @@ function WaitingLobbyContent() {
 
                     <button
                       type="button"
-                      disabled={isClaimedByOther || !!pendingFranchiseId}
+                      disabled={isClaimedByHuman || !!pendingFranchiseId}
                       onClick={() => handleSelectFranchise(f)}
                       onMouseEnter={handleHover}
                       className={`arcade-btn w-full min-h-[46px] py-3 text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer ${
                         isSelected
                           ? 'arcade-btn-green'
-                          : isClaimedByOther
+                          : isClaimedByHuman
                           ? 'bg-white/5 text-white/40 border-white/10 cursor-not-allowed shadow-none'
+                          : isClaimedByAi
+                          ? 'arcade-btn-dark border-[#38BDF8]/50 text-[#38BDF8] hover:border-[#38BDF8]'
                           : 'arcade-btn-dark border-white/25 hover:border-[#35C5E8]'
                       }`}
                     >
@@ -2110,10 +2214,15 @@ function WaitingLobbyContent() {
                           <Check className="w-3.5 h-3.5 stroke-[3]" />
                           <span>SELECTED ({f.shortName})</span>
                         </>
-                      ) : isClaimedByOther ? (
+                      ) : isClaimedByHuman ? (
                         <>
                           <Lock className="w-3.5 h-3.5" />
                           <span>SELECTED BY {claimedParticipant?.displayName}</span>
+                        </>
+                      ) : isClaimedByAi ? (
+                        <>
+                          <Bot className="w-3.5 h-3.5" />
+                          <span>CLAIM FROM AI ({f.shortName})</span>
                         </>
                       ) : (
                         <span>SELECT {f.shortName}</span>

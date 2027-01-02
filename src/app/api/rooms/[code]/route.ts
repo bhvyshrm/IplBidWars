@@ -38,12 +38,21 @@ export async function GET(
 
       // Direct invite links to /lobby/[code] need minimal join-gate metadata
       // without exposing participant names, IDs, room title, purse, or settings.
+      const humanParticipantCount = result.room.participants.filter(
+        (p) => !p.isAi && p.participantStatus !== 'left'
+      ).length;
+      const aiOpponentCount = result.room.participants.filter(
+        (p) => p.isAi && p.participantStatus !== 'left'
+      ).length;
+
       return NextResponse.json({
         room: {
           code: result.room.code,
           status: result.room.status,
           gameMode: result.room.gameMode,
           participantCount: result.room.participants.length,
+          humanParticipantCount,
+          aiOpponentCount,
           maxParticipants: result.room.maxParticipants,
           participants: [],
           requiresAuth: true,

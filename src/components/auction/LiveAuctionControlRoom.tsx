@@ -90,6 +90,7 @@ import {
   reauctionRoomLotApi,
   resolveRoomLotApi,
   startRoomPoolIntroApi,
+  triggerRoomAiTickApi,
 } from '@/lib/api/rooms-client';
 import {
   fetchSinglePlayerSessionApi,
@@ -1218,14 +1219,17 @@ export function LiveAuctionControlRoom({
   ]);
 
   // =====================================================
-  // SINGLE-PLAYER SERVER-SCHEDULED AI TURN TRIGGER
+  // SERVER-SCHEDULED AI TURN TRIGGER (SOLO & HYBRID MULTIPLAYER)
   // =====================================================
+  const hasAiFranchises = Boolean(
+    auction?.franchises.some((f) => f.isAi && f.participantStatus === 'active')
+  );
   const inFlightAiVersionRef = useRef<number | null>(null);
   const aiPendingTimeMs = auction?.nextAiActionAt
     ? Date.parse(auction.nextAiActionAt)
     : NaN;
   const shouldScheduleAiTick =
-    isSinglePlayer &&
+    (isSinglePlayer || hasAiFranchises) &&
     hasValidParticipantAccess &&
     sessionInitialized &&
     !isPoolIntroActive &&
@@ -1240,8 +1244,10 @@ export function LiveAuctionControlRoom({
 
     const targetVersion = auction.stateVersion;
     const serverNowEstimateMs = Date.now() + serverClockOffsetMsRef.current;
-    // Small 40ms safety buffer ensures the server sees nowMs >= nextAiActionAt without artificial delay
-    const delayMs = Math.max(40, aiPendingTimeMs - serverNowEstimateMs + 40);
+    // Host (or solo) fires right after nextAiActionAt (+40ms); non-host multiplayer clients
+    // stagger slightly (+260-360ms) so one request drives first while guests fail over if host lags.
+    const leadBufferMs = isSinglePlayer || isHost ? 40 : 280;
+    const delayMs = Math.max(leadBufferMs, aiPendingTimeMs - serverNowEstimateMs + leadBufferMs);
     let cancelled = false;
     let retryTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -1249,7 +1255,11 @@ export function LiveAuctionControlRoom({
       if (cancelled || inFlightAiVersionRef.current === targetVersion) return;
       inFlightAiVersionRef.current = targetVersion;
 
-      void singlePlayerAiTickApi(normalizedCode, targetVersion)
+      const tickPromise = isSinglePlayer
+        ? singlePlayerAiTickApi(normalizedCode, targetVersion)
+        : triggerRoomAiTickApi(normalizedCode, targetVersion);
+
+      void tickPromise
         .then((res) => {
           if (cancelled) return;
           setDbReconnectNotice(null);
@@ -1336,6 +1346,8 @@ export function LiveAuctionControlRoom({
     };
   }, [
     shouldScheduleAiTick,
+    isSinglePlayer,
+    isHost,
     auction?.stateVersion,
     aiPendingTimeMs,
     normalizedCode,

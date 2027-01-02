@@ -313,6 +313,8 @@ describe('Phase 15 (IBW-009 & IBW-010) — Read-Endpoint Auth & Rate-Limit Harde
           status: 'starting',
           gameMode: 'multiplayer',
           participantCount: 3,
+          humanParticipantCount: 3,
+          aiOpponentCount: 0,
           maxParticipants: 4,
           participants: [],
           requiresAuth: true,

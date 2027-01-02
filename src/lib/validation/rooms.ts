@@ -169,6 +169,46 @@ export const updateRoomSettingsSchema = z.object({
   }
 );
 
+export const configureAiFillSchema = z
+  .object({
+    mode: z.enum(['fill_remaining', 'set_count', 'toggle_franchise']),
+    difficulty: z.enum(['easy', 'medium', 'hard']).optional(),
+    aiCount: z.coerce
+      .number()
+      .int('AI count must be a whole number.')
+      .min(0, 'AI count must be between 0 and 10.')
+      .max(10, 'AI count must be between 0 and 10.')
+      .optional(),
+    franchiseId: franchiseIdSchema.optional(),
+    enabled: z.boolean().optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.mode === 'set_count' && data.aiCount === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'aiCount is required when mode is set_count.',
+        path: ['aiCount'],
+      });
+    }
+    if (data.mode === 'toggle_franchise') {
+      if (!data.franchiseId) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'franchiseId is required when mode is toggle_franchise.',
+          path: ['franchiseId'],
+        });
+      }
+      if (data.enabled === undefined) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'enabled is required when mode is toggle_franchise.',
+          path: ['enabled'],
+        });
+      }
+    }
+  });
+
 export type CreateRoomInput = z.infer<typeof createRoomSchema>;
 export type JoinRoomInput = z.infer<typeof joinRoomSchema>;
 export type UpdateRoomSettingsInput = z.infer<typeof updateRoomSettingsSchema>;
+export type ConfigureAiFillInput = z.infer<typeof configureAiFillSchema>;

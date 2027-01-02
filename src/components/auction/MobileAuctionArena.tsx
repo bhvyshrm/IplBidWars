@@ -1030,20 +1030,22 @@ export function MobileAuctionArena({
           </button>
         </div>
 
-        {/* Single-Player AI Status + Drop Hammer Row */}
-        {isSinglePlayer && isLotActive && (
+        {/* AI Status + Optional Solo Drop Hammer Row */}
+        {(isSinglePlayer || auction.franchises.some((f) => f.isAi)) && isLotActive && (
           <div className="flex items-center justify-between gap-2.5 pt-1 text-[11px] font-game">
-            <span className="text-[#35C5E8] font-bold truncate">
+            <span className="text-[#38BDF8] font-bold truncate">
               {aiPendingFranchise
                 ? `${aiPendingFranchise.shortName} AI thinking...`
-                : `${aiOpponentCount} AI (${(aiDifficulty ?? 'medium').toUpperCase()}) ready`}
+                : `${
+                    auction.franchises.filter((f) => f.isAi).length || aiOpponentCount
+                  } AI (${(aiDifficulty ?? 'medium').toUpperCase()}) active`}
             </span>
-            {onSinglePlayerDropHammer && (
+            {isSinglePlayer && onSinglePlayerDropHammer && (
               <button
                 type="button"
                 disabled={isSubmitting}
                 onClick={onSinglePlayerDropHammer}
-                className="min-h-[48px] px-4 py-2 rounded-xl bg-[#10223E] border border-[#B8F34A]/45 text-[#B8F34A] font-black uppercase text-xs shrink-0 cursor-pointer disabled:opacity-40"
+                className="min-h-[48px] px-4 py-2 rounded-xl bg-[#10223E] border border-[#C7F36B]/45 text-[#C7F36B] font-black uppercase text-xs shrink-0 cursor-pointer disabled:opacity-40"
               >
                 DROP HAMMER
               </button>

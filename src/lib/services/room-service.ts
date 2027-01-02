@@ -27,6 +27,7 @@ import {
   cleanDisplayName,
   normalizeDisplayName,
   normalizeRoomCode,
+  type ConfigureAiFillInput,
   type CreateRoomInput,
   type JoinRoomInput,
   type UpdateRoomSettingsInput,
@@ -37,7 +38,11 @@ import {
   getEffectiveRoomRulesVersion,
   isRulesVersionCurrent,
 } from '@/lib/auction-rules';
-import { normalizeFranchiseId } from '@/lib/franchises';
+import {
+  FRANCHISE_CATALOG,
+  normalizeFranchiseId,
+  type FranchiseMetadata,
+} from '@/lib/franchises';
 
 // Unambiguous uppercase alphanumeric characters (excludes 0/O/1/I)
 const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -209,6 +214,260 @@ async function lockRoomById(executor: DbExecutor, roomId: string): Promise<RoomR
     throw new RoomServiceError('ROOM_NOT_FOUND', 'Room not found.', 404);
   }
   return room;
+}
+
+function buildUniqueAiDisplayName(
+  franchise: FranchiseMetadata,
+  takenNormalizedNames: Set<string>
+): string {
+  const candidates = [
+    `${franchise.shortName} AI`,
+    `CPU ${franchise.shortName}`,
+    `${franchise.shortName} Bot`,
+  ];
+  for (const candidate of candidates) {
+    const normalized = normalizeDisplayName(candidate);
+    if (!takenNormalizedNames.has(normalized)) {
+      takenNormalizedNames.add(normalized);
+      return candidate;
+    }
+  }
+  let suffix = 2;
+  while (true) {
+    const fallback = `${franchise.shortName} AI ${suffix}`;
+    const normalized = normalizeDisplayName(fallback);
+    if (!takenNormalizedNames.has(normalized)) {
+      takenNormalizedNames.add(normalized);
+      return fallback;
+    }
+    suffix += 1;
+  }
+}
+
+function buildAiParticipantValues(params: {
+  roomId: string;
+  franchise: FranchiseMetadata;
+  difficulty: AiDifficulty;
+  effectiveRulesVersion: string;
+  now: Date;
+  takenNormalizedNames: Set<string>;
+}) {
+  const displayName = buildUniqueAiDisplayName(
+    params.franchise,
+    params.takenNormalizedNames
+  );
+  return {
+    roomId: params.roomId,
+    displayName,
+    normalizedDisplayName: normalizeDisplayName(displayName),
+    selectedFranchise: params.franchise.id,
+    isReady: true,
+    rulesAcknowledged: true,
+    rulesAcknowledgedAt: params.now,
+    acknowledgedRulesVersion: params.effectiveRulesVersion,
+    isHost: false,
+    isOnline: true,
+    isAi: true,
+    aiIdentifier: `ai-${params.franchise.id}`,
+    aiDifficulty: params.difficulty,
+    participantStatus: 'active',
+    sessionTokenHash: hashSessionToken(generateGuestSessionToken()),
+  };
+}
+
+export async function configureMultiplayerAiFill(
+  roomId: string,
+  hostParticipantId: string,
+  input: ConfigureAiFillInput
+): Promise<PublicRoomSnapshot> {
+  return runDbOperation(
+    (db) =>
+      db.transaction(async (tx) => {
+        const room = await lockRoomById(tx, roomId);
+        if (room.gameMode === 'single_player') {
+          throw new RoomServiceError(
+            'SINGLE_PLAYER_ROOM',
+            'AI fill settings are only available for multiplayer lobbies.',
+            409
+          );
+        }
+        if (room.status !== 'waiting') {
+          throw new RoomServiceError(
+            'ROOM_LOCKED',
+            'Computer (AI) teams can only be changed while the lobby is waiting.',
+            409
+          );
+        }
+
+        const roomParticipants = await tx
+          .select()
+          .from(participants)
+          .where(eq(participants.roomId, room.id))
+          .orderBy(asc(participants.joinedAt));
+
+        const actor = roomParticipants.find((p) => p.id === hostParticipantId);
+        if (
+          !actor ||
+          !actor.isHost ||
+          room.hostParticipantId !== actor.id ||
+          actor.participantStatus === 'left'
+        ) {
+          throw new RoomServiceError(
+            'FORBIDDEN',
+            'Only the room host can configure Computer (AI) teams.',
+            403
+          );
+        }
+
+        const difficulty: AiDifficulty =
+          input.difficulty ?? (room.aiDifficulty as AiDifficulty | null) ?? 'medium';
+        const effectiveRulesVersion = getEffectiveRoomRulesVersion(room.rulesVersion);
+        const now = new Date();
+        const maxTotal = Math.min(room.maxParticipants, FRANCHISE_CATALOG.length);
+
+        const humanParticipants = roomParticipants.filter((p) => !p.isAi);
+        const aiParticipants = roomParticipants.filter((p) => p.isAi);
+        const occupiedFranchises = new Set(
+          roomParticipants
+            .map((p) => p.selectedFranchise)
+            .filter((id): id is string => Boolean(id))
+        );
+        const takenNames = new Set(
+          roomParticipants.map((p) => p.normalizedDisplayName)
+        );
+
+        let removedAiIds: string[] = [];
+        const franchisesToAdd: FranchiseMetadata[] = [];
+
+        if (input.mode === 'fill_remaining') {
+          const slotsAvailable = Math.max(0, maxTotal - roomParticipants.length);
+          const unoccupied = FRANCHISE_CATALOG.filter(
+            (f) => !occupiedFranchises.has(f.id)
+          );
+          franchisesToAdd.push(...unoccupied.slice(0, slotsAvailable));
+        } else if (input.mode === 'set_count') {
+          const desired = input.aiCount ?? 0;
+          const maxAllowedAi = Math.max(0, maxTotal - humanParticipants.length);
+          if (desired < 0 || desired > maxAllowedAi) {
+            throw new RoomServiceError(
+              'INVALID_AI_COUNT',
+              `AI team count must be between 0 and ${maxAllowedAi} for this room.`,
+              400
+            );
+          }
+
+          if (desired < aiParticipants.length) {
+            const removeCount = aiParticipants.length - desired;
+            const victims = aiParticipants.slice(aiParticipants.length - removeCount);
+            removedAiIds = victims.map((v) => v.id);
+          } else if (desired > aiParticipants.length) {
+            const addCount = desired - aiParticipants.length;
+            const unoccupied = FRANCHISE_CATALOG.filter(
+              (f) => !occupiedFranchises.has(f.id)
+            );
+            franchisesToAdd.push(...unoccupied.slice(0, addCount));
+          }
+        } else if (input.mode === 'toggle_franchise') {
+          const normalizedFranchise = normalizeFranchiseId(input.franchiseId);
+          const franchiseMeta = FRANCHISE_CATALOG.find(
+            (f) => f.id === normalizedFranchise
+          );
+          if (!franchiseMeta) {
+            throw new RoomServiceError(
+              'INVALID_FRANCHISE',
+              'Invalid franchise selection.',
+              400
+            );
+          }
+
+          const existingOwner = roomParticipants.find(
+            (p) => p.selectedFranchise === franchiseMeta.id
+          );
+
+          if (input.enabled) {
+            if (existingOwner && !existingOwner.isAi) {
+              throw new RoomServiceError(
+                'FRANCHISE_TAKEN',
+                `${franchiseMeta.shortName} is already claimed by ${existingOwner.displayName}.`,
+                409
+              );
+            }
+            if (!existingOwner) {
+              if (roomParticipants.length >= maxTotal) {
+                throw new RoomServiceError(
+                  'ROOM_FULL',
+                  'This room is already at maximum team capacity.',
+                  409
+                );
+              }
+              franchisesToAdd.push(franchiseMeta);
+            }
+          } else {
+            if (existingOwner && !existingOwner.isAi) {
+              throw new RoomServiceError(
+                'FRANCHISE_HELD_BY_HUMAN',
+                `${franchiseMeta.shortName} is managed by a human player and cannot be cleared as AI.`,
+                409
+              );
+            }
+            if (existingOwner && existingOwner.isAi) {
+              removedAiIds = [existingOwner.id];
+            }
+          }
+        }
+
+        for (const id of removedAiIds) {
+          await tx.delete(participants).where(eq(participants.id, id));
+        }
+
+        const removedSet = new Set(removedAiIds);
+        const keptAiParticipants = aiParticipants.filter((p) => !removedSet.has(p.id));
+        if (keptAiParticipants.length > 0) {
+          await tx
+            .update(participants)
+            .set({
+              aiDifficulty: difficulty,
+              isReady: true,
+              rulesAcknowledged: true,
+              rulesAcknowledgedAt: now,
+              acknowledgedRulesVersion: effectiveRulesVersion,
+              isOnline: true,
+              lastSeenAt: now,
+            })
+            .where(and(eq(participants.roomId, room.id), eq(participants.isAi, true)));
+        }
+
+        if (franchisesToAdd.length > 0) {
+          const insertValues = franchisesToAdd.map((franchise) =>
+            buildAiParticipantValues({
+              roomId: room.id,
+              franchise,
+              difficulty,
+              effectiveRulesVersion,
+              now,
+              takenNormalizedNames: takenNames,
+            })
+          );
+          await tx.insert(participants).values(insertValues);
+        }
+
+        const finalAiCount = keptAiParticipants.length + franchisesToAdd.length;
+        const nextUpdatedAt = new Date(
+          Math.max(Date.now(), room.updatedAt.getTime() + 1)
+        );
+        await tx
+          .update(rooms)
+          .set({
+            aiDifficulty: difficulty,
+            aiOpponentCount: finalAiCount,
+            updatedAt: nextUpdatedAt,
+          })
+          .where(eq(rooms.id, room.id));
+
+        return fetchRoomAndParticipants(tx, room.id);
+      }),
+    { operationName: 'configure-multiplayer-ai-fill' }
+  );
 }
 
 export async function createRoom(input: CreateRoomInput): Promise<{
@@ -389,15 +648,32 @@ export async function joinRoom(
       );
     }
 
-    if (currentParticipants.length >= room.maxParticipants) {
-      throw new RoomServiceError(
-        'ROOM_FULL',
-        'This room is full. Maximum participant capacity has been reached.',
-        409
-      );
+    const normalizedFranchise = input.franchiseId
+      ? normalizeFranchiseId(input.franchiseId)
+      : null;
+
+    let activeParticipants = currentParticipants;
+    let aiCountChanged = false;
+
+    if (activeParticipants.length >= room.maxParticipants) {
+      const aiCandidates = activeParticipants.filter((p) => p.isAi);
+      if (aiCandidates.length === 0) {
+        throw new RoomServiceError(
+          'ROOM_FULL',
+          'This room is full. Maximum participant capacity has been reached.',
+          409
+        );
+      }
+      const victimAi =
+        (normalizedFranchise
+          ? aiCandidates.find((p) => p.selectedFranchise === normalizedFranchise)
+          : undefined) ?? aiCandidates[aiCandidates.length - 1];
+      await tx.delete(participants).where(eq(participants.id, victimAi.id));
+      activeParticipants = activeParticipants.filter((p) => p.id !== victimAi.id);
+      aiCountChanged = true;
     }
 
-    const nameConflict = currentParticipants.find(
+    const nameConflict = activeParticipants.find(
       (p) => p.normalizedDisplayName === normalizedName
     );
     if (nameConflict) {
@@ -408,20 +684,55 @@ export async function joinRoom(
       );
     }
 
-    const normalizedFranchise = input.franchiseId
-      ? normalizeFranchiseId(input.franchiseId)
-      : null;
-
     if (normalizedFranchise) {
-      const franchiseTaken = currentParticipants.find(
+      const franchiseOwner = activeParticipants.find(
         (p) => p.selectedFranchise === normalizedFranchise
       );
-      if (franchiseTaken) {
-        throw new RoomServiceError(
-          'FRANCHISE_TAKEN',
-          'That franchise has already been claimed by another manager.',
-          409
-        );
+      if (franchiseOwner) {
+        if (franchiseOwner.isAi) {
+          const occupiedByOthers = new Set(
+            activeParticipants
+              .filter((p) => p.id !== franchiseOwner.id)
+              .map((p) => p.selectedFranchise)
+              .filter((id): id is string => Boolean(id))
+          );
+          const replacement = FRANCHISE_CATALOG.find(
+            (f) => f.id !== normalizedFranchise && !occupiedByOthers.has(f.id)
+          );
+          if (replacement) {
+            const takenNames = new Set(
+              activeParticipants
+                .filter((p) => p.id !== franchiseOwner.id)
+                .map((p) => p.normalizedDisplayName)
+            );
+            takenNames.add(normalizedName);
+            const nextAiName = buildUniqueAiDisplayName(replacement, takenNames);
+            await tx
+              .update(participants)
+              .set({
+                selectedFranchise: replacement.id,
+                displayName: nextAiName,
+                normalizedDisplayName: normalizeDisplayName(nextAiName),
+                aiIdentifier: `ai-${replacement.id}`,
+                lastSeenAt: new Date(),
+              })
+              .where(eq(participants.id, franchiseOwner.id));
+          } else {
+            await tx
+              .delete(participants)
+              .where(eq(participants.id, franchiseOwner.id));
+            activeParticipants = activeParticipants.filter(
+              (p) => p.id !== franchiseOwner.id
+            );
+            aiCountChanged = true;
+          }
+        } else {
+          throw new RoomServiceError(
+            'FRANCHISE_TAKEN',
+            'That franchise has already been claimed by another manager.',
+            409
+          );
+        }
       }
     }
 
@@ -444,9 +755,18 @@ export async function joinRoom(
         })
         .returning();
 
+      const nextAiCount = aiCountChanged
+        ? activeParticipants.filter((p) => p.isAi).length
+        : room.aiOpponentCount;
+      const nextUpdatedAt = new Date(
+        Math.max(Date.now(), room.updatedAt.getTime() + 1)
+      );
       await tx
         .update(rooms)
-        .set({ updatedAt: new Date() })
+        .set({
+          aiOpponentCount: nextAiCount,
+          updatedAt: nextUpdatedAt,
+        })
         .where(eq(rooms.id, room.id));
 
       const snapshot = await fetchRoomAndParticipants(tx, room.id);
@@ -699,12 +1019,50 @@ export async function selectFranchise(
     const existingOwner = roomParticipants.find(
       (p) => p.selectedFranchise === normalizedFranchise && p.id !== participantId
     );
+    let aiReassignTarget: FranchiseMetadata | null = null;
+    let deletedAi = false;
     if (existingOwner) {
-      throw new RoomServiceError(
-        'FRANCHISE_TAKEN',
-        `That franchise is already claimed by ${existingOwner.displayName}.`,
-        409
+      if (!existingOwner.isAi) {
+        throw new RoomServiceError(
+          'FRANCHISE_TAKEN',
+          `That franchise is already claimed by ${existingOwner.displayName}.`,
+          409
+        );
+      }
+
+      // Vacate the AI bot's franchise first so swaps never hit unique constraint conflicts
+      const occupiedByOthers = new Set(
+        roomParticipants
+          .filter((p) => p.id !== existingOwner.id && p.id !== actor.id)
+          .map((p) => p.selectedFranchise)
+          .filter((id): id is string => Boolean(id))
       );
+      const preferredSwap = actor.selectedFranchise
+        ? FRANCHISE_CATALOG.find(
+            (f) =>
+              f.id === actor.selectedFranchise &&
+              f.id !== normalizedFranchise &&
+              !occupiedByOthers.has(f.id)
+          ) ?? null
+        : null;
+      aiReassignTarget =
+        preferredSwap ??
+        FRANCHISE_CATALOG.find(
+          (f) => f.id !== normalizedFranchise && !occupiedByOthers.has(f.id)
+        ) ??
+        null;
+
+      if (aiReassignTarget) {
+        await tx
+          .update(participants)
+          .set({ selectedFranchise: null, lastSeenAt: new Date() })
+          .where(eq(participants.id, existingOwner.id));
+      } else {
+        await tx
+          .delete(participants)
+          .where(eq(participants.id, existingOwner.id));
+        deletedAi = true;
+      }
     }
 
     const isChanging = actor.selectedFranchise !== normalizedFranchise;
@@ -717,6 +1075,25 @@ export async function selectFranchise(
           lastSeenAt: new Date(),
         })
         .where(eq(participants.id, actor.id));
+
+      if (existingOwner && existingOwner.isAi && aiReassignTarget) {
+        const takenNames = new Set(
+          roomParticipants
+            .filter((p) => p.id !== existingOwner.id)
+            .map((p) => p.normalizedDisplayName)
+        );
+        const nextAiName = buildUniqueAiDisplayName(aiReassignTarget, takenNames);
+        await tx
+          .update(participants)
+          .set({
+            selectedFranchise: aiReassignTarget.id,
+            displayName: nextAiName,
+            normalizedDisplayName: normalizeDisplayName(nextAiName),
+            aiIdentifier: `ai-${aiReassignTarget.id}`,
+            lastSeenAt: new Date(),
+          })
+          .where(eq(participants.id, existingOwner.id));
+      }
     } catch (err) {
       if (isPgUniqueViolation(err)) {
         throw new RoomServiceError(
@@ -728,9 +1105,18 @@ export async function selectFranchise(
       throw err;
     }
 
+    const nextAiCount = deletedAi
+      ? roomParticipants.filter((p) => p.isAi && p.id !== existingOwner?.id).length
+      : room.aiOpponentCount;
+    const nextUpdatedAt = new Date(
+      Math.max(Date.now(), room.updatedAt.getTime() + 1)
+    );
     await tx
       .update(rooms)
-      .set({ updatedAt: new Date() })
+      .set({
+        aiOpponentCount: nextAiCount,
+        updatedAt: nextUpdatedAt,
+      })
       .where(eq(rooms.id, room.id));
 
     return fetchRoomAndParticipants(tx, room.id);
@@ -989,7 +1375,7 @@ export async function updateRoomSettings(
       .where(eq(rooms.id, room.id));
 
     if (rulesChanged) {
-      // Reset ready and rules acknowledgement flags so all managers re-acknowledge updated rules
+      // Reset ready and rules acknowledgement flags on human managers so they re-acknowledge updated rules
       await tx
         .update(participants)
         .set({
@@ -998,7 +1384,18 @@ export async function updateRoomSettings(
           rulesAcknowledgedAt: null,
           acknowledgedRulesVersion: null,
         })
-        .where(eq(participants.roomId, room.id));
+        .where(and(eq(participants.roomId, room.id), eq(participants.isAi, false)));
+
+      // Keep AI bots automatically ready and acknowledged on the new rules version
+      await tx
+        .update(participants)
+        .set({
+          isReady: true,
+          rulesAcknowledged: true,
+          rulesAcknowledgedAt: new Date(),
+          acknowledgedRulesVersion: nextRulesVersion,
+        })
+        .where(and(eq(participants.roomId, room.id), eq(participants.isAi, true)));
     }
 
     return fetchRoomAndParticipants(tx, room.id);
@@ -1063,9 +1460,18 @@ export async function removeParticipant(
     }
 
     await tx.delete(participants).where(eq(participants.id, target.id));
+    const nextAiCount = target.isAi
+      ? roomParticipants.filter((p) => p.isAi && p.id !== target.id).length
+      : room.aiOpponentCount;
+    const nextUpdatedAt = new Date(
+      Math.max(Date.now(), room.updatedAt.getTime() + 1)
+    );
     await tx
       .update(rooms)
-      .set({ updatedAt: new Date() })
+      .set({
+        aiOpponentCount: nextAiCount,
+        updatedAt: nextUpdatedAt,
+      })
       .where(eq(rooms.id, room.id));
 
     return fetchRoomAndParticipants(tx, room.id);
@@ -1116,7 +1522,10 @@ export async function leaveRoom(
     if (room.status === 'waiting') {
       await tx.delete(participants).where(eq(participants.id, actor.id));
 
-      if (remaining.length === 0) {
+      const remainingHumans = remaining.filter(
+        (p) => !p.isAi && p.participantStatus !== 'left'
+      );
+      if (remaining.length === 0 || remainingHumans.length === 0) {
         await tx.delete(rooms).where(eq(rooms.id, room.id));
         return {
           roomClosed: true,
@@ -1128,9 +1537,7 @@ export async function leaveRoom(
       let nextHostId = room.hostParticipantId;
       if (actor.isHost || room.hostParticipantId === actor.id) {
         const promoted =
-          remaining.find((p) => !p.isAi && p.isOnline && p.participantStatus !== 'left') ??
-          remaining.find((p) => !p.isAi && p.participantStatus !== 'left') ??
-          remaining[0];
+          remainingHumans.find((p) => p.isOnline) ?? remainingHumans[0];
         nextHostId = promoted.id;
         await tx
           .update(participants)
@@ -1148,6 +1555,9 @@ export async function leaveRoom(
           .where(eq(participants.id, promoted.id));
       }
 
+      const nextAiCount = actor.isAi
+        ? remaining.filter((p) => p.isAi).length
+        : room.aiOpponentCount;
       const nextUpdatedAt = new Date(
         Math.max(Date.now(), room.updatedAt.getTime() + 1)
       );
@@ -1155,6 +1565,7 @@ export async function leaveRoom(
         .update(rooms)
         .set({
           hostParticipantId: nextHostId,
+          aiOpponentCount: nextAiCount,
           updatedAt: nextUpdatedAt,
         })
         .where(eq(rooms.id, room.id));

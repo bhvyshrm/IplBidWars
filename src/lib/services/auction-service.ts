@@ -409,6 +409,8 @@ export async function initializeAuctionSessionInTx(
 
   const initialPurseInr = room.virtualPurseInr || croresToInr(room.virtualPurse);
   const isSinglePlayer = room.gameMode === 'single_player';
+  const hasAiParticipants = roomParticipants.some((p) => p.isAi);
+  const shouldEnableAiEngine = isSinglePlayer || hasAiParticipants;
   const { startSetCode, orderedPlayers, randomizedStartPlayerIds } =
     prepareInitialAuctionPlayers(eligiblePlayers, options?.initialSetCode, {
       enableMarqueeOpeningRound: isSinglePlayer && !options?.initialSetCode,
@@ -417,7 +419,7 @@ export async function initializeAuctionSessionInTx(
   const sessionFranchiseIds = roomParticipants
     .map((p) => normalizeFranchiseId(p.selectedFranchise))
     .filter((id): id is string => Boolean(id));
-  const aiStrategyState: SessionAiStrategyState | null = isSinglePlayer
+  const aiStrategyState: SessionAiStrategyState | null = shouldEnableAiEngine
     ? generateSessionAiStrategyState({
         sessionSeedKey: `${room.id}:${Date.now()}:${crypto.randomInt(0, 1_000_000)}`,
         franchiseIds: sessionFranchiseIds,
@@ -464,7 +466,9 @@ export async function initializeAuctionSessionInTx(
       passedFranchiseIds: [],
       startedByParticipantId: hostParticipantId,
       gameMode: (room.gameMode as GameMode) ?? 'multiplayer',
-      aiDifficulty: (room.aiDifficulty as AiDifficulty | null) ?? null,
+      aiDifficulty:
+        (room.aiDifficulty as AiDifficulty | null) ??
+        (hasAiParticipants ? 'medium' : null),
       humanParticipantId: humanParticipant?.id ?? null,
       humanFranchiseId,
       aiStrategyState,
@@ -1910,62 +1914,77 @@ export async function executeBidInTx(
   let allFranchises: AuctionFranchiseStateRow[] | undefined =
     options?.allFranchises;
   let allRivalsPassed = false;
+  let shouldResolveOnAllPassed = false;
   let scheduledNextAiActionAt: Date | null = session.nextAiActionAt ?? null;
   let scheduledAiPendingFranchiseId: string | null =
     session.aiPendingFranchiseId ?? null;
 
-  if (room.gameMode === 'single_player') {
+  const mayHaveActiveAi =
+    room.gameMode === 'single_player' ||
+    room.aiOpponentCount > 0 ||
+    session.aiStrategyState !== null ||
+    Boolean(session.aiPendingFranchiseId) ||
+    Boolean(allFranchises?.some((f) => f.isAi && f.participantStatus === 'active'));
+
+  if (mayHaveActiveAi) {
     allFranchises =
       allFranchises ??
       (await tx
         .select()
         .from(auctionFranchiseStates)
         .where(eq(auctionFranchiseStates.auctionSessionId, session.id)));
-    const overseasCountByFranchise = lotRow.player.isOverseas
-      ? await getOverseasCountByFranchiseInTx(tx, session.id)
-      : new Map<string, number>();
+    const hasActiveAi =
+      room.gameMode === 'single_player' ||
+      allFranchises.some((f) => f.isAi && f.participantStatus === 'active');
 
-    allRivalsPassed = haveAllEligibleRivalsPassed(allFranchises, {
-      leadingFranchiseId: franchiseState.franchiseId,
-      passedFranchiseIds: passed,
-      isOverseasPlayer: lotRow.player.isOverseas,
-      overseasCountByFranchise,
-    });
+    if (hasActiveAi) {
+      shouldResolveOnAllPassed = true;
+      const overseasCountByFranchise = lotRow.player.isOverseas
+        ? await getOverseasCountByFranchiseInTx(tx, session.id)
+        : new Map<string, number>();
 
-    if (allRivalsPassed) {
-      scheduledNextAiActionAt = null;
-      scheduledAiPendingFranchiseId = null;
-    } else {
-      const nextAi = pickNextEligibleAiFranchise(
-        allFranchises.map((f) => ({
-          franchiseId: f.franchiseId,
-          isAi: f.isAi,
-          participantStatus: f.participantStatus,
-          remainingSquadSlots: f.remainingSquadSlots,
-          overseasCount: overseasCountByFranchise.get(f.franchiseId) ?? 0,
-        })),
-        {
-          leadingFranchiseId: franchiseState.franchiseId,
-          passedFranchiseIds: passed,
-          afterFranchiseId: franchiseState.franchiseId,
-          isOverseasPlayer: lotRow.player.isOverseas,
-          currentBidCrores: requiredBid,
-          expectedValueCrores: Number(lotRow.player.expectedAuctionValue),
-          lotSeed: `${session.id}:${session.currentLotSequence}`,
-        }
-      );
+      allRivalsPassed = haveAllEligibleRivalsPassed(allFranchises, {
+        leadingFranchiseId: franchiseState.franchiseId,
+        passedFranchiseIds: passed,
+        isOverseasPlayer: lotRow.player.isOverseas,
+        overseasCountByFranchise,
+      });
 
-      if (!nextAi) {
+      if (allRivalsPassed) {
         scheduledNextAiActionAt = null;
         scheduledAiPendingFranchiseId = null;
       } else {
-        const schedule = computeAiResponseSchedule(session.aiDifficulty, {
-          timerExpiresAtMs: nextTimerExpiresAt?.getTime() ?? null,
-          overrideDelayMs: options?.overrideAiDelayMs,
-          franchiseId: nextAi.franchiseId,
-        });
-        scheduledNextAiActionAt = schedule.scheduledAt;
-        scheduledAiPendingFranchiseId = nextAi.franchiseId;
+        const nextAi = pickNextEligibleAiFranchise(
+          allFranchises.map((f) => ({
+            franchiseId: f.franchiseId,
+            isAi: f.isAi,
+            participantStatus: f.participantStatus,
+            remainingSquadSlots: f.remainingSquadSlots,
+            overseasCount: overseasCountByFranchise.get(f.franchiseId) ?? 0,
+          })),
+          {
+            leadingFranchiseId: franchiseState.franchiseId,
+            passedFranchiseIds: passed,
+            afterFranchiseId: franchiseState.franchiseId,
+            isOverseasPlayer: lotRow.player.isOverseas,
+            currentBidCrores: requiredBid,
+            expectedValueCrores: Number(lotRow.player.expectedAuctionValue),
+            lotSeed: `${session.id}:${session.currentLotSequence}`,
+          }
+        );
+
+        if (!nextAi) {
+          scheduledNextAiActionAt = null;
+          scheduledAiPendingFranchiseId = null;
+        } else {
+          const schedule = computeAiResponseSchedule(session.aiDifficulty, {
+            timerExpiresAtMs: nextTimerExpiresAt?.getTime() ?? null,
+            overrideDelayMs: options?.overrideAiDelayMs,
+            franchiseId: nextAi.franchiseId,
+          });
+          scheduledNextAiActionAt = schedule.scheduledAt;
+          scheduledAiPendingFranchiseId = nextAi.franchiseId;
+        }
       }
     }
   }
@@ -2059,7 +2078,7 @@ export async function executeBidInTx(
 
   const updatedSession = updatedSessions[0];
   let resolvedOutcome: DbMutationResult['resolvedOutcome'];
-  if (room.gameMode === 'single_player' && updatedSession && allRivalsPassed) {
+  if (shouldResolveOnAllPassed && updatedSession && allRivalsPassed) {
     resolvedOutcome = await resolveCurrentLotInTx(tx, updatedSession);
   }
 

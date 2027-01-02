@@ -2,6 +2,7 @@ import type { PublicRoomSnapshot } from '@/lib/services/room-service';
 import type { PublicAuctionSessionSnapshot } from '@/lib/services/auction-service';
 import type { AuctionStateSnapshot } from '@/lib/realtime/auction-types';
 import type {
+  ConfigureAiFillInput,
   CreateRoomInput,
   JoinRoomInput,
   UpdateRoomSettingsInput,
@@ -12,6 +13,8 @@ export interface SanitizedRoomPreview {
   status: PublicRoomSnapshot['status'];
   gameMode: PublicRoomSnapshot['gameMode'];
   participantCount: number;
+  humanParticipantCount?: number;
+  aiOpponentCount?: number;
   maxParticipants: number;
   participants: [];
   requiresAuth: true;
@@ -407,5 +410,54 @@ export function resolveRoomLotApi(
   return requestJson<RoomAuctionMutationResponse>(
     `/api/rooms/${encodeURIComponent(code.toUpperCase())}/auction/resolve`,
     { method: 'POST', body: '{}' }
+  );
+}
+
+export function configureRoomAiFillApi(
+  code: string,
+  payload: ConfigureAiFillInput
+): Promise<{
+  ok: true;
+  room: PublicRoomSnapshot;
+}> {
+  return requestJson<{ ok: true; room: PublicRoomSnapshot }>(
+    `/api/rooms/${encodeURIComponent(code.toUpperCase())}/ai-fill`,
+    {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }
+  );
+}
+
+export interface RoomAiTickResponse {
+  ok: true;
+  acted: boolean;
+  reason: string;
+  session?: PublicAuctionSessionSnapshot;
+  auction?: AuctionStateSnapshot;
+  nextAiActionAt?: string | null;
+  serverNow?: string;
+  resolvedOutcome?: {
+    type: 'SOLD' | 'UNSOLD';
+    playerId: string;
+    playerName: string;
+    price: number;
+    winningFranchiseId?: string;
+    addedToSetO?: boolean;
+  };
+}
+
+export function triggerRoomAiTickApi(
+  code: string,
+  expectedStateVersion?: number
+): Promise<RoomAiTickResponse> {
+  return requestJson<RoomAiTickResponse>(
+    `/api/rooms/${encodeURIComponent(code.toUpperCase())}/auction/ai-tick`,
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        ...(expectedStateVersion !== undefined ? { expectedStateVersion } : {}),
+      }),
+    }
   );
 }

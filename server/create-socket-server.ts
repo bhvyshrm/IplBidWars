@@ -74,6 +74,7 @@ const internalEmitSchema = z.object({
     'ready:updated',
     'rules:acknowledged',
     'room:settings_updated',
+    'room:updated',
     'host:transferred',
     'room:starting',
     'auction:state',

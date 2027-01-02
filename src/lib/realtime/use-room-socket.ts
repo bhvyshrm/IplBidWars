@@ -217,6 +217,7 @@ export function useRoomSocket({
     socket.on('franchise:updated', handlePayload);
     socket.on('ready:updated', handlePayload);
     socket.on('rules:acknowledged', handlePayload);
+    socket.on('room:updated', handlePayload);
     socket.on('host:transferred', handlePayload);
 
     socket.on('auction:state', (payload) => {
